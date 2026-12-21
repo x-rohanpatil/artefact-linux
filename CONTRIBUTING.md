@@ -4,7 +4,7 @@ Thanks for helping! Bug reports, ideas and focused pull requests are all welcome
 
 ## Before you start
 
-- Look through [issues](https://github.com/ArtefactApp/Artefact/issues) and [Discussions](https://github.com/ArtefactApp/Artefact/discussions) first; for anything big, open an issue or a discussion so we can agree on the approach.
+- Look through [issues](https://github.com/x-rohanpatil/artefact-linux/issues) and [Discussions](https://github.com/x-rohanpatil/artefact-linux/discussions) first; for anything big, open an issue or a discussion so we can agree on the approach.
 - Keep a pull request to one change, with a clear description and screenshots or a short video for anything visible.
 
 ## Building

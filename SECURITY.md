@@ -6,13 +6,13 @@ Security fixes are made on the latest <code>main</code> branch and the newest pu
 
 ## Report a vulnerability privately
 
-Please do not open a public issue or pull request with vulnerability details. Use GitHub's [private vulnerability reporting form](https://github.com/ArtefactApp/Artefact/security/advisories/new).
+Please do not open a public issue or pull request with vulnerability details. Use GitHub's [private vulnerability reporting form](https://github.com/x-rohanpatil/artefact-linux/security/advisories/new).
 
 Include a short description, affected version or commit, impact, and reproduction steps or a minimal proof of concept. Do not include private documents, personal information, access tokens, or signing keys.
 
 Reports are reviewed by the maintainers. Please allow reasonable time for verification and a fix before public disclosure.
 
-For non-security bugs, use the public [bug report form](https://github.com/ArtefactApp/Artefact/issues/new?template=bug_report.yml).
+For non-security bugs, use the public [bug report form](https://github.com/x-rohanpatil/artefact-linux/issues/new?template=bug_report.yml).
 
 ## Privacy
 
