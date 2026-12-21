@@ -7,6 +7,7 @@
 mod engine_bridge;
 mod models;
 mod portal;
+mod reader_viewport;
 mod render_util;
 mod storage;
 mod worker;
@@ -19,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use artefact::{DocumentInfo, DocumentKind, SheetInfo};
+use artefact::{DocumentInfo, DocumentKind, PageInfo, SheetInfo};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
 
@@ -37,6 +38,10 @@ thread_local! {
 
 use crate::engine_bridge::EngineBridge;
 use crate::models::{AppSettings, CheckItem, LibraryData, Note, NoteKind, PinnedWorkspace, RecentFile, ThemeChoice};
+use crate::reader_viewport::{
+    DocLayout, MAX_ZOOM_PCT, MIN_ZOOM_PCT, PageCache, compute_layout, raster_scale_for_page,
+    zoom_bucket,
+};
 use crate::render_util::{col_label, file_kind_badge, format_date_ms, format_relative_ms, format_size, to_slint_image};
 use crate::storage::AppPaths;
 use crate::worker::{WorkerEvent, WorkerJob, WorkerPool};
@@ -51,11 +56,17 @@ struct AppState {
     active_doc: Option<DocumentInfo>,
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
+    doc_pages: Vec<PageInfo>,
+    layout: DocLayout,
+    page_cache: PageCache,
+    view_mode: i32, // 0=Vertical Continuous, 1=Horizontal Strip
+    last_visible_key: Option<(u64, i32, i32, Vec<u32>)>,
     current_page: u32,
     zoom_pct: i32,
     zoom_f: f32,
-    zoom_render_pending: bool,
-    zoom_render_timer: Timer,
+    settle_render_timer: Timer,
+    pill_hide_timer: Timer,
+    dragging: bool,
     scroll_target_x: f32,
     scroll_target_y: f32,
     scroll_last_x: f32,
@@ -305,9 +316,131 @@ fn sync_outline_and_comments(
     ui.set_comments(ModelRc::new(VecModel::from(cm)));
 }
 
-fn request_current_page_render(
+fn reveal_pill(ui: &MainWindow, state: &mut AppState) {
+    ui.set_pill_visible(true);
+    let weak = ui.as_weak();
+    state
+        .pill_hide_timer
+        .start(TimerMode::SingleShot, Duration::from_millis(2400), move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_pill_visible(false);
+            }
+        });
+}
+
+fn active_pages_window(state: &AppState, vx: f32, vy: f32) -> (Vec<u32>, Vec<u32>) {
+    let vw = state.last_viewport_w.max(100.0);
+    let vh = state.last_viewport_h.max(100.0);
+    let left = -vx;
+    let top = -vy;
+    let right = left + vw;
+    let bottom = top + vh;
+    let cx = left + vw * 0.5;
+    let cy = top + vh * 0.5;
+
+    let visible = state.layout.pages_in_rect(left, top, right, bottom, cx, cy);
+    let pad_x = vw * 0.75;
+    let pad_y = vh * 0.75;
+    let buffered = state
+        .layout
+        .pages_in_rect(left - pad_x, top - pad_y, right + pad_x, bottom + pad_y, cx, cy);
+    (visible, buffered)
+}
+
+fn sync_current_page_from_scroll(ui: &MainWindow, state: &mut AppState, vx: f32, vy: f32) {
+    let horizontal = state.view_mode == 1;
+    let cx = -vx + state.last_viewport_w.max(100.0) * 0.5;
+    let cy = -vy + state.last_viewport_h.max(100.0) * 0.5;
+    let Some(idx) = state.layout.nearest_page(cx, cy, horizontal) else {
+        return;
+    };
+    let page = idx as u32;
+    if page != state.current_page {
+        state.current_page = page;
+        ui.set_current_page(page as i32);
+        if let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) {
+            if let Some(txt) = state.page_cache.page_text(doc_id, page) {
+                let s = txt.to_string();
+                ui.set_page_text(s.clone().into());
+                state.last_page_text = s;
+            }
+            if let Some(notes) = state.page_cache.slide_notes(doc_id, page) {
+                ui.set_slide_notes(notes.into());
+            } else {
+                ui.set_slide_notes("".into());
+            }
+        }
+    }
+}
+
+fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        ui.set_visible_pages(ModelRc::new(VecModel::from(Vec::<PageSliceData>::new())));
+        state.last_visible_key = None;
+        return;
+    };
+    if doc.kind == DocumentKind::Sheets {
+        return;
+    }
+    let doc_id = doc.id;
+    let vx = ui.get_doc_content_x();
+    let vy = ui.get_doc_content_y();
+    let (_, mut buffered) = active_pages_window(state, vx, vy);
+    buffered.sort_unstable();
+    let key = (doc_id, state.view_mode, (state.zoom_f * 10.0).round() as i32, buffered.clone());
+    if !force && state.last_visible_key.as_ref() == Some(&key) {
+        return;
+    }
+    let target_bucket = zoom_bucket(state.zoom_pct);
+    let slices: Vec<PageSliceData> = buffered
+        .iter()
+        .filter_map(|&idx| {
+            let r = state.layout.pages.get(idx as usize)?;
+            let img = state.page_cache.best_image(doc_id, idx, target_bucket);
+            let label = state
+                .doc_pages
+                .get(idx as usize)
+                .map(|p| p.label.clone())
+                .unwrap_or_else(|| (idx + 1).to_string());
+            Some(PageSliceData {
+                index: idx as i32,
+                x: r.x,
+                y: r.y,
+                width: r.w,
+                height: r.h,
+                has_image: img.is_some(),
+                image: img.unwrap_or_default(),
+                label: label.into(),
+            })
+        })
+        .collect();
+    state.last_visible_key = Some(key);
+    ui.set_visible_pages(ModelRc::new(VecModel::from(slices)));
+}
+
+fn recompute_layout(ui: &MainWindow, state: &mut AppState) {
+    let horizontal = state.view_mode == 1;
+    let fullscreen = ui.get_is_fullscreen();
+    let vw = state.last_viewport_w.max(100.0);
+    let vh = state.last_viewport_h.max(100.0);
+    state.layout = compute_layout(&state.doc_pages, state.zoom_f, horizontal, vw, vh, fullscreen);
+    state.scroll_min_x = state.layout.min_x(vw);
+    state.scroll_min_y = state.layout.min_y(vh);
+    ui.set_doc_content_w(state.layout.content_w);
+    ui.set_doc_content_h(state.layout.content_h);
+    let cx = ui.get_doc_content_x().clamp(state.scroll_min_x, 0.0);
+    let cy = ui.get_doc_content_y().clamp(state.scroll_min_y, 0.0);
+    ui.set_doc_content_x(cx);
+    ui.set_doc_content_y(cy);
+    state.scroll_last_x = cx;
+    state.scroll_last_y = cy;
+    state.scroll_target_x = cx;
+    state.scroll_target_y = cy;
+}
+
+fn dispatch_visible_renders(
     ui: &MainWindow,
-    state: &AppState,
+    state: &mut AppState,
     worker: &WorkerPool,
     req_counter: &AtomicU64,
 ) {
@@ -323,18 +456,185 @@ fn request_current_page_render(
         });
         return;
     }
-    let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
-    let scale = (state.zoom_pct as f32 / 100.0) * 1.5;
-    ui.set_rendering(true);
+    let doc_id = doc.id;
+    let kind = doc.kind;
+    let vx = ui.get_doc_content_x();
+    let vy = ui.get_doc_content_y();
+    let (visible, _) = active_pages_window(state, vx, vy);
+    let target_bucket = zoom_bucket(state.zoom_pct);
+    let page_count = state.doc_pages.len() as u32;
+
+    // Build priority queue: visible pages (center-first) + ±2 neighbor prefetch
+    let mut queue = visible.clone();
+    if let (Some(&min_p), Some(&max_p)) = (visible.iter().min(), visible.iter().max()) {
+        for off in 1..=2u32 {
+            if let Some(next_p) = max_p.checked_add(off).filter(|&p| p < page_count) {
+                if !queue.contains(&next_p) {
+                    queue.push(next_p);
+                }
+            }
+            if let Some(prev_p) = min_p.checked_sub(off) {
+                if !queue.contains(&prev_p) {
+                    queue.push(prev_p);
+                }
+            }
+        }
+    }
+
+    let epoch = worker.bump_render_epoch();
+    state.page_cache.clear_in_flight();
+
+    let mut missing_visible = false;
+    for page in queue {
+        if state.page_cache.has_exact(doc_id, page, target_bucket) {
+            continue;
+        }
+        if !state.page_cache.mark_in_flight(doc_id, page, target_bucket) {
+            continue;
+        }
+        if visible.contains(&page) {
+            missing_visible = true;
+        }
+        let (pw, ph) = state
+            .doc_pages
+            .get(page as usize)
+            .map(|p| (p.width, p.height))
+            .unwrap_or((612.0, 792.0));
+        let scale = raster_scale_for_page(target_bucket, pw, ph);
+        let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        worker.send(WorkerJob::RenderPage {
+            doc_id,
+            page,
+            scale,
+            zoom_bucket: target_bucket,
+            request_id: req_id,
+            epoch,
+            kind,
+        });
+    }
+    ui.set_rendering(missing_visible);
     ui.set_current_page(state.current_page as i32);
     ui.set_zoom_pct(state.zoom_pct);
-    worker.send(WorkerJob::RenderPage {
-        doc_id: doc.id,
-        page: state.current_page,
-        scale,
-        request_id: req_id,
-        kind: doc.kind,
+}
+
+fn schedule_visible_renders(
+    ui_weak: &Weak<MainWindow>,
+    state: &Rc<RefCell<AppState>>,
+    worker: &Arc<WorkerPool>,
+    req_counter: &Arc<AtomicU64>,
+    delay_ms: u64,
+) {
+    let st_t = state.clone();
+    let w_t = worker.clone();
+    let rc_t = req_counter.clone();
+    let ui_t = ui_weak.clone();
+    state.borrow_mut().settle_render_timer.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(delay_ms),
+        move || {
+            let Some(u) = ui_t.upgrade() else { return };
+            let mut s = st_t.borrow_mut();
+            dispatch_visible_renders(&u, &mut s, &w_t, &rc_t);
+        },
+    );
+}
+
+fn set_scroll_instant(
+    ui: &MainWindow,
+    state: &mut AppState,
+    nx: f32,
+    ny: f32,
+) {
+    let cx = nx.clamp(state.scroll_min_x, 0.0);
+    let cy = ny.clamp(state.scroll_min_y, 0.0);
+    state.scroll_active = false;
+    state.scroll_timer.stop();
+    state.scroll_target_x = cx;
+    state.scroll_target_y = cy;
+    state.scroll_last_x = cx;
+    state.scroll_last_y = cy;
+    ui.set_doc_content_x(cx);
+    ui.set_doc_content_y(cy);
+    sync_current_page_from_scroll(ui, state, cx, cy);
+    sync_visible_slices(ui, state, false);
+}
+
+fn target_scroll_for_page(state: &AppState, page: u32) -> Option<(f32, f32)> {
+    let r = state.layout.pages.get(page as usize)?;
+    let vw = state.last_viewport_w.max(100.0);
+    let vh = state.last_viewport_h.max(100.0);
+    let pad = if state.view_mode == 1 { 8.0 } else { 12.0 };
+    if state.view_mode == 1 {
+        let tx = if r.w < vw {
+            -((r.x + r.w * 0.5) - vw * 0.5)
+        } else {
+            -(r.x - pad)
+        };
+        let ty = if r.h < vh {
+            -((r.y + r.h * 0.5) - vh * 0.5)
+        } else {
+            -(r.y - pad)
+        };
+        Some((tx.clamp(state.scroll_min_x, 0.0), ty.clamp(state.scroll_min_y, 0.0)))
+    } else {
+        let tx = if r.w < vw {
+            -((r.x + r.w * 0.5) - vw * 0.5)
+        } else {
+            -(r.x - pad)
+        };
+        let ty = -(r.y - pad);
+        Some((tx.clamp(state.scroll_min_x, 0.0), ty.clamp(state.scroll_min_y, 0.0)))
+    }
+}
+
+fn apply_zoom_anchored(
+    ui: &MainWindow,
+    state: &mut AppState,
+    new_zoom_f: f32,
+    anchor_sx: f32,
+    anchor_sy: f32,
+) -> bool {
+    if state.active_doc.is_none() || state.doc_pages.is_empty() {
+        return false;
+    }
+    if state.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Sheets) {
+        return false;
+    }
+    let old_zoom_f = state.zoom_f;
+    let clamped = new_zoom_f.clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+    if (clamped - old_zoom_f).abs() < 0.05 {
+        return false;
+    }
+
+    let horizontal = state.view_mode == 1;
+    let old_vx = ui.get_doc_content_x();
+    let old_vy = ui.get_doc_content_y();
+    let cx_old = anchor_sx - old_vx;
+    let cy_old = anchor_sy - old_vy;
+
+    let anchor_idx = state.layout.nearest_page(cx_old, cy_old, horizontal);
+    let anchor_uv = anchor_idx.and_then(|idx| {
+        let r = state.layout.pages.get(idx)?;
+        Some((idx, (cx_old - r.x) / r.w.max(1.0), (cy_old - r.y) / r.h.max(1.0)))
     });
+
+    state.zoom_f = clamped;
+    state.zoom_pct = clamped.round() as i32;
+    ui.set_zoom_pct(state.zoom_pct);
+
+    recompute_layout(ui, state);
+
+    if let Some((idx, u, v)) = anchor_uv {
+        if let Some(nr) = state.layout.pages.get(idx) {
+            let new_cx = nr.x + u * nr.w;
+            let new_cy = nr.y + v * nr.h;
+            let nx = (anchor_sx - new_cx).clamp(state.scroll_min_x, 0.0);
+            let ny = (anchor_sy - new_cy).clamp(state.scroll_min_y, 0.0);
+            set_scroll_instant(ui, state, nx, ny);
+        }
+    }
+    sync_visible_slices(ui, state, true);
+    true
 }
 
 fn record_recent(state: &mut AppState, info: &DocumentInfo, path: &str) {
@@ -437,17 +737,18 @@ fn handle_worker_event(
                 });
             }
             st.active_doc_path = Some(path);
+            st.doc_pages = info.pages.clone();
             st.current_page = 0;
-            st.zoom_pct = st.settings.default_zoom_pct;
+            st.zoom_pct = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
             st.zoom_f = st.zoom_pct as f32;
-            st.zoom_render_pending = false;
-            st.zoom_render_timer.stop();
+            st.settle_render_timer.stop();
             st.scroll_active = false;
             st.scroll_timer.stop();
             st.scroll_target_x = 0.0;
             st.scroll_target_y = 0.0;
             st.scroll_last_x = 0.0;
             st.scroll_last_y = 0.0;
+            st.last_visible_key = None;
             st.active_sheet = 0;
             st.sheets = sheets.clone();
             st.active_doc = Some(info.clone());
@@ -458,9 +759,11 @@ fn handle_worker_event(
             ui.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
             ui.set_search_query("".into());
             ui.set_active_tab(1);
-            ui.set_has_page_image(false);
-            ui.set_doc_content_x(0.0);
-            ui.set_doc_content_y(0.0);
+            ui.set_zoom_pct(st.zoom_pct);
+            ui.set_current_page(0);
+            ui.set_page_text("".into());
+            ui.set_slide_notes("".into());
+            st.last_page_text.clear();
 
             let sheet_tabs: Vec<SheetTabRow> = sheets
                 .iter()
@@ -473,37 +776,61 @@ fn handle_worker_event(
             ui.set_sheet_tabs(ModelRc::new(VecModel::from(sheet_tabs)));
             ui.set_active_sheet(0);
 
-            request_current_page_render(&ui, &st, worker, req_counter);
+            recompute_layout(&ui, &mut st);
+            set_scroll_instant(&ui, &mut st, 0.0, 0.0);
+            sync_visible_slices(&ui, &mut st, true);
+            reveal_pill(&ui, &mut st);
+            dispatch_visible_renders(&ui, &mut st, worker, req_counter);
         }
         WorkerEvent::PageRendered {
             doc_id,
-            page: _,
-            request_id,
+            page,
+            zoom_bucket: rendered_bucket,
+            request_id: _,
             image,
             page_text,
             slide_notes,
         } => {
-            let latest = req_counter.load(Ordering::Relaxed);
-            if request_id < latest && ui.get_has_page_image() {
-                return;
-            }
+            st.page_cache.finish_in_flight(doc_id, page, rendered_bucket);
+            let byte_size = image.rgba.len();
+            let slint_img = to_slint_image(image);
+            let (visible, _) = if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
+                active_pages_window(&st, ui.get_doc_content_x(), ui.get_doc_content_y())
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            st.page_cache.insert(
+                doc_id,
+                page,
+                rendered_bucket,
+                slint_img,
+                byte_size,
+                page_text.clone(),
+                slide_notes.clone(),
+                &visible,
+            );
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
-            if !st.zoom_render_pending {
-                let display_w = (image.width as f32 / 1.5).max(160.0);
-                let display_h = (image.height as f32 / 1.5).max(160.0);
-                ui.set_page_display_w(display_w);
-                ui.set_page_display_h(display_h);
+            sync_visible_slices(&ui, &mut st, true);
+            let target_bucket = zoom_bucket(st.zoom_pct);
+            let still_missing = visible
+                .iter()
+                .any(|&p| !st.page_cache.has_exact(doc_id, p, target_bucket));
+            ui.set_rendering(still_missing);
+            if page == st.current_page {
+                ui.set_page_text(page_text.clone().into());
+                ui.set_slide_notes(slide_notes.into());
+                st.last_page_text = page_text;
             }
-            ui.set_page_image(to_slint_image(image));
-            ui.set_has_page_image(true);
-            ui.set_rendering(false);
-            ui.set_page_text(page_text.clone().into());
-            ui.set_slide_notes(slide_notes.into());
-            st.last_page_text = page_text;
         }
-        WorkerEvent::PageRenderFailed { error, .. } => {
+        WorkerEvent::PageRenderFailed {
+            doc_id,
+            page,
+            zoom_bucket: rendered_bucket,
+            error,
+        } => {
+            st.page_cache.finish_in_flight(doc_id, page, rendered_bucket);
             ui.set_rendering(false);
             show_toast(&ui, &mut st, format!("Render failed: {error}"), true);
         }
@@ -587,9 +914,17 @@ fn handle_worker_event(
             comments,
         } => {
             if st.active_doc.as_ref().map(|d| d.id) == Some(info.id) {
+                st.page_cache.clear_doc(info.id);
+                st.doc_pages = info.pages.clone();
+                if !st.doc_pages.is_empty() && st.current_page >= st.doc_pages.len() as u32 {
+                    st.current_page = st.doc_pages.len() as u32 - 1;
+                }
                 sync_doc_meta(&ui, &info);
                 sync_outline_and_comments(&ui, &outline, &comments);
                 st.active_doc = Some(info);
+                recompute_layout(&ui, &mut st);
+                sync_visible_slices(&ui, &mut st, true);
+                dispatch_visible_renders(&ui, &mut st, worker, req_counter);
             }
         }
         WorkerEvent::Saved {
@@ -636,6 +971,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_default_zoom_pct(settings.default_zoom_pct);
     ui.set_author_name(settings.author_name.clone().into());
     ui.set_sidebar_collapsed(settings.sidebar_collapsed);
+    let initial_view_mode = if settings.reader_horizontal { 1 } else { 0 };
+    ui.set_view_mode(initial_view_mode);
     ui.set_engine_version(engine.version().into());
     ui.set_tool_count(engine.tools().len() as i32);
     ui.set_config_path(paths.config_dir.display().to_string().into());
@@ -649,11 +986,17 @@ fn main() -> Result<(), slint::PlatformError> {
         active_doc: None,
         active_doc_path: None,
         pending_password_path: None,
+        doc_pages: Vec::new(),
+        layout: DocLayout::default(),
+        page_cache: PageCache::default(),
+        view_mode: initial_view_mode,
+        last_visible_key: None,
         current_page: 0,
         zoom_pct: 100,
         zoom_f: 100.0,
-        zoom_render_pending: false,
-        zoom_render_timer: Timer::default(),
+        settle_render_timer: Timer::default(),
+        pill_hide_timer: Timer::default(),
+        dragging: false,
         scroll_target_x: 0.0,
         scroll_target_y: 0.0,
         scroll_last_x: 0.0,
@@ -768,21 +1111,31 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
+        let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_toggle_fullscreen(move || {
             if let Some(u) = ui_w.upgrade() {
                 let next = !u.get_is_fullscreen();
                 u.window().set_fullscreen(next);
                 u.set_is_fullscreen(next);
+                let mut s = st.borrow_mut();
+                recompute_layout(&u, &mut s);
+                sync_visible_slices(&u, &mut s, true);
+                reveal_pill(&u, &mut s);
             }
         });
     }
     {
+        let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_exit_fullscreen(move || {
             if let Some(u) = ui_w.upgrade() {
                 u.window().set_fullscreen(false);
                 u.set_is_fullscreen(false);
+                let mut s = st.borrow_mut();
+                recompute_layout(&u, &mut s);
+                sync_visible_slices(&u, &mut s, true);
+                reveal_pill(&u, &mut s);
             }
         });
     }
@@ -1164,35 +1517,159 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ---- Viewer Navigation & Zoom ----
-    {
+    // ---- Viewer Navigation, Multi-Page Modes, Drag Pan & Zoom (40%–500%) ----
+    let start_scroll_timer = {
         let st = state.clone();
         let w = worker.clone();
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
+        Rc::new(move || {
+            let st_t = st.clone();
+            let w_t = w.clone();
+            let rc_t = rc.clone();
+            let ui_t = ui_w.clone();
+            st.borrow_mut().scroll_timer.start(
+                TimerMode::Repeated,
+                Duration::from_millis(16),
+                move || {
+                    let Some(u_b) = ui_t.upgrade() else { return };
+                    let mut st_b = st_t.borrow_mut();
+                    if !st_b.scroll_active {
+                        st_b.scroll_timer.stop();
+                        return;
+                    }
+                    let cx = u_b.get_doc_content_x();
+                    let cy = u_b.get_doc_content_y();
+                    let rem_x = st_b.scroll_target_x - cx;
+                    let rem_y = st_b.scroll_target_y - cy;
+                    if rem_x.abs() < 0.6 && rem_y.abs() < 0.6 {
+                        let tx = st_b.scroll_target_x;
+                        let ty = st_b.scroll_target_y;
+                        u_b.set_doc_content_x(tx);
+                        u_b.set_doc_content_y(ty);
+                        st_b.scroll_last_x = tx;
+                        st_b.scroll_last_y = ty;
+                        st_b.scroll_active = false;
+                        st_b.scroll_timer.stop();
+                        sync_current_page_from_scroll(&u_b, &mut st_b, tx, ty);
+                        sync_visible_slices(&u_b, &mut st_b, false);
+                        dispatch_visible_renders(&u_b, &mut st_b, &w_t, &rc_t);
+                    } else {
+                        let alpha = 0.28_f32;
+                        let nx = (cx + rem_x * alpha).clamp(st_b.scroll_min_x, 0.0);
+                        let ny = (cy + rem_y * alpha).clamp(st_b.scroll_min_y, 0.0);
+                        u_b.set_doc_content_x(nx);
+                        u_b.set_doc_content_y(ny);
+                        st_b.scroll_last_x = nx;
+                        st_b.scroll_last_y = ny;
+                        sync_current_page_from_scroll(&u_b, &mut st_b, nx, ny);
+                        sync_visible_slices(&u_b, &mut st_b, false);
+                    }
+                },
+            );
+        })
+    };
+
+    let kick_smooth_scroll = {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        let start_timer = start_scroll_timer.clone();
+        Rc::new(move |dx: f32, dy: f32| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let should_start = {
+                let mut s = st.borrow_mut();
+                let cur_x = u.get_doc_content_x();
+                let cur_y = u.get_doc_content_y();
+                if !s.scroll_active {
+                    s.scroll_target_x = cur_x;
+                    s.scroll_target_y = cur_y;
+                }
+                s.scroll_target_x = (s.scroll_target_x + dx).clamp(s.scroll_min_x, 0.0);
+                s.scroll_target_y = (s.scroll_target_y + dy).clamp(s.scroll_min_y, 0.0);
+                if (s.scroll_target_x - cur_x).abs() < 0.6 && (s.scroll_target_y - cur_y).abs() < 0.6 {
+                    let (tx, ty) = (s.scroll_target_x, s.scroll_target_y);
+                    set_scroll_instant(&u, &mut s, tx, ty);
+                    false
+                } else if !s.scroll_active {
+                    s.scroll_active = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_start {
+                start_timer();
+            }
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+        })
+    };
+
+    let smooth_goto_page = {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        let start_timer = start_scroll_timer.clone();
+        Rc::new(move |page: u32| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let max = st.borrow().doc_pages.len() as u32;
+            if max == 0 || page >= max {
+                return;
+            }
+            let should_start = {
+                let mut s = st.borrow_mut();
+                s.current_page = page;
+                u.set_current_page(page as i32);
+                reveal_pill(&u, &mut s);
+                let Some((tx, ty)) = target_scroll_for_page(&s, page) else {
+                    return;
+                };
+                s.scroll_target_x = tx;
+                s.scroll_target_y = ty;
+                if !s.scroll_active {
+                    s.scroll_active = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_start {
+                start_timer();
+            }
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 100);
+        })
+    };
+
+    {
+        let st = state.clone();
+        let go = smooth_goto_page.clone();
         ui.on_viewer_prev_page(move || {
-            let mut s = st.borrow_mut();
-            if s.current_page > 0 {
-                s.current_page -= 1;
-                if let Some(u) = ui_w.upgrade() {
-                    request_current_page_render(&u, &s, &w, &rc);
-                }
+            let cur = st.borrow().current_page;
+            if cur > 0 {
+                go(cur - 1);
             }
         });
     }
     {
         let st = state.clone();
-        let w = worker.clone();
-        let rc = req_counter.clone();
-        let ui_w = ui_weak.clone();
+        let go = smooth_goto_page.clone();
         ui.on_viewer_next_page(move || {
-            let mut s = st.borrow_mut();
-            let max = s.active_doc.as_ref().map(|d| d.pages.len()).unwrap_or(0) as u32;
-            if s.current_page + 1 < max {
-                s.current_page += 1;
-                if let Some(u) = ui_w.upgrade() {
-                    request_current_page_render(&u, &s, &w, &rc);
-                }
+            let (cur, max) = {
+                let s = st.borrow();
+                (s.current_page, s.doc_pages.len() as u32)
+            };
+            if cur + 1 < max {
+                go(cur + 1);
+            }
+        });
+    }
+    {
+        let go = smooth_goto_page.clone();
+        ui.on_viewer_goto_page(move |p| {
+            if p >= 0 {
+                go(p as u32);
             }
         });
     }
@@ -1201,15 +1678,52 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
-        ui.on_viewer_goto_page(move |p| {
-            let mut s = st.borrow_mut();
-            let max = s.active_doc.as_ref().map(|d| d.pages.len()).unwrap_or(0) as u32;
-            if p >= 0 && (p as u32) < max {
-                s.current_page = p as u32;
-                if let Some(u) = ui_w.upgrade() {
-                    request_current_page_render(&u, &s, &w, &rc);
+        ui.on_viewer_set_view_mode(move |mode| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let m = if mode == 1 { 1 } else { 0 };
+            {
+                let mut s = st.borrow_mut();
+                if s.view_mode == m {
+                    return;
+                }
+                let anchor_page = s.current_page;
+                s.view_mode = m;
+                s.settings.reader_horizontal = m == 1;
+                let _ = s.paths.save_settings(&s.settings);
+                u.set_view_mode(m);
+                recompute_layout(&u, &mut s);
+                if let Some((tx, ty)) = target_scroll_for_page(&s, anchor_page) {
+                    set_scroll_instant(&u, &mut s, tx, ty);
+                }
+                sync_visible_slices(&u, &mut s, true);
+                reveal_pill(&u, &mut s);
+            }
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 20);
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_viewport_resized(move |vw, vh| {
+            let Some(u) = ui_w.upgrade() else { return };
+            if vw < 20.0 || vh < 20.0 {
+                return;
+            }
+            {
+                let mut s = st.borrow_mut();
+                if (s.last_viewport_w - vw).abs() < 1.0 && (s.last_viewport_h - vh).abs() < 1.0 {
+                    return;
+                }
+                s.last_viewport_w = vw;
+                s.last_viewport_h = vh;
+                if s.active_doc.is_some() && !s.doc_pages.is_empty() {
+                    recompute_layout(&u, &mut s);
+                    sync_visible_slices(&u, &mut s, true);
                 }
             }
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 60);
         });
     }
     {
@@ -1218,13 +1732,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_zoom_in(move || {
-            let mut s = st.borrow_mut();
-            s.zoom_pct = (s.zoom_pct + 20).min(300);
-            s.zoom_f = s.zoom_pct as f32;
-            s.zoom_render_pending = false;
-            s.zoom_render_timer.stop();
-            if let Some(u) = ui_w.upgrade() {
-                request_current_page_render(&u, &s, &w, &rc);
+            let Some(u) = ui_w.upgrade() else { return };
+            let changed = {
+                let mut s = st.borrow_mut();
+                let step = if s.zoom_pct < 200 { 25.0 } else { 50.0 };
+                let target = s.zoom_f + step;
+                let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
+                reveal_pill(&u, &mut s);
+                apply_zoom_anchored(&u, &mut s, target, sx, sy)
+            };
+            if changed {
+                schedule_visible_renders(&ui_w, &st, &w, &rc, 80);
             }
         });
     }
@@ -1234,13 +1752,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_zoom_out(move || {
-            let mut s = st.borrow_mut();
-            s.zoom_pct = (s.zoom_pct - 20).max(40);
-            s.zoom_f = s.zoom_pct as f32;
-            s.zoom_render_pending = false;
-            s.zoom_render_timer.stop();
-            if let Some(u) = ui_w.upgrade() {
-                request_current_page_render(&u, &s, &w, &rc);
+            let Some(u) = ui_w.upgrade() else { return };
+            let changed = {
+                let mut s = st.borrow_mut();
+                let step = if s.zoom_pct <= 200 { 25.0 } else { 50.0 };
+                let target = s.zoom_f - step;
+                let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
+                reveal_pill(&u, &mut s);
+                apply_zoom_anchored(&u, &mut s, target, sx, sy)
+            };
+            if changed {
+                schedule_visible_renders(&ui_w, &st, &w, &rc, 80);
             }
         });
     }
@@ -1250,13 +1772,16 @@ fn main() -> Result<(), slint::PlatformError> {
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_zoom_reset(move || {
-            let mut s = st.borrow_mut();
-            s.zoom_pct = s.settings.default_zoom_pct;
-            s.zoom_f = s.zoom_pct as f32;
-            s.zoom_render_pending = false;
-            s.zoom_render_timer.stop();
-            if let Some(u) = ui_w.upgrade() {
-                request_current_page_render(&u, &s, &w, &rc);
+            let Some(u) = ui_w.upgrade() else { return };
+            let changed = {
+                let mut s = st.borrow_mut();
+                let target = s.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT) as f32;
+                let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
+                reveal_pill(&u, &mut s);
+                apply_zoom_anchored(&u, &mut s, target, sx, sy)
+            };
+            if changed {
+                schedule_visible_renders(&ui_w, &st, &w, &rc, 40);
             }
         });
     }
@@ -1265,206 +1790,194 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
-        ui.on_viewer_zoom_at(move |delta_y, mouse_cx, mouse_cy, viewport_w, viewport_h| {
+        ui.on_viewer_zoom_at(move |delta_y, screen_x, screen_y, vw, vh| {
             let Some(u) = ui_w.upgrade() else { return };
+            if delta_y.abs() < f32::EPSILON {
+                return;
+            }
+            let changed = {
+                let mut s = st.borrow_mut();
+                s.last_viewport_w = vw;
+                s.last_viewport_h = vh;
+                let clamped_dy = delta_y.clamp(-120.0, 120.0);
+                let factor = (clamped_dy / 260.0).exp();
+                let target = s.zoom_f * factor;
+                reveal_pill(&u, &mut s);
+                apply_zoom_anchored(&u, &mut s, target, screen_x, screen_y)
+            };
+            if changed {
+                schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let kick = kick_smooth_scroll.clone();
+        ui.on_viewer_smooth_scroll(move |dx, dy, vw, vh| {
+            {
+                let mut s = st.borrow_mut();
+                s.last_viewport_w = vw;
+                s.last_viewport_h = vh;
+            }
+            kick(dx, dy);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pan_begin(move || {
             let mut s = st.borrow_mut();
-            if s.active_doc.is_none() || !u.get_has_page_image() || delta_y.abs() < f32::EPSILON {
-                return;
-            }
-            if s.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Sheets) {
-                return;
-            }
-
-            let old_zoom_f = s.zoom_f;
-            let clamped_dy = delta_y.clamp(-120.0, 120.0);
-            let factor = (clamped_dy / 300.0).exp();
-            let new_zoom_f = (old_zoom_f * factor).clamp(40.0, 300.0);
-            if (new_zoom_f - old_zoom_f).abs() < 0.01 {
-                return;
-            }
-            let ratio = new_zoom_f / old_zoom_f;
-            let new_zoom_pct = new_zoom_f.round() as i32;
-            s.zoom_f = new_zoom_f;
-            s.zoom_pct = new_zoom_pct;
-
-            let old_pw = u.get_page_display_w().max(1.0);
-            let old_ph = u.get_page_display_h().max(1.0);
-            let new_pw = (old_pw * ratio).max(160.0);
-            let new_ph = (old_ph * ratio).max(160.0);
-
-            let old_cw = viewport_w.max(old_pw + 80.0);
-            let old_px = (old_cw - old_pw) / 2.0;
-            let old_py = 28.0;
-
-            let old_vx = u.get_doc_content_x();
-            let old_vy = u.get_doc_content_y();
-            let screen_x = mouse_cx + old_vx;
-            let screen_y = mouse_cy + old_vy;
-
-            let u_norm = (mouse_cx - old_px) / old_pw;
-            let v_norm = (mouse_cy - old_py) / old_ph;
-
-            let new_cw = viewport_w.max(new_pw + 80.0);
-            let new_ch = viewport_h.max(new_ph + 120.0);
-            let new_px = (new_cw - new_pw) / 2.0;
-            let new_py = 28.0;
-
-            let new_cx = new_px + u_norm * new_pw;
-            let new_cy = new_py + v_norm * new_ph;
-
-            let min_vx = (viewport_w - new_cw).min(0.0);
-            let min_vy = (viewport_h - new_ch).min(0.0);
-            let new_vx = (screen_x - new_cx).clamp(min_vx, 0.0);
-            let new_vy = (screen_y - new_cy).clamp(min_vy, 0.0);
-
-            u.set_zoom_pct(new_zoom_pct);
-            u.set_page_display_w(new_pw);
-            u.set_page_display_h(new_ph);
-            u.set_doc_content_x(new_vx);
-            u.set_doc_content_y(new_vy);
+            s.dragging = true;
             s.scroll_active = false;
             s.scroll_timer.stop();
-            s.scroll_target_x = new_vx;
-            s.scroll_target_y = new_vy;
-            s.scroll_last_x = new_vx;
-            s.scroll_last_y = new_vy;
-            s.scroll_min_x = min_vx;
-            s.scroll_min_y = min_vy;
-            s.last_viewport_w = viewport_w;
-            s.last_viewport_h = viewport_h;
-
-            // Debounce crisp raster re-render after rapid wheel ticks settle
-            s.zoom_render_pending = true;
-            let st_t = st.clone();
-            let w_t = w.clone();
-            let rc_t = rc.clone();
-            let ui_t = ui_w.clone();
-            s.zoom_render_timer.start(
-                TimerMode::SingleShot,
-                Duration::from_millis(80),
-                move || {
-                    let mut st_b = st_t.borrow_mut();
-                    st_b.zoom_render_pending = false;
-                    if let Some(u_b) = ui_t.upgrade() {
-                        request_current_page_render(&u_b, &st_b, &w_t, &rc_t);
-                    }
-                },
-            );
+            if let Some(u) = ui_w.upgrade() {
+                let cx = u.get_doc_content_x();
+                let cy = u.get_doc_content_y();
+                s.scroll_target_x = cx;
+                s.scroll_target_y = cy;
+                s.scroll_last_x = cx;
+                s.scroll_last_y = cy;
+            }
         });
     }
-
-    // Smooth accumulated scrolling for mouse wheel, trackpad, and reading keys
-    let kick_smooth_scroll = {
+    {
         let st = state.clone();
         let ui_w = ui_weak.clone();
-        Rc::new(move |dx: f32, dy: f32, vw: f32, vh: f32, cw: f32, ch: f32| {
+        ui.on_viewer_pan_delta(move |dx, dy| {
             let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
-            let cur_x = u.get_doc_content_x();
-            let cur_y = u.get_doc_content_y();
-            let min_x = (vw - cw).min(0.0);
-            let min_y = (vh - ch).min(0.0);
-            s.scroll_min_x = min_x;
-            s.scroll_min_y = min_y;
-            s.last_viewport_w = vw;
-            s.last_viewport_h = vh;
-
-            // If user dragged the Flickable directly since our last tick, re-sync target
-            if !s.scroll_active
-                || (cur_x - s.scroll_last_x).abs() > 2.0
-                || (cur_y - s.scroll_last_y).abs() > 2.0
-            {
-                s.scroll_target_x = cur_x;
-                s.scroll_target_y = cur_y;
-                s.scroll_last_x = cur_x;
-                s.scroll_last_y = cur_y;
-            }
-
-            s.scroll_target_x = (s.scroll_target_x + dx).clamp(min_x, 0.0);
-            s.scroll_target_y = (s.scroll_target_y + dy).clamp(min_y, 0.0);
-
-            if (s.scroll_target_x - cur_x).abs() < 0.5 && (s.scroll_target_y - cur_y).abs() < 0.5 {
-                u.set_doc_content_x(s.scroll_target_x);
-                u.set_doc_content_y(s.scroll_target_y);
-                s.scroll_last_x = s.scroll_target_x;
-                s.scroll_last_y = s.scroll_target_y;
-                s.scroll_active = false;
-                s.scroll_timer.stop();
+            if !s.dragging {
                 return;
             }
-
-            if !s.scroll_active {
-                s.scroll_active = true;
-                let st_t = st.clone();
-                let ui_t = ui_w.clone();
-                s.scroll_timer.start(
-                    TimerMode::Repeated,
-                    Duration::from_millis(16),
-                    move || {
-                        let Some(u_b) = ui_t.upgrade() else { return };
-                        let mut st_b = st_t.borrow_mut();
-                        if !st_b.scroll_active {
-                            st_b.scroll_timer.stop();
-                            return;
-                        }
-                        let cx = u_b.get_doc_content_x();
-                        let cy = u_b.get_doc_content_y();
-                        if (cx - st_b.scroll_last_x).abs() > 2.5
-                            || (cy - st_b.scroll_last_y).abs() > 2.5
-                        {
-                            st_b.scroll_active = false;
-                            st_b.scroll_timer.stop();
-                            return;
-                        }
-                        let rem_x = st_b.scroll_target_x - cx;
-                        let rem_y = st_b.scroll_target_y - cy;
-                        if rem_x.abs() < 0.5 && rem_y.abs() < 0.5 {
-                            let tx = st_b.scroll_target_x;
-                            let ty = st_b.scroll_target_y;
-                            u_b.set_doc_content_x(tx);
-                            u_b.set_doc_content_y(ty);
-                            st_b.scroll_last_x = tx;
-                            st_b.scroll_last_y = ty;
-                            st_b.scroll_active = false;
-                            st_b.scroll_timer.stop();
-                        } else {
-                            let alpha = 0.28_f32;
-                            let nx = (cx + rem_x * alpha).clamp(st_b.scroll_min_x, 0.0);
-                            let ny = (cy + rem_y * alpha).clamp(st_b.scroll_min_y, 0.0);
-                            u_b.set_doc_content_x(nx);
-                            u_b.set_doc_content_y(ny);
-                            st_b.scroll_last_x = nx;
-                            st_b.scroll_last_y = ny;
-                        }
-                    },
-                );
-            }
-        })
-    };
+            let nx = u.get_doc_content_x() + dx;
+            let ny = u.get_doc_content_y() + dy;
+            set_scroll_instant(&u, &mut s, nx, ny);
+        });
+    }
     {
-        let kick = kick_smooth_scroll.clone();
-        ui.on_viewer_smooth_scroll(move |dx, dy, vw, vh, cw, ch| {
-            kick(dx, dy, vw, vh, cw, ch);
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pan_end(move || {
+            st.borrow_mut().dragging = false;
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 40);
         });
     }
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
-        let kick = kick_smooth_scroll.clone();
-        ui.on_viewer_key_scroll(move |dy| {
+        ui.on_viewer_reveal_pill(move || {
+            if let Some(u) = ui_w.upgrade() {
+                reveal_pill(&u, &mut st.borrow_mut());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_scrollbar_jump(move |frac| {
             let Some(u) = ui_w.upgrade() else { return };
-            let (vw, vh, pw, ph) = {
+            let f = frac.clamp(0.0, 1.0);
+            {
+                let mut s = st.borrow_mut();
+                if s.view_mode == 1 {
+                    let nx = s.scroll_min_x * f;
+                    set_scroll_instant(&u, &mut s, nx, u.get_doc_content_y());
+                } else {
+                    let ny = s.scroll_min_y * f;
+                    set_scroll_instant(&u, &mut s, u.get_doc_content_x(), ny);
+                }
+                reveal_pill(&u, &mut s);
+            }
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 40);
+        });
+    }
+    {
+        let st = state.clone();
+        let kick = kick_smooth_scroll.clone();
+        let go = smooth_goto_page.clone();
+        ui.on_viewer_key_nav(move |key, shift| {
+            let (mode, vh, cur, max, can_pan_x) = {
                 let s = st.borrow();
                 (
-                    s.last_viewport_w,
-                    s.last_viewport_h,
-                    u.get_page_display_w(),
-                    u.get_page_display_h(),
+                    s.view_mode,
+                    s.last_viewport_h.max(200.0),
+                    s.current_page,
+                    s.doc_pages.len() as u32,
+                    s.scroll_min_x < -1.0,
                 )
             };
-            let cw = vw.max(pw + 80.0);
-            let ch = vh.max(ph + 120.0);
-            kick(0.0, dy, vw, vh, cw, ch);
+            match key.as_str() {
+                "up" => kick(0.0, 110.0),
+                "down" => kick(0.0, -110.0),
+                "left" => {
+                    if mode == 1 {
+                        if cur > 0 {
+                            go(cur - 1);
+                        }
+                    } else if can_pan_x {
+                        kick(110.0, 0.0);
+                    } else if cur > 0 {
+                        go(cur - 1);
+                    }
+                }
+                "right" => {
+                    if mode == 1 {
+                        if cur + 1 < max {
+                            go(cur + 1);
+                        }
+                    } else if can_pan_x {
+                        kick(-110.0, 0.0);
+                    } else if cur + 1 < max {
+                        go(cur + 1);
+                    }
+                }
+                "pageup" => {
+                    if mode == 1 {
+                        if cur > 0 {
+                            go(cur - 1);
+                        }
+                    } else {
+                        kick(0.0, vh * 0.85);
+                    }
+                }
+                "pagedown" => {
+                    if mode == 1 {
+                        if cur + 1 < max {
+                            go(cur + 1);
+                        }
+                    } else {
+                        kick(0.0, -vh * 0.85);
+                    }
+                }
+                "space" => {
+                    if mode == 1 {
+                        if shift {
+                            if cur > 0 {
+                                go(cur - 1);
+                            }
+                        } else if cur + 1 < max {
+                            go(cur + 1);
+                        }
+                    } else {
+                        kick(0.0, if shift { vh * 0.8 } else { -vh * 0.8 });
+                    }
+                }
+                "home" => {
+                    if max > 0 {
+                        go(0);
+                    }
+                }
+                "end" => {
+                    if max > 0 {
+                        go(max - 1);
+                    }
+                }
+                _ => {}
+            }
         });
     }
 
@@ -1476,11 +1989,19 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let s = st.borrow();
             if let Some(doc) = s.active_doc.as_ref() {
+                let bucket = zoom_bucket(s.zoom_pct);
+                let (pw, ph) = s
+                    .doc_pages
+                    .get(s.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                let scale = raster_scale_for_page(bucket, pw, ph);
                 let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
                 w.send(WorkerJob::RefreshDocState {
                     doc_id: doc.id,
                     page: s.current_page,
-                    scale: (s.zoom_pct as f32 / 100.0) * 1.5,
+                    scale,
+                    zoom_bucket: bucket,
                     request_id: req_id,
                 });
             }

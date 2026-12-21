@@ -42,6 +42,7 @@ pub struct AppSettings {
     pub sidebar_collapsed: bool,
     pub reading_night_mode: bool,
     pub auto_open_last: bool,
+    pub reader_horizontal: bool,
 }
 
 impl Default for AppSettings {
@@ -56,6 +57,7 @@ impl Default for AppSettings {
             sidebar_collapsed: false,
             reading_night_mode: false,
             auto_open_last: false,
+            reader_horizontal: false,
         }
     }
 }

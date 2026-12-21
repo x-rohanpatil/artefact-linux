@@ -12,11 +12,11 @@ import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill } from "components.slint";
 import { Sidebar, WorkspaceRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData } from "viewer.slint";
 import { NotesView, NoteListItem, CheckItemRow, MdPreviewBlock } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, NoteListItem, CheckItemRow, MdPreviewBlock }
+export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, CheckItemRow, MdPreviewBlock }
 
 export component MainWindow inherits Window {
     title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — Artefact") : "Artefact";
@@ -83,12 +83,13 @@ export component MainWindow inherits Window {
     in property <int> current-page: 0;
     in property <int> page-count: 0;
     in property <int> zoom-pct: 100;
-    in property <image> page-image;
-    in property <bool> has-page-image: false;
-    in property <length> page-display-w: 600px;
-    in property <length> page-display-h: 800px;
+    in property <int> view-mode: 0;
+    in property <[PageSliceData]> visible-pages;
     in-out property <length> doc-content-x: 0px;
     in-out property <length> doc-content-y: 0px;
+    in property <length> doc-content-w: 0px;
+    in property <length> doc-content-h: 0px;
+    in property <bool> pill-visible: true;
     in property <string> page-text: "";
     in property <string> slide-notes: "";
     in-out property <bool> viewer-left-open: true;
@@ -168,8 +169,15 @@ export component MainWindow inherits Window {
     callback viewer-zoom-out();
     callback viewer-zoom-reset();
     callback viewer-zoom-at(float, float, float, float, float);
-    callback viewer-smooth-scroll(float, float, float, float, float, float);
-    callback viewer-key-scroll(float);
+    callback viewer-smooth-scroll(float, float, float, float);
+    callback viewer-key-nav(string, bool);
+    callback viewer-set-view-mode(int);
+    callback viewer-viewport-resized(float, float);
+    callback viewer-pan-begin();
+    callback viewer-pan-delta(float, float);
+    callback viewer-pan-end();
+    callback viewer-reveal-pill();
+    callback viewer-scrollbar-jump(float);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
@@ -268,25 +276,41 @@ export component MainWindow inherits Window {
                     return accept;
                 }
             }
-            if ev.text == Key.PageDown && root.active-tab == 1 {
-                root.viewer-next-page();
-                return accept;
-            }
-            if ev.text == Key.PageUp && root.active-tab == 1 {
-                root.viewer-prev-page();
-                return accept;
-            }
             if root.active-tab == 1 && root.doc-kind-id != 3 {
+                if ev.text == Key.PageDown {
+                    root.viewer-key-nav("pagedown", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.PageUp {
+                    root.viewer-key-nav("pageup", ev.modifiers.shift);
+                    return accept;
+                }
                 if ev.text == Key.DownArrow {
-                    root.viewer-key-scroll(-96);
+                    root.viewer-key-nav("down", ev.modifiers.shift);
                     return accept;
                 }
                 if ev.text == Key.UpArrow {
-                    root.viewer-key-scroll(96);
+                    root.viewer-key-nav("up", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.RightArrow {
+                    root.viewer-key-nav("right", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.LeftArrow {
+                    root.viewer-key-nav("left", ev.modifiers.shift);
                     return accept;
                 }
                 if ev.text == " " {
-                    root.viewer-key-scroll(ev.modifiers.shift ? 320 : -320);
+                    root.viewer-key-nav("space", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.Home {
+                    root.viewer-key-nav("home", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.End {
+                    root.viewer-key-nav("end", ev.modifiers.shift);
                     return accept;
                 }
             }
@@ -390,12 +414,13 @@ export component MainWindow inherits Window {
                         current-page: root.current-page;
                         page-count: root.page-count;
                         zoom-pct: root.zoom-pct;
-                        page-image: root.page-image;
-                        has-page-image: root.has-page-image;
-                        page-display-w: root.page-display-w;
-                        page-display-h: root.page-display-h;
+                        view-mode: root.view-mode;
+                        visible-pages: root.visible-pages;
                         doc-content-x <=> root.doc-content-x;
                         doc-content-y <=> root.doc-content-y;
+                        doc-content-w: root.doc-content-w;
+                        doc-content-h: root.doc-content-h;
+                        pill-visible: root.pill-visible;
                         page-text: root.page-text;
                         slide-notes: root.slide-notes;
                         left-panel-open <=> root.viewer-left-open;
@@ -425,7 +450,14 @@ export component MainWindow inherits Window {
                         zoom-out => { root.viewer-zoom-out(); }
                         zoom-reset => { root.viewer-zoom-reset(); }
                         zoom-at(dy, mx, my, vw, vh) => { root.viewer-zoom-at(dy, mx, my, vw, vh); }
-                        smooth-scroll(dx, dy, vw, vh, cw, ch) => { root.viewer-smooth-scroll(dx, dy, vw, vh, cw, ch); }
+                        smooth-scroll(dx, dy, vw, vh) => { root.viewer-smooth-scroll(dx, dy, vw, vh); }
+                        set-view-mode(m) => { root.viewer-set-view-mode(m); }
+                        viewport-resized(vw, vh) => { root.viewer-viewport-resized(vw, vh); }
+                        pan-begin => { root.viewer-pan-begin(); }
+                        pan-delta(dx, dy) => { root.viewer-pan-delta(dx, dy); }
+                        pan-end => { root.viewer-pan-end(); }
+                        reveal-pill => { root.viewer-reveal-pill(); }
+                        scrollbar-jump(frac) => { root.viewer-scrollbar-jump(frac); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }

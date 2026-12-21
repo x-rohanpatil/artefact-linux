@@ -1,8 +1,9 @@
 //! Background worker threads so heavy PDF/Office/thumbnail/portal work never blocks Slint's UI thread.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 
 use artefact::{
@@ -23,7 +24,9 @@ pub enum WorkerJob {
         doc_id: u64,
         page: u32,
         scale: f32,
+        zoom_bucket: i32,
         request_id: u64,
+        epoch: u64,
         kind: DocumentKind,
     },
     RenderThumbnail {
@@ -67,6 +70,7 @@ pub enum WorkerJob {
         doc_id: u64,
         page: u32,
         scale: f32,
+        zoom_bucket: i32,
         request_id: u64,
     },
     Shutdown,
@@ -92,6 +96,7 @@ pub enum WorkerEvent {
     PageRendered {
         doc_id: u64,
         page: u32,
+        zoom_bucket: i32,
         request_id: u64,
         image: RenderedImage,
         page_text: String,
@@ -100,6 +105,7 @@ pub enum WorkerEvent {
     PageRenderFailed {
         doc_id: u64,
         page: u32,
+        zoom_bucket: i32,
         error: String,
     },
     ThumbnailReady {
@@ -141,6 +147,7 @@ pub enum WorkerEvent {
 
 pub struct WorkerPool {
     tx: Sender<WorkerJob>,
+    render_epoch: Arc<AtomicU64>,
 }
 
 impl WorkerPool {
@@ -150,6 +157,8 @@ impl WorkerPool {
     {
         let (tx, rx) = mpsc::channel::<WorkerJob>();
         let on_event = Arc::new(on_event);
+        let render_epoch = Arc::new(AtomicU64::new(0));
+        let worker_epoch = render_epoch.clone();
         thread::Builder::new()
             .name("artefact-worker".into())
             .spawn(move || {
@@ -228,32 +237,42 @@ impl WorkerPool {
                             doc_id,
                             page,
                             scale,
+                            zoom_bucket,
                             request_id,
+                            epoch,
                             kind,
-                        } => match engine.render_page(doc_id, page, scale) {
-                            Ok(image) => {
-                                let page_text =
-                                    engine.page_text(doc_id, page).unwrap_or_default();
-                                let slide_notes = if kind == DocumentKind::Slides {
-                                    engine.slide_notes(doc_id, page).unwrap_or_default()
-                                } else {
-                                    String::new()
-                                };
-                                on_event(WorkerEvent::PageRendered {
+                        } => {
+                            // Drop stale off-screen/superseded render requests immediately
+                            if epoch < worker_epoch.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            match engine.render_page(doc_id, page, scale) {
+                                Ok(image) => {
+                                    let page_text =
+                                        engine.page_text(doc_id, page).unwrap_or_default();
+                                    let slide_notes = if kind == DocumentKind::Slides {
+                                        engine.slide_notes(doc_id, page).unwrap_or_default()
+                                    } else {
+                                        String::new()
+                                    };
+                                    on_event(WorkerEvent::PageRendered {
+                                        doc_id,
+                                        page,
+                                        zoom_bucket,
+                                        request_id,
+                                        image,
+                                        page_text,
+                                        slide_notes,
+                                    });
+                                }
+                                Err(e) => on_event(WorkerEvent::PageRenderFailed {
                                     doc_id,
                                     page,
-                                    request_id,
-                                    image,
-                                    page_text,
-                                    slide_notes,
-                                });
+                                    zoom_bucket,
+                                    error: e.to_string(),
+                                }),
                             }
-                            Err(e) => on_event(WorkerEvent::PageRenderFailed {
-                                doc_id,
-                                page,
-                                error: e.to_string(),
-                            }),
-                        },
+                        }
                         WorkerJob::RenderThumbnail { path, max_side } => {
                             if let Ok(image) = engine.thumbnail(&path, max_side) {
                                 on_event(WorkerEvent::ThumbnailReady { path, image });
@@ -323,6 +342,7 @@ impl WorkerPool {
                             doc_id,
                             page,
                             scale,
+                            zoom_bucket,
                             request_id,
                         } => {
                             if let Ok(info) = engine.document(doc_id) {
@@ -346,6 +366,7 @@ impl WorkerPool {
                                         on_event(WorkerEvent::PageRendered {
                                             doc_id,
                                             page,
+                                            zoom_bucket,
                                             request_id,
                                             image,
                                             page_text,
@@ -360,7 +381,11 @@ impl WorkerPool {
             })
             .expect("spawn artefact-worker");
 
-        Self { tx }
+        Self { tx, render_epoch }
+    }
+
+    pub fn bump_render_epoch(&self) -> u64 {
+        self.render_epoch.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn send(&self, job: WorkerJob) {

@@ -54,7 +54,7 @@ impl EngineBridge {
     }
 
     pub fn render_page(&self, doc: u64, page: u32, scale: f32) -> Result<RenderedImage, MobileError> {
-        self.session.render_page(doc, page, scale.clamp(0.15, 4.0), None)
+        self.session.render_page(doc, page, scale.clamp(0.15, 7.5), None)
     }
 
     pub fn thumbnail(&self, path: &str, max_side: u32) -> Result<RenderedImage, MobileError> {
