@@ -1,6 +1,8 @@
 # Artefact for Linux (`artefact-linux`)
 
-A native Linux desktop port of [Artefact](https://github.com), built with **Slint** and powered directly by Artefact's pure Rust document engine (`PdfCraft`, `WordCraft`, `DeckCraft`, `GridCraft`, and `LightCraft`).
+> **Disclaimer:** This is an **unofficial**, independent Linux desktop port and is **not affiliated with, maintained by, or endorsed by** the official [Artefact](https://github.com/Chethan616/Artefact) project or its authors. The project name is temporary while in early development.
+
+A native Linux desktop port of [Artefact](https://github.com/Chethan616/Artefact), built with **Slint** and powered directly by Artefact's pure Rust document engine (`PdfCraft`, `WordCraft`, `DeckCraft`, `GridCraft`, and `LightCraft`).
 
 > **Status:** Early working prototype (Phases 1 & 2 complete). Tested on CachyOS (Arch Linux / Wayland / Hyprland).
 
@@ -37,5 +39,5 @@ cargo build --release -p artefact-linux
 ```
 
 ## Credits & License
-- **Upstream Project & Rust Engine:** Built on [Artefact](https://github.com) by the ArtefactApp / ArtCraft Team and storytold's document engines.
+- **Upstream Project & Rust Engine:** Built on [Artefact](https://github.com/Chethan616/Artefact) by the ArtefactApp / ArtCraft Team and storytold's document engines.
 - **License:** Dual-licensed under the **MIT License** or **Apache License 2.0**, matching the upstream repository. See `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, and `ATTRIBUTION.md` for full details.
