@@ -49,6 +49,10 @@ export component MainWindow inherits Window {
     in property <string> toast-text: "";
     in property <bool> toast-error: false;
 
+    // Drag-and-drop overlay (X11 / XWayland via winit)
+    in-out property <bool> drag-overlay-visible: false;
+    in property <string> drag-overlay-text: "";
+
     // Password modal
     in-out property <bool> password-modal-open: false;
     in property <string> password-file-name: "";
@@ -575,6 +579,55 @@ export component MainWindow inherits Window {
                                 tint: Candy.sky;
                                 clicked => { root.submit-password(root.password-input); }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Drag-and-drop overlay
+            if root.drag-overlay-visible: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: Theme.overlay-scrim;
+
+                GlassPanel {
+                    width: 420px;
+                    height: 170px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-color: Candy.sky;
+                    border-width: 2px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        padding: 24px;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Icon {
+                                data: Icons.folder-open;
+                                icon-size: 32px;
+                                tint: Candy.sky;
+                            }
+                        }
+
+                        Text {
+                            text: "Drop to open document";
+                            font-family: Theme.font-sans;
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                            horizontal-alignment: center;
+                        }
+
+                        if root.drag-overlay-text != "": Text {
+                            text: root.drag-overlay-text;
+                            font-family: Theme.font-sans;
+                            font-size: 12.5px;
+                            color: Theme.ink-soft;
+                            horizontal-alignment: center;
+                            overflow: elide;
                         }
                     }
                 }

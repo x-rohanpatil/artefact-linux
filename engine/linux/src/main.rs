@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use artefact::{DocumentInfo, DocumentKind, SheetInfo};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
 
 struct UiContext {
@@ -1918,6 +1919,49 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+
+    // Drag-and-drop file opening via winit (works on X11 / XWayland; winit 0.30.13
+    // does not yet emit HoveredFile/DroppedFile on native Wayland).
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.window().on_winit_window_event(move |_win, event| match event {
+            WindowEvent::HoveredFile(path) => {
+                if let Some(u) = ui_w.upgrade() {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    u.set_drag_overlay_text(name.into());
+                    u.set_drag_overlay_visible(true);
+                }
+                EventResult::Propagate
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_drag_overlay_visible(false);
+                }
+                EventResult::Propagate
+            }
+            WindowEvent::DroppedFile(path) => {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_drag_overlay_visible(false);
+                    if path.is_file() {
+                        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                        w.send(WorkerJob::OpenFile {
+                            path: abs.to_string_lossy().into_owned(),
+                            password: None,
+                        });
+                    } else {
+                        show_toast(&u, &mut st.borrow_mut(), "Please drop a file, not a folder", true);
+                    }
+                }
+                EventResult::PreventDefault
+            }
+            _ => EventResult::Propagate,
         });
     }
 
