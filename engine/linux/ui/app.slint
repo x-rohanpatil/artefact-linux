@@ -38,6 +38,7 @@ export component MainWindow inherits Window {
     // Shell state
     in-out property <int> active-tab: 0; // 0=Desk, 1=Viewer, 2=Notes, 3=Tools, 4=Settings
     in-out property <bool> sidebar-collapsed: false;
+    in-out property <bool> is-fullscreen: false;
     in property <string> engine-version: "0.14.0";
     in property <int> tool-count: 0;
     in property <string> config-path: "";
@@ -123,6 +124,8 @@ export component MainWindow inherits Window {
     callback open-file-path(string);
     callback pin-workspace-dialog();
     callback toggle-sidebar();
+    callback toggle-fullscreen();
+    callback exit-fullscreen();
     callback toggle-theme();
     callback theme-changed(int);
     callback clean-toggled(bool);
@@ -242,9 +245,17 @@ export component MainWindow inherits Window {
                     return accept;
                 }
             }
+            if ev.text == Key.F11 {
+                root.toggle-fullscreen();
+                return accept;
+            }
             if ev.text == Key.Escape {
                 if root.password-modal-open {
                     root.cancel-password();
+                    return accept;
+                }
+                if root.is-fullscreen {
+                    root.exit-fullscreen();
                     return accept;
                 }
             }
@@ -295,7 +306,7 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 spacing: 0px;
 
-                Sidebar {
+                if !(root.is-fullscreen && root.active-tab == 1): Sidebar {
                     active-tab: root.active-tab;
                     has-doc: root.doc-open;
                     doc-name: root.doc-name;
@@ -365,6 +376,7 @@ export component MainWindow inherits Window {
                         left-panel-open <=> root.viewer-left-open;
                         left-tab <=> root.viewer-left-tab;
                         right-panel-open <=> root.viewer-right-open;
+                        is-fullscreen: root.is-fullscreen;
                         outline: root.outline;
                         comments: root.comments;
                         search-hits: root.search-hits;
@@ -380,6 +392,7 @@ export component MainWindow inherits Window {
                         formula-text <=> root.formula-text;
                         selected-cell-ref: root.selected-cell-ref;
                         back-to-desk => { root.active-tab = 0; }
+                        toggle-fullscreen => { root.toggle-fullscreen(); }
                         prev-page => { root.viewer-prev-page(); }
                         next-page => { root.viewer-next-page(); }
                         goto-page(p) => { root.viewer-goto-page(p); }

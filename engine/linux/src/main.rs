@@ -727,6 +727,25 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
+        let ui_w = ui_weak.clone();
+        ui.on_toggle_fullscreen(move || {
+            if let Some(u) = ui_w.upgrade() {
+                let next = !u.get_is_fullscreen();
+                u.window().set_fullscreen(next);
+                u.set_is_fullscreen(next);
+            }
+        });
+    }
+    {
+        let ui_w = ui_weak.clone();
+        ui.on_exit_fullscreen(move || {
+            if let Some(u) = ui_w.upgrade() {
+                u.window().set_fullscreen(false);
+                u.set_is_fullscreen(false);
+            }
+        });
+    }
+    {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_toggle_theme(move || {

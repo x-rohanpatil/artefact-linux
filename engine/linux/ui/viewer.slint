@@ -81,6 +81,7 @@ export component ViewerView inherits VerticalLayout {
     in-out property <bool> left-panel-open: true;
     in-out property <int> left-tab: 0; // 0=Outline, 1=Comments, 2=Search
     in-out property <bool> right-panel-open: false;
+    in property <bool> is-fullscreen: false;
 
     // Data lists
     in property <[OutlineRow]> outline;
@@ -102,6 +103,7 @@ export component ViewerView inherits VerticalLayout {
 
     // Callbacks
     callback back-to-desk();
+    callback toggle-fullscreen();
     callback prev-page();
     callback next-page();
     callback goto-page(int);
@@ -133,7 +135,7 @@ export component ViewerView inherits VerticalLayout {
     spacing: 0px;
 
     // Top glass toolbar
-    Rectangle {
+    if !root.is-fullscreen: Rectangle {
         height: 54px;
         background: Theme.frost;
 
@@ -253,11 +255,20 @@ export component ViewerView inherits VerticalLayout {
                     clicked => { root.right-panel-open = !root.right-panel-open; }
                 }
             }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: root.is-fullscreen ? Icons.minimize : Icons.maximize;
+                    active: root.is-fullscreen;
+                    clicked => { root.toggle-fullscreen(); }
+                }
+            }
         }
     }
 
     // Inline Word quick-edit toolbar (DOCX/DOC/ODT/RTF)
-    if root.doc-kind-id == 1: Rectangle {
+    if root.doc-kind-id == 1 && !root.is-fullscreen: Rectangle {
         height: 44px;
         background: Theme.glass-strong;
         Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
@@ -357,7 +368,7 @@ export component ViewerView inherits VerticalLayout {
         spacing: 0px;
 
         // Left collapsible sidebar: Outline / Comments / Search
-        if root.left-panel-open && root.doc-kind-id != 3: Rectangle {
+        if root.left-panel-open && root.doc-kind-id != 3 && !root.is-fullscreen: Rectangle {
             width: 268px;
             background: Theme.frost;
 
@@ -783,6 +794,12 @@ export component ViewerView inherits VerticalLayout {
                     Rectangle { width: 1px; height: 20px; background: Theme.line; y: 12px; }
 
                     IconBtn { btn-size: 30px; icon: Icons.copy; clicked => { root.copy-page-text(); } }
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: root.is-fullscreen ? Icons.minimize : Icons.maximize;
+                        active: root.is-fullscreen;
+                        clicked => { root.toggle-fullscreen(); }
+                    }
                 }
             }
         }
@@ -983,7 +1000,7 @@ export component ViewerView inherits VerticalLayout {
         }
 
         // Right collapsible Inspector panel (Metadata, Export, Extracted Page Text)
-        if root.right-panel-open: Rectangle {
+        if root.right-panel-open && !root.is-fullscreen: Rectangle {
             width: 280px;
             background: Theme.frost;
 
