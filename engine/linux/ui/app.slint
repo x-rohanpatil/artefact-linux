@@ -9,14 +9,53 @@ import "../../assets/fonts/SourceSerif4-Semibold.ttf";
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, CandyPill } from "components.slint";
+import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData } from "viewer.slint";
 import { NotesView, NoteListItem, CheckItemRow, MdPreviewBlock } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, NoteListItem, CheckItemRow, MdPreviewBlock }
+export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, CheckItemRow, MdPreviewBlock }
+
+component ShortcutRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> keys;
+    spacing: 12px;
+    height: 28px;
+
+    Text {
+        text: root.label;
+        font-family: Theme.font-sans;
+        font-size: 12.5px;
+        color: Theme.ink;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+
+    Rectangle {
+        height: 22px;
+        border-radius: 6px;
+        background: Theme.input-bg;
+        border-width: 1px;
+        border-color: Theme.rim;
+        y: 3px;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            alignment: center;
+            Text {
+                text: root.keys;
+                font-family: Theme.font-mono;
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.ink-soft;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
 
 export component MainWindow inherits Window {
     title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — Artefact") : "Artefact";
@@ -26,17 +65,20 @@ export component MainWindow inherits Window {
     min-height: 600px;
     default-font-family: Theme.font-sans;
     background: Theme.wall-mid;
+    forward-focus: key-scope;
 
     // Global theme state (re-exported for Rust)
     in-out property <bool> dark-mode: false;
     in-out property <bool> clean-appearance: false;
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
+    in-out property <bool> reader-dark-canvas: false;
     in-out property <int> theme-choice: 1;
 
     // Shell state
     in-out property <int> active-tab: 0; // 0=Desk, 1=Viewer, 2=Notes, 3=Tools, 4=Settings
     in-out property <bool> sidebar-collapsed: false;
+    in-out property <bool> is-fullscreen: false;
     in property <string> engine-version: "0.14.0";
     in property <int> tool-count: 0;
     in property <string> config-path: "";
@@ -47,11 +89,18 @@ export component MainWindow inherits Window {
     in property <string> toast-text: "";
     in property <bool> toast-error: false;
 
+    // Drag-and-drop overlay (X11 / XWayland via winit)
+    in-out property <bool> drag-overlay-visible: false;
+    in property <string> drag-overlay-text: "";
+
     // Password modal
     in-out property <bool> password-modal-open: false;
     in property <string> password-file-name: "";
     in property <bool> password-wrong: false;
     in-out property <string> password-input: "";
+
+    // Keyboard shortcuts modal
+    in-out property <bool> shortcuts-modal-open: false;
 
     // Dashboard
     in-out property <int> desk-filter: 0;
@@ -77,10 +126,13 @@ export component MainWindow inherits Window {
     in property <int> current-page: 0;
     in property <int> page-count: 0;
     in property <int> zoom-pct: 100;
-    in property <image> page-image;
-    in property <bool> has-page-image: false;
-    in property <length> page-display-w: 600px;
-    in property <length> page-display-h: 800px;
+    in property <int> view-mode: 0;
+    in property <[PageSliceData]> visible-pages;
+    in-out property <length> doc-content-x: 0px;
+    in-out property <length> doc-content-y: 0px;
+    in property <length> doc-content-w: 0px;
+    in property <length> doc-content-h: 0px;
+    in property <bool> pill-visible: true;
     in property <string> page-text: "";
     in property <string> slide-notes: "";
     in-out property <bool> viewer-left-open: true;
@@ -122,6 +174,8 @@ export component MainWindow inherits Window {
     callback open-file-path(string);
     callback pin-workspace-dialog();
     callback toggle-sidebar();
+    callback toggle-fullscreen();
+    callback exit-fullscreen();
     callback toggle-theme();
     callback theme-changed(int);
     callback clean-toggled(bool);
@@ -157,6 +211,19 @@ export component MainWindow inherits Window {
     callback viewer-zoom-in();
     callback viewer-zoom-out();
     callback viewer-zoom-reset();
+    callback viewer-zoom-at(float, float, float, float, float);
+    callback viewer-smooth-scroll(float, float, float, float);
+    callback viewer-key-nav(string, bool);
+    callback viewer-set-view-mode(int);
+    callback viewer-toggle-dark-canvas();
+    callback viewer-open-find();
+    callback viewer-hud-hover-changed(bool);
+    callback viewer-viewport-resized(float, float);
+    callback viewer-pan-begin();
+    callback viewer-pan-delta(float, float);
+    callback viewer-pan-end();
+    callback viewer-reveal-pill();
+    callback viewer-scrollbar-jump(float);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
@@ -184,18 +251,24 @@ export component MainWindow inherits Window {
     changed clean-appearance => { Theme.clean = root.clean-appearance; }
     changed toolbar-labels => { Theme.toolbar-labels = root.toolbar-labels; }
     changed system-font => { Theme.system-font = root.system-font; }
+    changed reader-dark-canvas => { Theme.reader-dark-canvas = root.reader-dark-canvas; }
 
     init => {
         Theme.dark = root.dark-mode;
         Theme.clean = root.clean-appearance;
         Theme.toolbar-labels = root.toolbar-labels;
         Theme.system-font = root.system-font;
+        Theme.reader-dark-canvas = root.reader-dark-canvas;
     }
 
     // Keyboard shortcuts scope
     key-scope := FocusScope {
         key-pressed(ev) => {
             if ev.modifiers.control {
+                if ev.text == "b" || ev.text == "B" {
+                    root.toggle-sidebar();
+                    return accept;
+                }
                 if ev.text == "o" || ev.text == "O" {
                     root.open-file-dialog();
                     return accept;
@@ -236,20 +309,76 @@ export component MainWindow inherits Window {
                     root.new-note();
                     return accept;
                 }
+                if ev.text == "m" || ev.text == "M" {
+                    if root.doc-open {
+                        root.viewer-set-view-mode(root.view-mode == 1 ? 0 : 1);
+                    }
+                    return accept;
+                }
+                if ev.text == "/" || ev.text == "?" {
+                    root.shortcuts-modal-open = !root.shortcuts-modal-open;
+                    return accept;
+                }
+            }
+            if ev.text == "?" && !root.password-modal-open {
+                root.shortcuts-modal-open = !root.shortcuts-modal-open;
+                return accept;
+            }
+            if ev.text == Key.F11 {
+                root.toggle-fullscreen();
+                return accept;
             }
             if ev.text == Key.Escape {
                 if root.password-modal-open {
                     root.cancel-password();
                     return accept;
                 }
+                if root.shortcuts-modal-open {
+                    root.shortcuts-modal-open = false;
+                    return accept;
+                }
+                if root.is-fullscreen {
+                    root.exit-fullscreen();
+                    return accept;
+                }
             }
-            if ev.text == Key.PageDown && root.active-tab == 1 {
-                root.viewer-next-page();
-                return accept;
-            }
-            if ev.text == Key.PageUp && root.active-tab == 1 {
-                root.viewer-prev-page();
-                return accept;
+            if root.active-tab == 1 && root.doc-kind-id != 3 {
+                if ev.text == Key.PageDown {
+                    root.viewer-key-nav("pagedown", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.PageUp {
+                    root.viewer-key-nav("pageup", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.DownArrow {
+                    root.viewer-key-nav("down", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.UpArrow {
+                    root.viewer-key-nav("up", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.RightArrow {
+                    root.viewer-key-nav("right", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.LeftArrow {
+                    root.viewer-key-nav("left", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == " " {
+                    root.viewer-key-nav("space", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.Home {
+                    root.viewer-key-nav("home", ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.End {
+                    root.viewer-key-nav("end", ev.modifiers.shift);
+                    return accept;
+                }
             }
             reject
         }
@@ -290,7 +419,7 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 spacing: 0px;
 
-                Sidebar {
+                if !(root.is-fullscreen && root.active-tab == 1): Sidebar {
                     active-tab: root.active-tab;
                     has-doc: root.doc-open;
                     doc-name: root.doc-name;
@@ -351,15 +480,20 @@ export component MainWindow inherits Window {
                         current-page: root.current-page;
                         page-count: root.page-count;
                         zoom-pct: root.zoom-pct;
-                        page-image: root.page-image;
-                        has-page-image: root.has-page-image;
-                        page-display-w: root.page-display-w;
-                        page-display-h: root.page-display-h;
+                        view-mode: root.view-mode;
+                        reader-dark-canvas: root.reader-dark-canvas;
+                        visible-pages: root.visible-pages;
+                        doc-content-x <=> root.doc-content-x;
+                        doc-content-y <=> root.doc-content-y;
+                        doc-content-w: root.doc-content-w;
+                        doc-content-h: root.doc-content-h;
+                        pill-visible: root.pill-visible;
                         page-text: root.page-text;
                         slide-notes: root.slide-notes;
                         left-panel-open <=> root.viewer-left-open;
                         left-tab <=> root.viewer-left-tab;
                         right-panel-open <=> root.viewer-right-open;
+                        is-fullscreen: root.is-fullscreen;
                         outline: root.outline;
                         comments: root.comments;
                         search-hits: root.search-hits;
@@ -375,12 +509,26 @@ export component MainWindow inherits Window {
                         formula-text <=> root.formula-text;
                         selected-cell-ref: root.selected-cell-ref;
                         back-to-desk => { root.active-tab = 0; }
+                        toggle-fullscreen => { root.toggle-fullscreen(); }
                         prev-page => { root.viewer-prev-page(); }
                         next-page => { root.viewer-next-page(); }
                         goto-page(p) => { root.viewer-goto-page(p); }
                         zoom-in => { root.viewer-zoom-in(); }
                         zoom-out => { root.viewer-zoom-out(); }
                         zoom-reset => { root.viewer-zoom-reset(); }
+                        zoom-at(dy, mx, my, vw, vh) => { root.viewer-zoom-at(dy, mx, my, vw, vh); }
+                        smooth-scroll(dx, dy, vw, vh) => { root.viewer-smooth-scroll(dx, dy, vw, vh); }
+                        set-view-mode(m) => { root.viewer-set-view-mode(m); }
+                        toggle-dark-canvas => { root.viewer-toggle-dark-canvas(); }
+                        open-shortcuts => { root.shortcuts-modal-open = true; }
+                        open-find => { root.viewer-open-find(); }
+                        hud-hover-changed(h) => { root.viewer-hud-hover-changed(h); }
+                        viewport-resized(vw, vh) => { root.viewer-viewport-resized(vw, vh); }
+                        pan-begin => { root.viewer-pan-begin(); }
+                        pan-delta(dx, dy) => { root.viewer-pan-delta(dx, dy); }
+                        pan-end => { root.viewer-pan-end(); }
+                        reveal-pill => { root.viewer-reveal-pill(); }
+                        scrollbar-jump(frac) => { root.viewer-scrollbar-jump(frac); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }
@@ -462,6 +610,134 @@ export component MainWindow inherits Window {
                         night-toggled(v) => { root.night-toggled(v); }
                         zoom-changed(z) => { root.zoom-default-changed(z); }
                         author-changed(a) => { root.author-changed(a); }
+                        open-shortcuts => { root.shortcuts-modal-open = true; }
+                    }
+                }
+            }
+
+            // Keyboard Shortcuts Reference Modal (`?` / `Ctrl+/`)
+            if root.shortcuts-modal-open: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: Theme.overlay-scrim;
+
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { root.shortcuts-modal-open = false; }
+                }
+
+                GlassPanel {
+                    width: 620px;
+                    height: 490px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+
+                    // Absorb clicks inside the modal panel
+                    TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    data: Icons.keyboard;
+                                    icon-size: 20px;
+                                    tint: Candy.sky;
+                                }
+                            }
+                            Text {
+                                text: "Keyboard Shortcuts";
+                                font-family: Theme.font-sans;
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.x;
+                                icon-tint: Theme.ink-soft;
+                                clicked => { root.shortcuts-modal-open = false; }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-height: sc-body.preferred-height + 8px;
+
+                            sc-body := VerticalLayout {
+                                width: parent.width;
+                                spacing: 14px;
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "NAVIGATION";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.sky;
+                                    }
+                                    ShortcutRow { label: "Scroll up / down"; keys: "↑ / ↓"; }
+                                    ShortcutRow { label: "Previous / next page (or pan horizontally)"; keys: "← / →"; }
+                                    ShortcutRow { label: "Scroll or step page"; keys: "PageUp / PageDown"; }
+                                    ShortcutRow { label: "Scroll down / up"; keys: "Space / Shift+Space"; }
+                                    ShortcutRow { label: "Jump to first / last page"; keys: "Home / End"; }
+                                    ShortcutRow { label: "Toggle Vertical / Horizontal mode"; keys: "Ctrl+M"; }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "ZOOM & VIEW";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.grape;
+                                    }
+                                    ShortcutRow { label: "Zoom centered on cursor (40%–500%)"; keys: "Ctrl+Scroll"; }
+                                    ShortcutRow { label: "Zoom in / out / reset"; keys: "Ctrl+= / Ctrl+- / Ctrl+0"; }
+                                    ShortcutRow { label: "Toggle fullscreen reading mode"; keys: "F11"; }
+                                    ShortcutRow { label: "Toggle collapsible sidebar"; keys: "Ctrl+B"; }
+                                    ShortcutRow { label: "Close modal / exit fullscreen"; keys: "Esc"; }
+                                    ShortcutRow { label: "Show this shortcuts reference"; keys: "? / Ctrl+/"; }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "DOCUMENT & EDITING";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.mint;
+                                    }
+                                    ShortcutRow { label: "Open document"; keys: "Ctrl+O"; }
+                                    ShortcutRow { label: "Save document"; keys: "Ctrl+S"; }
+                                    ShortcutRow { label: "Find in document"; keys: "Ctrl+F"; }
+                                    ShortcutRow { label: "Undo / redo"; keys: "Ctrl+Z / Ctrl+Shift+Z"; }
+                                    ShortcutRow { label: "New note"; keys: "Ctrl+N"; }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -534,6 +810,55 @@ export component MainWindow inherits Window {
                                 tint: Candy.sky;
                                 clicked => { root.submit-password(root.password-input); }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Drag-and-drop overlay
+            if root.drag-overlay-visible: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: Theme.overlay-scrim;
+
+                GlassPanel {
+                    width: 420px;
+                    height: 170px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-color: Candy.sky;
+                    border-width: 2px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        padding: 24px;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Icon {
+                                data: Icons.folder-open;
+                                icon-size: 32px;
+                                tint: Candy.sky;
+                            }
+                        }
+
+                        Text {
+                            text: "Drop to open document";
+                            font-family: Theme.font-sans;
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                            horizontal-alignment: center;
+                        }
+
+                        if root.drag-overlay-text != "": Text {
+                            text: root.drag-overlay-text;
+                            font-family: Theme.font-sans;
+                            font-size: 12.5px;
+                            color: Theme.ink-soft;
+                            horizontal-alignment: center;
+                            overflow: elide;
                         }
                     }
                 }

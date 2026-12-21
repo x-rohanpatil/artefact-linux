@@ -50,6 +50,17 @@ export struct GridColHeader {
     label: string,
 }
 
+export struct PageSliceData {
+    index: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    has-image: bool,
+    image: image,
+    label: string,
+}
+
 export component ViewerView inherits VerticalLayout {
     // Doc metadata
     in property <bool> doc-open: false;
@@ -70,10 +81,14 @@ export component ViewerView inherits VerticalLayout {
     in property <int> current-page: 0; // 0-based
     in property <int> page-count: 0;
     in property <int> zoom-pct: 100;
-    in property <image> page-image;
-    in property <bool> has-page-image: false;
-    in property <length> page-display-w: 600px;
-    in property <length> page-display-h: 800px;
+    in property <int> view-mode: 0; // 0=Vertical Continuous, 1=Horizontal Strip
+    in property <bool> reader-dark-canvas: false;
+    in property <[PageSliceData]> visible-pages;
+    in-out property <length> doc-content-x: 0px;
+    in-out property <length> doc-content-y: 0px;
+    in property <length> doc-content-w: 0px;
+    in property <length> doc-content-h: 0px;
+    in property <bool> pill-visible: true;
     in property <string> page-text: "";
     in property <string> slide-notes: "";
 
@@ -81,6 +96,7 @@ export component ViewerView inherits VerticalLayout {
     in-out property <bool> left-panel-open: true;
     in-out property <int> left-tab: 0; // 0=Outline, 1=Comments, 2=Search
     in-out property <bool> right-panel-open: false;
+    in property <bool> is-fullscreen: false;
 
     // Data lists
     in property <[OutlineRow]> outline;
@@ -102,12 +118,26 @@ export component ViewerView inherits VerticalLayout {
 
     // Callbacks
     callback back-to-desk();
+    callback toggle-fullscreen();
     callback prev-page();
     callback next-page();
     callback goto-page(int);
     callback zoom-in();
     callback zoom-out();
     callback zoom-reset();
+    callback zoom-at(float, float, float, float, float);
+    callback smooth-scroll(float, float, float, float);
+    callback set-view-mode(int);
+    callback toggle-dark-canvas();
+    callback open-shortcuts();
+    callback open-find();
+    callback hud-hover-changed(bool);
+    callback viewport-resized(float, float);
+    callback pan-begin();
+    callback pan-delta(float, float);
+    callback pan-end();
+    callback reveal-pill();
+    callback scrollbar-jump(float);
     callback rotate-cw();
     callback rotate-ccw();
     callback duplicate-page();
@@ -133,7 +163,7 @@ export component ViewerView inherits VerticalLayout {
     spacing: 0px;
 
     // Top glass toolbar
-    Rectangle {
+    if !root.is-fullscreen: Rectangle {
         height: 54px;
         background: Theme.frost;
 
@@ -236,6 +266,33 @@ export component ViewerView inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 IconBtn {
+                    icon: Icons.view-vertical;
+                    active: root.view-mode == 0;
+                    clicked => { root.set-view-mode(0); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.view-horizontal;
+                    active: root.view-mode == 1;
+                    clicked => { root.set-view-mode(1); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.contrast;
+                    active: root.reader-dark-canvas;
+                    clicked => { root.toggle-dark-canvas(); }
+                }
+            }
+
+            Rectangle { width: 4px; }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
                     icon: Icons.search;
                     active: root.left-panel-open && root.left-tab == 2;
                     clicked => {
@@ -248,16 +305,33 @@ export component ViewerView inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 IconBtn {
+                    icon: Icons.keyboard;
+                    clicked => { root.open-shortcuts(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
                     icon: Icons.info;
                     active: root.right-panel-open;
                     clicked => { root.right-panel-open = !root.right-panel-open; }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: root.is-fullscreen ? Icons.minimize : Icons.maximize;
+                    active: root.is-fullscreen;
+                    clicked => { root.toggle-fullscreen(); }
                 }
             }
         }
     }
 
     // Inline Word quick-edit toolbar (DOCX/DOC/ODT/RTF)
-    if root.doc-kind-id == 1: Rectangle {
+    if root.doc-kind-id == 1 && !root.is-fullscreen: Rectangle {
         height: 44px;
         background: Theme.glass-strong;
         Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
@@ -357,7 +431,7 @@ export component ViewerView inherits VerticalLayout {
         spacing: 0px;
 
         // Left collapsible sidebar: Outline / Comments / Search
-        if root.left-panel-open && root.doc-kind-id != 3: Rectangle {
+        if root.left-panel-open && root.doc-kind-id != 3 && !root.is-fullscreen: Rectangle {
             width: 268px;
             background: Theme.frost;
 
@@ -634,51 +708,218 @@ export component ViewerView inherits VerticalLayout {
             }
         }
 
-        // Center Canvas: PDF / Word / Slides
-        if root.doc-kind-id != 3: Rectangle {
+        // Center Canvas: PDF / Word / Slides (Virtualized continuous multi-page viewport)
+        if root.doc-kind-id != 3: center-canvas := Rectangle {
             horizontal-stretch: 1;
-            background: Theme.desk;
+            background: Theme.reader-bg;
             clip: true;
+
+            property <bool> in-top-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y < 76px;
+            property <bool> in-bottom-zone: canvas-touch.has-hover && canvas-touch.mouse-y > reader-canvas.height - 96px;
+            property <bool> top-hovered: false;
+            property <bool> bottom-hovered: false;
+            property <bool> hud-hovered: in-top-zone || in-bottom-zone || top-hovered || bottom-hovered;
+            changed hud-hovered => { root.hud-hover-changed(self.hud-hovered); }
 
             VerticalLayout {
                 width: parent.width;
                 height: parent.height;
 
-                Flickable {
+                reader-canvas := Rectangle {
                     vertical-stretch: 1;
-                    content-width: Math.max(self.width, root.page-display-w + 80px);
-                    content-height: Math.max(self.height, root.page-display-h + 120px);
+                    background: Theme.reader-bg;
+                    clip: true;
 
-                    Rectangle {
-                        width: Math.max(parent.width, root.page-display-w + 80px);
-                        height: Math.max(parent.height, root.page-display-h + 120px);
-                        background: transparent;
+                    changed width => {
+                        root.viewport-resized(self.width / 1px, self.height / 1px);
+                    }
+                    changed height => {
+                        root.viewport-resized(self.width / 1px, self.height / 1px);
+                    }
+                    init => {
+                        root.viewport-resized(self.width / 1px, self.height / 1px);
+                    }
+
+                    // Visible page slices (only viewport + small neighbor buffer are instantiated)
+                    for p in root.visible-pages: Rectangle {
+                        x: p.x + root.doc-content-x;
+                        y: p.y + root.doc-content-y;
+                        width: p.width;
+                        height: p.height;
+                        background: p.has-image ? #FFFFFF : Theme.reader-page-bg;
+                        border-radius: 3px;
+                        clip: true;
+                        drop-shadow-blur: 22px;
+                        drop-shadow-color: Theme.reader-page-shadow;
+                        drop-shadow-offset-y: 6px;
+
+                        if p.has-image: Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: p.image;
+                            image-fit: fill;
+                            image-rendering: smooth;
+                        }
+
+                        if !p.has-image: Text {
+                            text: root.rendering ? ("Rendering page " + p.label + "...") : ("Page " + p.label);
+                            font-family: Theme.font-sans;
+                            font-size: 13px;
+                            color: Theme.reader-placeholder-ink;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Empty / loading state before pages are populated
+                    if root.visible-pages.length == 0 && root.page-count == 0: Text {
+                        text: root.rendering ? "Opening document..." : "No pages";
+                        font-family: Theme.font-sans;
+                        font-size: 14px;
+                        color: Theme.reader-placeholder-ink;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    // Pointer layer: Ctrl+scroll cursor-centered zoom, smooth wheel/trackpad scroll,
+                    // click-and-drag panning, and top/bottom edge reveal for auto-hide HUD pills.
+                    canvas-touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        property <length> drag-last-x: 0px;
+                        property <length> drag-last-y: 0px;
+                        property <bool> dragging: false;
+
+                        mouse-cursor: self.dragging
+                            ? grabbing
+                            : ((root.view-mode == 1 || root.doc-content-w > reader-canvas.width || root.doc-content-h > reader-canvas.height) ? grab : default);
+
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                self.drag-last-x = self.mouse-x;
+                                self.drag-last-y = self.mouse-y;
+                                self.dragging = true;
+                                root.pan-begin();
+                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                if self.dragging {
+                                    self.dragging = false;
+                                    root.pan-end();
+                                }
+                            }
+                        }
+
+                        moved => {
+                            if self.dragging {
+                                root.pan-delta(
+                                    (self.mouse-x - self.drag-last-x) / 1px,
+                                    (self.mouse-y - self.drag-last-y) / 1px,
+                                );
+                                self.drag-last-x = self.mouse-x;
+                                self.drag-last-y = self.mouse-y;
+                            }
+                            if self.mouse-y > reader-canvas.height - 96px || (root.is-fullscreen && self.mouse-y < 76px) {
+                                root.reveal-pill();
+                            }
+                        }
+
+                        scroll-event(event) => {
+                            if event.modifiers.control {
+                                root.zoom-at(
+                                    event.delta-y / 1px,
+                                    self.mouse-x / 1px,
+                                    self.mouse-y / 1px,
+                                    reader-canvas.width / 1px,
+                                    reader-canvas.height / 1px,
+                                );
+                                return accept;
+                            }
+                            if event.modifiers.shift {
+                                root.smooth-scroll(
+                                    event.delta-y / 1px,
+                                    event.delta-x / 1px,
+                                    reader-canvas.width / 1px,
+                                    reader-canvas.height / 1px,
+                                );
+                            } else if root.view-mode == 1 && event.delta-x == 0px && root.doc-content-h <= reader-canvas.height {
+                                // In horizontal mode with no vertical overflow, wheel scrolls sideways naturally
+                                root.smooth-scroll(
+                                    event.delta-y / 1px,
+                                    0,
+                                    reader-canvas.width / 1px,
+                                    reader-canvas.height / 1px,
+                                );
+                            } else {
+                                root.smooth-scroll(
+                                    event.delta-x / 1px,
+                                    event.delta-y / 1px,
+                                    reader-canvas.width / 1px,
+                                    reader-canvas.height / 1px,
+                                );
+                            }
+                            return accept;
+                        }
+                    }
+
+                    // Thin translucent vertical scrollbar rail (Vertical Continuous Mode)
+                    if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: Rectangle {
+                        x: parent.width - 10px;
+                        y: 6px;
+                        width: 8px;
+                        height: parent.height - 12px;
+                        border-radius: 4px;
+                        background: vscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
 
                         Rectangle {
-                            x: (parent.width - self.width) / 2;
-                            y: 28px;
-                            width: root.page-display-w;
-                            height: root.page-display-h;
-                            background: #FFFFFF;
-                            border-radius: 4px;
-                            drop-shadow-blur: 24px;
-                            drop-shadow-color: #00000038;
-                            drop-shadow-offset-y: 8px;
+                            property <float> ratio: Math.clamp(reader-canvas.height / root.doc-content-h, 0.04, 1.0);
+                            property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
+                            property <float> frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
+                            width: vscroll-touch.has-hover ? 6px : 4px;
+                            x: parent.width - self.width - 1px;
+                            height: Math.max(28px, parent.height * ratio);
+                            y: (parent.height - self.height) * frac;
+                            border-radius: 3px;
+                            background: vscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
+                            animate width { duration: 120ms; }
+                            animate background { duration: 120ms; }
+                        }
 
-                            if root.has-page-image: Image {
-                                width: parent.width;
-                                height: parent.height;
-                                source: root.page-image;
-                                image-fit: contain;
+                        vscroll-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.scrollbar-jump(Math.clamp(self.mouse-y / parent.height, 0.0, 1.0));
+                                root.reveal-pill();
                             }
+                        }
+                    }
 
-                            if !root.has-page-image: Text {
-                                text: root.rendering ? "Rendering page..." : "Page unavailable";
-                                font-family: Theme.font-sans;
-                                font-size: 14px;
-                                color: #64748B;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                    // Thin translucent horizontal scrollbar rail (Horizontal Mode)
+                    if root.view-mode == 1 && root.doc-content-w > reader-canvas.width: Rectangle {
+                        x: 6px;
+                        y: parent.height - 10px;
+                        width: parent.width - 12px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: hscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
+
+                        Rectangle {
+                            property <float> ratio: Math.clamp(reader-canvas.width / root.doc-content-w, 0.04, 1.0);
+                            property <length> max-scroll: Math.max(1px, root.doc-content-w - reader-canvas.width);
+                            property <float> frac: Math.clamp(-root.doc-content-x / max-scroll, 0.0, 1.0);
+                            height: hscroll-touch.has-hover ? 6px : 4px;
+                            y: parent.height - self.height - 1px;
+                            width: Math.max(28px, parent.width * ratio);
+                            x: (parent.width - self.width) * frac;
+                            border-radius: 3px;
+                            background: hscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
+                            animate height { duration: 120ms; }
+                            animate background { duration: 120ms; }
+                        }
+
+                        hscroll-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.scrollbar-jump(Math.clamp(self.mouse-x / parent.width, 0.0, 1.0));
+                                root.reveal-pill();
                             }
                         }
                     }
@@ -714,75 +955,311 @@ export component ViewerView inherits VerticalLayout {
                 }
             }
 
-            // Floating glass bottom control pill (Pages + Zoom)
-            GlassPanel {
-                y: parent.height - self.height - 18px - (root.doc-kind-id == 2 && root.slide-notes != "" ? 82px : 0px);
+            // Fullscreen Top Floating Pill (Kind badge + filename + Exit Fullscreen)
+            if root.is-fullscreen: Rectangle {
+                y: 14px;
                 x: (parent.width - self.width) / 2;
-                height: 44px;
-                corner: Theme.radius-pill;
+                height: 38px;
+                border-radius: Theme.radius-pill;
+                background: Theme.reader-pill-bg;
+                border-width: 1px;
+                border-color: Theme.reader-pill-rim;
                 drop-shadow-blur: 18px;
-                drop-shadow-color: #00000028;
+                drop-shadow-color: #00000060;
                 drop-shadow-offset-y: 4px;
+                opacity: root.pill-visible ? 1.0 : 0.0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: 220ms; easing: ease-out; }
 
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: 4px;
-                    alignment: center;
+                top-pill-hover := TouchArea {
+                    enabled: root.pill-visible;
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: default;
+                    changed has-hover => { center-canvas.top-hovered = self.has-hover; }
 
-                    IconBtn {
-                        btn-size: 30px;
-                        icon: Icons.chevron-left;
-                        disabled: root.current-page <= 0;
-                        clicked => { root.prev-page(); }
-                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 6px;
+                        spacing: 8px;
+                        alignment: center;
 
-                    Text {
-                        text: root.page-count > 0 ? ((root.current-page + 1) + " / " + root.page-count) : "0 / 0";
-                        font-family: Theme.font-mono;
-                        font-size: 12px;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        width: 68px;
-                        horizontal-alignment: center;
-                    }
+                        VerticalLayout {
+                            alignment: center;
+                            KindBadge { kind: root.doc-kind; }
+                        }
 
-                    IconBtn {
-                        btn-size: 30px;
-                        icon: Icons.chevron-right;
-                        disabled: root.current-page + 1 >= root.page-count;
-                        clicked => { root.next-page(); }
-                    }
-
-                    Rectangle { width: 1px; height: 20px; background: Theme.line; y: 12px; }
-
-                    IconBtn { btn-size: 30px; icon: Icons.zoom-out; clicked => { root.zoom-out(); } }
-
-                    Rectangle {
-                        width: 52px;
-                        height: 28px;
-                        y: 8px;
-                        border-radius: 14px;
-                        background: zt.has-hover ? Theme.glass-hover : transparent;
                         Text {
-                            text: root.zoom-pct + "%";
+                            text: root.doc-name + (root.doc-dirty ? " •" : "");
+                            font-family: Theme.font-sans;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Theme.reader-pill-ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 480px;
+                        }
+
+                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.minimize;
+                                icon-tint: Theme.reader-pill-ink;
+                                clicked => { root.toggle-fullscreen(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact auto-hiding floating dark glass bottom control pill (core viewer tools)
+            Rectangle {
+                y: parent.height - self.height - 14px - (root.doc-kind-id == 2 && root.slide-notes != "" ? 82px : 0px);
+                x: (parent.width - self.width) / 2;
+                height: 38px;
+                border-radius: Theme.radius-pill;
+                background: Theme.reader-pill-bg;
+                border-width: 1px;
+                border-color: Theme.reader-pill-rim;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000060;
+                drop-shadow-offset-y: 4px;
+                opacity: root.pill-visible ? 1.0 : 0.0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: 220ms; easing: ease-out; }
+
+                bottom-pill-hover := TouchArea {
+                    enabled: root.pill-visible;
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: default;
+                    changed has-hover => { center-canvas.bottom-hovered = self.has-hover; }
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 2px;
+                        alignment: center;
+
+                        // Undo / Redo
+                        if root.doc-kind-id == 0 || root.doc-kind-id == 1: HorizontalLayout {
+                            spacing: 1px;
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.undo;
+                                    disabled: !root.can-undo;
+                                    icon-tint: Theme.reader-pill-ink;
+                                    clicked => { root.undo(); root.reveal-pill(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.redo;
+                                    disabled: !root.can-redo;
+                                    icon-tint: Theme.reader-pill-ink;
+                                    clicked => { root.redo(); root.reveal-pill(); }
+                                }
+                            }
+                        }
+
+                        // PDF page actions
+                        if root.doc-kind-id == 0: HorizontalLayout {
+                            spacing: 1px;
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.rotate-ccw;
+                                    icon-tint: Theme.reader-pill-ink;
+                                    clicked => { root.rotate-ccw(); root.reveal-pill(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.rotate-cw;
+                                    icon-tint: Theme.reader-pill-ink;
+                                    clicked => { root.rotate-cw(); root.reveal-pill(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.copy;
+                                    icon-tint: Theme.reader-pill-ink;
+                                    clicked => { root.duplicate-page(); root.reveal-pill(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.trash;
+                                    danger: true;
+                                    disabled: root.page-count <= 1;
+                                    icon-tint: Candy.tomato;
+                                    clicked => { root.delete-page(); root.reveal-pill(); }
+                                }
+                            }
+                        }
+
+                        // Save
+                        if root.doc-kind-id != 2: VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.save;
+                                active: root.doc-dirty;
+                                icon-tint: root.doc-dirty ? Candy.sky : Candy.mint;
+                                clicked => { root.save(); root.reveal-pill(); }
+                            }
+                        }
+
+                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+
+                        // Layout & Dark Canvas toggles
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.view-vertical;
+                                active: root.view-mode == 0;
+                                icon-tint: root.view-mode == 0 ? Candy.sky : Theme.reader-pill-ink-soft;
+                                clicked => { root.set-view-mode(0); root.reveal-pill(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.view-horizontal;
+                                active: root.view-mode == 1;
+                                icon-tint: root.view-mode == 1 ? Candy.sky : Theme.reader-pill-ink-soft;
+                                clicked => { root.set-view-mode(1); root.reveal-pill(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.contrast;
+                                active: root.reader-dark-canvas;
+                                icon-tint: root.reader-dark-canvas ? Candy.sky : Theme.reader-pill-ink-soft;
+                                clicked => { root.toggle-dark-canvas(); root.reveal-pill(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.search;
+                                active: !root.is-fullscreen && root.left-panel-open && root.left-tab == 2;
+                                icon-tint: Theme.reader-pill-ink;
+                                clicked => { root.open-find(); }
+                            }
+                        }
+
+                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+
+                        // Page navigation
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.chevron-left;
+                                disabled: root.current-page <= 0;
+                                icon-tint: Theme.reader-pill-ink;
+                                clicked => { root.prev-page(); root.reveal-pill(); }
+                            }
+                        }
+
+                        Text {
+                            text: root.page-count > 0 ? ((root.current-page + 1) + " / " + root.page-count) : "0 / 0";
                             font-family: Theme.font-mono;
                             font-size: 11.5px;
-                            color: Theme.ink;
-                            horizontal-alignment: center;
+                            color: Theme.reader-pill-ink;
                             vertical-alignment: center;
+                            width: 62px;
+                            horizontal-alignment: center;
                         }
-                        zt := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.zoom-reset(); }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.chevron-right;
+                                disabled: root.current-page + 1 >= root.page-count;
+                                icon-tint: Theme.reader-pill-ink;
+                                clicked => { root.next-page(); root.reveal-pill(); }
+                            }
+                        }
+
+                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+
+                        // Zoom controls
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.zoom-out;
+                                icon-tint: Theme.reader-pill-ink;
+                                clicked => { root.zoom-out(); root.reveal-pill(); }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 48px;
+                            height: 26px;
+                            y: 6px;
+                            border-radius: 13px;
+                            background: zt.has-hover ? #FFFFFF1F : transparent;
+                            Text {
+                                text: root.zoom-pct + "%";
+                                font-family: Theme.font-mono;
+                                font-size: 11px;
+                                color: Theme.reader-pill-ink;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            zt := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.zoom-reset(); root.reveal-pill(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.zoom-in;
+                                icon-tint: Theme.reader-pill-ink;
+                                clicked => { root.zoom-in(); root.reveal-pill(); }
+                            }
+                        }
+
+                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+
+                        // Fullscreen toggle
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: root.is-fullscreen ? Icons.minimize : Icons.maximize;
+                                active: root.is-fullscreen;
+                                icon-tint: root.is-fullscreen ? Candy.sky : Theme.reader-pill-ink;
+                                clicked => { root.toggle-fullscreen(); root.reveal-pill(); }
+                            }
                         }
                     }
-
-                    IconBtn { btn-size: 30px; icon: Icons.zoom-in; clicked => { root.zoom-in(); } }
-
-                    Rectangle { width: 1px; height: 20px; background: Theme.line; y: 12px; }
-
-                    IconBtn { btn-size: 30px; icon: Icons.copy; clicked => { root.copy-page-text(); } }
                 }
             }
         }
@@ -983,7 +1460,7 @@ export component ViewerView inherits VerticalLayout {
         }
 
         // Right collapsible Inspector panel (Metadata, Export, Extracted Page Text)
-        if root.right-panel-open: Rectangle {
+        if root.right-panel-open && !root.is-fullscreen: Rectangle {
             width: 280px;
             background: Theme.frost;
 

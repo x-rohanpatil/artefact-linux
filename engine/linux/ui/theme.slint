@@ -21,6 +21,7 @@ export global Theme {
     in-out property <bool> clean: false;
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
+    in-out property <bool> reader-dark-canvas: false;
 
     out property <string> font-sans: system-font ? "" : "Inter";
     out property <string> font-mono: "JetBrains Mono";
@@ -52,6 +53,17 @@ export global Theme {
     out property <color> frost: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #1A1B3CEB : #F3F6FCD9);
     out property <color> solid-panel: dark ? #1A1B3C : #F7F9FD;
     out property <color> desk: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #090A18 : #DCE3EE);
+    out property <color> reader-bg: (dark || reader-dark-canvas) ? #0F111A : #E6EBF3;
+    out property <color> reader-page-bg: (dark || reader-dark-canvas) ? #1A1D2B : #D7DFEB;
+    out property <color> reader-page-shadow: (dark || reader-dark-canvas) ? #00000066 : #17203326;
+    out property <color> reader-placeholder-ink: (dark || reader-dark-canvas) ? #EEF1FFA8 : #17203388;
+    out property <color> reader-scroll-track: (dark || reader-dark-canvas) ? #FFFFFF18 : #17203314;
+    out property <color> reader-scroll-thumb: (dark || reader-dark-canvas) ? #FFFFFF44 : #17203344;
+    out property <color> reader-scroll-thumb-hover: (dark || reader-dark-canvas) ? #FFFFFF88 : #17203377;
+    out property <color> reader-pill-bg: (dark || reader-dark-canvas) ? #141724E8 : #1C202CE8;
+    out property <color> reader-pill-rim: #FFFFFF26;
+    out property <color> reader-pill-ink: #EEF1FF;
+    out property <color> reader-pill-ink-soft: #EEF1FFA8;
     out property <color> sidebar-bg: clean ? (dark ? #181C22 : #FFFFFF) : (dark ? #10122BDD : #EBF0F9CC);
     out property <color> input-bg: dark ? #0D0F2499 : #FFFFFFB8;
     out property <color> overlay-scrim: #00000066;
