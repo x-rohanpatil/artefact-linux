@@ -113,6 +113,7 @@ export component ViewerView inherits VerticalLayout {
     callback zoom-out();
     callback zoom-reset();
     callback zoom-at(float, float, float, float, float);
+    callback smooth-scroll(float, float, float, float, float, float);
     callback rotate-cw();
     callback rotate-ccw();
     callback duplicate-page();
@@ -699,7 +700,7 @@ export component ViewerView inherits VerticalLayout {
                             }
                         }
 
-                        // Ctrl+scroll zoom anchored at cursor (forwards non-Ctrl scroll to Flickable)
+                        // Ctrl+scroll zoom anchored at cursor + smooth wheel scrolling
                         TouchArea {
                             width: parent.width;
                             height: parent.height;
@@ -714,7 +715,26 @@ export component ViewerView inherits VerticalLayout {
                                     );
                                     return accept;
                                 }
-                                reject
+                                if event.modifiers.shift {
+                                    root.smooth-scroll(
+                                        event.delta-y / 1px,
+                                        event.delta-x / 1px,
+                                        doc-flick.width / 1px,
+                                        doc-flick.height / 1px,
+                                        doc-flick.content-width / 1px,
+                                        doc-flick.content-height / 1px,
+                                    );
+                                } else {
+                                    root.smooth-scroll(
+                                        event.delta-x / 1px,
+                                        event.delta-y / 1px,
+                                        doc-flick.width / 1px,
+                                        doc-flick.height / 1px,
+                                        doc-flick.content-width / 1px,
+                                        doc-flick.content-height / 1px,
+                                    );
+                                }
+                                return accept;
                             }
                         }
                     }

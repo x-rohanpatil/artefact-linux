@@ -55,6 +55,16 @@ struct AppState {
     zoom_f: f32,
     zoom_render_pending: bool,
     zoom_render_timer: Timer,
+    scroll_target_x: f32,
+    scroll_target_y: f32,
+    scroll_last_x: f32,
+    scroll_last_y: f32,
+    scroll_min_x: f32,
+    scroll_min_y: f32,
+    last_viewport_w: f32,
+    last_viewport_h: f32,
+    scroll_active: bool,
+    scroll_timer: Timer,
     active_sheet: u32,
     sheets: Vec<SheetInfo>,
     selected_row: u32,
@@ -431,6 +441,12 @@ fn handle_worker_event(
             st.zoom_f = st.zoom_pct as f32;
             st.zoom_render_pending = false;
             st.zoom_render_timer.stop();
+            st.scroll_active = false;
+            st.scroll_timer.stop();
+            st.scroll_target_x = 0.0;
+            st.scroll_target_y = 0.0;
+            st.scroll_last_x = 0.0;
+            st.scroll_last_y = 0.0;
             st.active_sheet = 0;
             st.sheets = sheets.clone();
             st.active_doc = Some(info.clone());
@@ -637,6 +653,16 @@ fn main() -> Result<(), slint::PlatformError> {
         zoom_f: 100.0,
         zoom_render_pending: false,
         zoom_render_timer: Timer::default(),
+        scroll_target_x: 0.0,
+        scroll_target_y: 0.0,
+        scroll_last_x: 0.0,
+        scroll_last_y: 0.0,
+        scroll_min_x: 0.0,
+        scroll_min_y: 0.0,
+        last_viewport_w: 900.0,
+        last_viewport_h: 700.0,
+        scroll_active: false,
+        scroll_timer: Timer::default(),
         active_sheet: 0,
         sheets: Vec::new(),
         selected_row: 0,
@@ -1295,6 +1321,16 @@ fn main() -> Result<(), slint::PlatformError> {
             u.set_page_display_h(new_ph);
             u.set_doc_content_x(new_vx);
             u.set_doc_content_y(new_vy);
+            s.scroll_active = false;
+            s.scroll_timer.stop();
+            s.scroll_target_x = new_vx;
+            s.scroll_target_y = new_vy;
+            s.scroll_last_x = new_vx;
+            s.scroll_last_y = new_vy;
+            s.scroll_min_x = min_vx;
+            s.scroll_min_y = min_vy;
+            s.last_viewport_w = viewport_w;
+            s.last_viewport_h = viewport_h;
 
             // Debounce crisp raster re-render after rapid wheel ticks settle
             s.zoom_render_pending = true;
@@ -1313,6 +1349,121 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 },
             );
+        });
+    }
+
+    // Smooth accumulated scrolling for mouse wheel, trackpad, and reading keys
+    let kick_smooth_scroll = {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        Rc::new(move |dx: f32, dy: f32, vw: f32, vh: f32, cw: f32, ch: f32| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let cur_x = u.get_doc_content_x();
+            let cur_y = u.get_doc_content_y();
+            let min_x = (vw - cw).min(0.0);
+            let min_y = (vh - ch).min(0.0);
+            s.scroll_min_x = min_x;
+            s.scroll_min_y = min_y;
+            s.last_viewport_w = vw;
+            s.last_viewport_h = vh;
+
+            // If user dragged the Flickable directly since our last tick, re-sync target
+            if !s.scroll_active
+                || (cur_x - s.scroll_last_x).abs() > 2.0
+                || (cur_y - s.scroll_last_y).abs() > 2.0
+            {
+                s.scroll_target_x = cur_x;
+                s.scroll_target_y = cur_y;
+                s.scroll_last_x = cur_x;
+                s.scroll_last_y = cur_y;
+            }
+
+            s.scroll_target_x = (s.scroll_target_x + dx).clamp(min_x, 0.0);
+            s.scroll_target_y = (s.scroll_target_y + dy).clamp(min_y, 0.0);
+
+            if (s.scroll_target_x - cur_x).abs() < 0.5 && (s.scroll_target_y - cur_y).abs() < 0.5 {
+                u.set_doc_content_x(s.scroll_target_x);
+                u.set_doc_content_y(s.scroll_target_y);
+                s.scroll_last_x = s.scroll_target_x;
+                s.scroll_last_y = s.scroll_target_y;
+                s.scroll_active = false;
+                s.scroll_timer.stop();
+                return;
+            }
+
+            if !s.scroll_active {
+                s.scroll_active = true;
+                let st_t = st.clone();
+                let ui_t = ui_w.clone();
+                s.scroll_timer.start(
+                    TimerMode::Repeated,
+                    Duration::from_millis(16),
+                    move || {
+                        let Some(u_b) = ui_t.upgrade() else { return };
+                        let mut st_b = st_t.borrow_mut();
+                        if !st_b.scroll_active {
+                            st_b.scroll_timer.stop();
+                            return;
+                        }
+                        let cx = u_b.get_doc_content_x();
+                        let cy = u_b.get_doc_content_y();
+                        if (cx - st_b.scroll_last_x).abs() > 2.5
+                            || (cy - st_b.scroll_last_y).abs() > 2.5
+                        {
+                            st_b.scroll_active = false;
+                            st_b.scroll_timer.stop();
+                            return;
+                        }
+                        let rem_x = st_b.scroll_target_x - cx;
+                        let rem_y = st_b.scroll_target_y - cy;
+                        if rem_x.abs() < 0.5 && rem_y.abs() < 0.5 {
+                            let tx = st_b.scroll_target_x;
+                            let ty = st_b.scroll_target_y;
+                            u_b.set_doc_content_x(tx);
+                            u_b.set_doc_content_y(ty);
+                            st_b.scroll_last_x = tx;
+                            st_b.scroll_last_y = ty;
+                            st_b.scroll_active = false;
+                            st_b.scroll_timer.stop();
+                        } else {
+                            let alpha = 0.28_f32;
+                            let nx = (cx + rem_x * alpha).clamp(st_b.scroll_min_x, 0.0);
+                            let ny = (cy + rem_y * alpha).clamp(st_b.scroll_min_y, 0.0);
+                            u_b.set_doc_content_x(nx);
+                            u_b.set_doc_content_y(ny);
+                            st_b.scroll_last_x = nx;
+                            st_b.scroll_last_y = ny;
+                        }
+                    },
+                );
+            }
+        })
+    };
+    {
+        let kick = kick_smooth_scroll.clone();
+        ui.on_viewer_smooth_scroll(move |dx, dy, vw, vh, cw, ch| {
+            kick(dx, dy, vw, vh, cw, ch);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        let kick = kick_smooth_scroll.clone();
+        ui.on_viewer_key_scroll(move |dy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let (vw, vh, pw, ph) = {
+                let s = st.borrow();
+                (
+                    s.last_viewport_w,
+                    s.last_viewport_h,
+                    u.get_page_display_w(),
+                    u.get_page_display_h(),
+                )
+            };
+            let cw = vw.max(pw + 80.0);
+            let ch = vh.max(ph + 120.0);
+            kick(0.0, dy, vw, vh, cw, ch);
         });
     }
 

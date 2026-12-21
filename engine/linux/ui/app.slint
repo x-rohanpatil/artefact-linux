@@ -164,6 +164,8 @@ export component MainWindow inherits Window {
     callback viewer-zoom-out();
     callback viewer-zoom-reset();
     callback viewer-zoom-at(float, float, float, float, float);
+    callback viewer-smooth-scroll(float, float, float, float, float, float);
+    callback viewer-key-scroll(float);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
@@ -269,6 +271,20 @@ export component MainWindow inherits Window {
             if ev.text == Key.PageUp && root.active-tab == 1 {
                 root.viewer-prev-page();
                 return accept;
+            }
+            if root.active-tab == 1 && root.doc-kind-id != 3 {
+                if ev.text == Key.DownArrow {
+                    root.viewer-key-scroll(-96);
+                    return accept;
+                }
+                if ev.text == Key.UpArrow {
+                    root.viewer-key-scroll(96);
+                    return accept;
+                }
+                if ev.text == " " {
+                    root.viewer-key-scroll(ev.modifiers.shift ? 320 : -320);
+                    return accept;
+                }
             }
             reject
         }
@@ -405,6 +421,7 @@ export component MainWindow inherits Window {
                         zoom-out => { root.viewer-zoom-out(); }
                         zoom-reset => { root.viewer-zoom-reset(); }
                         zoom-at(dy, mx, my, vw, vh) => { root.viewer-zoom-at(dy, mx, my, vw, vh); }
+                        smooth-scroll(dx, dy, vw, vh, cw, ch) => { root.viewer-smooth-scroll(dx, dy, vw, vh, cw, ch); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }
