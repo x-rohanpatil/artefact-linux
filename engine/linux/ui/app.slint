@@ -9,7 +9,7 @@ import "../../assets/fonts/SourceSerif4-Semibold.ttf";
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, CandyPill } from "components.slint";
+import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
 import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData } from "viewer.slint";
@@ -17,6 +17,45 @@ import { NotesView, NoteListItem, CheckItemRow, MdPreviewBlock } from "notes.sli
 import { SettingsView } from "settings.slint";
 
 export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, CheckItemRow, MdPreviewBlock }
+
+component ShortcutRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> keys;
+    spacing: 12px;
+    height: 28px;
+
+    Text {
+        text: root.label;
+        font-family: Theme.font-sans;
+        font-size: 12.5px;
+        color: Theme.ink;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+
+    Rectangle {
+        height: 22px;
+        border-radius: 6px;
+        background: Theme.input-bg;
+        border-width: 1px;
+        border-color: Theme.rim;
+        y: 3px;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            alignment: center;
+            Text {
+                text: root.keys;
+                font-family: Theme.font-mono;
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.ink-soft;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
 
 export component MainWindow inherits Window {
     title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — Artefact") : "Artefact";
@@ -33,6 +72,7 @@ export component MainWindow inherits Window {
     in-out property <bool> clean-appearance: false;
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
+    in-out property <bool> reader-dark-canvas: false;
     in-out property <int> theme-choice: 1;
 
     // Shell state
@@ -58,6 +98,9 @@ export component MainWindow inherits Window {
     in property <string> password-file-name: "";
     in property <bool> password-wrong: false;
     in-out property <string> password-input: "";
+
+    // Keyboard shortcuts modal
+    in-out property <bool> shortcuts-modal-open: false;
 
     // Dashboard
     in-out property <int> desk-filter: 0;
@@ -172,6 +215,9 @@ export component MainWindow inherits Window {
     callback viewer-smooth-scroll(float, float, float, float);
     callback viewer-key-nav(string, bool);
     callback viewer-set-view-mode(int);
+    callback viewer-toggle-dark-canvas();
+    callback viewer-open-find();
+    callback viewer-hud-hover-changed(bool);
     callback viewer-viewport-resized(float, float);
     callback viewer-pan-begin();
     callback viewer-pan-delta(float, float);
@@ -205,12 +251,14 @@ export component MainWindow inherits Window {
     changed clean-appearance => { Theme.clean = root.clean-appearance; }
     changed toolbar-labels => { Theme.toolbar-labels = root.toolbar-labels; }
     changed system-font => { Theme.system-font = root.system-font; }
+    changed reader-dark-canvas => { Theme.reader-dark-canvas = root.reader-dark-canvas; }
 
     init => {
         Theme.dark = root.dark-mode;
         Theme.clean = root.clean-appearance;
         Theme.toolbar-labels = root.toolbar-labels;
         Theme.system-font = root.system-font;
+        Theme.reader-dark-canvas = root.reader-dark-canvas;
     }
 
     // Keyboard shortcuts scope
@@ -261,6 +309,20 @@ export component MainWindow inherits Window {
                     root.new-note();
                     return accept;
                 }
+                if ev.text == "m" || ev.text == "M" {
+                    if root.doc-open {
+                        root.viewer-set-view-mode(root.view-mode == 1 ? 0 : 1);
+                    }
+                    return accept;
+                }
+                if ev.text == "/" || ev.text == "?" {
+                    root.shortcuts-modal-open = !root.shortcuts-modal-open;
+                    return accept;
+                }
+            }
+            if ev.text == "?" && !root.password-modal-open {
+                root.shortcuts-modal-open = !root.shortcuts-modal-open;
+                return accept;
             }
             if ev.text == Key.F11 {
                 root.toggle-fullscreen();
@@ -269,6 +331,10 @@ export component MainWindow inherits Window {
             if ev.text == Key.Escape {
                 if root.password-modal-open {
                     root.cancel-password();
+                    return accept;
+                }
+                if root.shortcuts-modal-open {
+                    root.shortcuts-modal-open = false;
                     return accept;
                 }
                 if root.is-fullscreen {
@@ -415,6 +481,7 @@ export component MainWindow inherits Window {
                         page-count: root.page-count;
                         zoom-pct: root.zoom-pct;
                         view-mode: root.view-mode;
+                        reader-dark-canvas: root.reader-dark-canvas;
                         visible-pages: root.visible-pages;
                         doc-content-x <=> root.doc-content-x;
                         doc-content-y <=> root.doc-content-y;
@@ -452,6 +519,10 @@ export component MainWindow inherits Window {
                         zoom-at(dy, mx, my, vw, vh) => { root.viewer-zoom-at(dy, mx, my, vw, vh); }
                         smooth-scroll(dx, dy, vw, vh) => { root.viewer-smooth-scroll(dx, dy, vw, vh); }
                         set-view-mode(m) => { root.viewer-set-view-mode(m); }
+                        toggle-dark-canvas => { root.viewer-toggle-dark-canvas(); }
+                        open-shortcuts => { root.shortcuts-modal-open = true; }
+                        open-find => { root.viewer-open-find(); }
+                        hud-hover-changed(h) => { root.viewer-hud-hover-changed(h); }
                         viewport-resized(vw, vh) => { root.viewer-viewport-resized(vw, vh); }
                         pan-begin => { root.viewer-pan-begin(); }
                         pan-delta(dx, dy) => { root.viewer-pan-delta(dx, dy); }
@@ -539,6 +610,134 @@ export component MainWindow inherits Window {
                         night-toggled(v) => { root.night-toggled(v); }
                         zoom-changed(z) => { root.zoom-default-changed(z); }
                         author-changed(a) => { root.author-changed(a); }
+                        open-shortcuts => { root.shortcuts-modal-open = true; }
+                    }
+                }
+            }
+
+            // Keyboard Shortcuts Reference Modal (`?` / `Ctrl+/`)
+            if root.shortcuts-modal-open: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: Theme.overlay-scrim;
+
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { root.shortcuts-modal-open = false; }
+                }
+
+                GlassPanel {
+                    width: 620px;
+                    height: 490px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+
+                    // Absorb clicks inside the modal panel
+                    TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    data: Icons.keyboard;
+                                    icon-size: 20px;
+                                    tint: Candy.sky;
+                                }
+                            }
+                            Text {
+                                text: "Keyboard Shortcuts";
+                                font-family: Theme.font-sans;
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.x;
+                                icon-tint: Theme.ink-soft;
+                                clicked => { root.shortcuts-modal-open = false; }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-height: sc-body.preferred-height + 8px;
+
+                            sc-body := VerticalLayout {
+                                width: parent.width;
+                                spacing: 14px;
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "NAVIGATION";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.sky;
+                                    }
+                                    ShortcutRow { label: "Scroll up / down"; keys: "↑ / ↓"; }
+                                    ShortcutRow { label: "Previous / next page (or pan horizontally)"; keys: "← / →"; }
+                                    ShortcutRow { label: "Scroll or step page"; keys: "PageUp / PageDown"; }
+                                    ShortcutRow { label: "Scroll down / up"; keys: "Space / Shift+Space"; }
+                                    ShortcutRow { label: "Jump to first / last page"; keys: "Home / End"; }
+                                    ShortcutRow { label: "Toggle Vertical / Horizontal mode"; keys: "Ctrl+M"; }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "ZOOM & VIEW";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.grape;
+                                    }
+                                    ShortcutRow { label: "Zoom centered on cursor (40%–500%)"; keys: "Ctrl+Scroll"; }
+                                    ShortcutRow { label: "Zoom in / out / reset"; keys: "Ctrl+= / Ctrl+- / Ctrl+0"; }
+                                    ShortcutRow { label: "Toggle fullscreen reading mode"; keys: "F11"; }
+                                    ShortcutRow { label: "Toggle collapsible sidebar"; keys: "Ctrl+B"; }
+                                    ShortcutRow { label: "Close modal / exit fullscreen"; keys: "Esc"; }
+                                    ShortcutRow { label: "Show this shortcuts reference"; keys: "? / Ctrl+/"; }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "DOCUMENT & EDITING";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.mint;
+                                    }
+                                    ShortcutRow { label: "Open document"; keys: "Ctrl+O"; }
+                                    ShortcutRow { label: "Save document"; keys: "Ctrl+S"; }
+                                    ShortcutRow { label: "Find in document"; keys: "Ctrl+F"; }
+                                    ShortcutRow { label: "Undo / redo"; keys: "Ctrl+Z / Ctrl+Shift+Z"; }
+                                    ShortcutRow { label: "New note"; keys: "Ctrl+N"; }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -73,6 +73,7 @@ export component SettingsView inherits Flickable {
     callback night-toggled(bool);
     callback zoom-changed(int);
     callback author-changed(string);
+    callback open-shortcuts();
 
     content-height: col.preferred-height + 48px;
 
@@ -214,6 +215,25 @@ export component SettingsView inherits Flickable {
                         ToggleSwitch {
                             checked: root.reading-night-mode;
                             toggled(v) => { root.night-toggled(v); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                SettingRow {
+                    icon: Icons.keyboard;
+                    tile-color: Candy.grape;
+                    title: "Keyboard Shortcuts";
+                    subtitle: "View all navigation, zoom, and editing shortcuts (or press ? / Ctrl+/)";
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 30px;
+                            label: "View";
+                            filled: false;
+                            clicked => { root.open-shortcuts(); }
                         }
                     }
                 }

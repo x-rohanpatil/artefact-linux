@@ -66,6 +66,7 @@ struct AppState {
     zoom_f: f32,
     settle_render_timer: Timer,
     pill_hide_timer: Timer,
+    hud_hovered: bool,
     dragging: bool,
     scroll_target_x: f32,
     scroll_target_y: f32,
@@ -318,12 +319,23 @@ fn sync_outline_and_comments(
 
 fn reveal_pill(ui: &MainWindow, state: &mut AppState) {
     ui.set_pill_visible(true);
+    if state.hud_hovered {
+        state.pill_hide_timer.stop();
+        return;
+    }
     let weak = ui.as_weak();
     state
         .pill_hide_timer
-        .start(TimerMode::SingleShot, Duration::from_millis(2400), move || {
+        .start(TimerMode::SingleShot, Duration::from_millis(2500), move || {
             if let Some(w) = weak.upgrade() {
-                w.set_pill_visible(false);
+                UI_CTX.with(|slot| {
+                    if let Some(ctx) = slot.borrow().as_ref() {
+                        if ctx.state.borrow().hud_hovered {
+                            return;
+                        }
+                    }
+                    w.set_pill_visible(false);
+                });
             }
         });
 }
@@ -971,6 +983,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_default_zoom_pct(settings.default_zoom_pct);
     ui.set_author_name(settings.author_name.clone().into());
     ui.set_sidebar_collapsed(settings.sidebar_collapsed);
+    ui.set_reader_dark_canvas(settings.reader_dark_canvas);
     let initial_view_mode = if settings.reader_horizontal { 1 } else { 0 };
     ui.set_view_mode(initial_view_mode);
     ui.set_engine_version(engine.version().into());
@@ -996,6 +1009,7 @@ fn main() -> Result<(), slint::PlatformError> {
         zoom_f: 100.0,
         settle_render_timer: Timer::default(),
         pill_hide_timer: Timer::default(),
+        hud_hovered: false,
         dragging: false,
         scroll_target_x: 0.0,
         scroll_target_y: 0.0,
@@ -1871,6 +1885,50 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(u) = ui_w.upgrade() {
                 reveal_pill(&u, &mut st.borrow_mut());
             }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_hud_hover_changed(move |hovered| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.hud_hovered = hovered;
+            if hovered {
+                s.pill_hide_timer.stop();
+                u.set_pill_visible(true);
+            } else {
+                reveal_pill(&u, &mut s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_toggle_dark_canvas(move || {
+            let mut s = st.borrow_mut();
+            s.settings.reader_dark_canvas = !s.settings.reader_dark_canvas;
+            let _ = s.paths.save_settings(&s.settings);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_reader_dark_canvas(s.settings.reader_dark_canvas);
+                reveal_pill(&u, &mut s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_open_find(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            if u.get_is_fullscreen() {
+                u.window().set_fullscreen(false);
+                u.set_is_fullscreen(false);
+                let mut s = st.borrow_mut();
+                recompute_layout(&u, &mut s);
+                sync_visible_slices(&u, &mut s, true);
+            }
+            u.set_viewer_left_open(true);
+            u.set_viewer_left_tab(2);
         });
     }
     {
