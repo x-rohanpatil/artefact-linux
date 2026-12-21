@@ -1,0 +1,253 @@
+// Shared glass, pill, chip, toggle, and badge components following Artefact's DESIGN.md.
+
+import { Theme, Candy } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+
+export component GlassPanel inherits Rectangle {
+    in property <length> corner: Theme.radius-card;
+    border-radius: corner;
+    background: Theme.frost;
+    border-width: 1px;
+    border-color: Theme.rim;
+    clip: true;
+}
+
+export component IconBtn inherits Rectangle {
+    in property <string> icon;
+    in property <string> tooltip: "";
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <bool> disabled: false;
+    in property <length> btn-size: 34px;
+    in property <color> icon-tint: danger ? Candy.tomato : (active ? Candy.sky : Theme.ink);
+    callback clicked();
+
+    width: btn-size;
+    height: btn-size;
+    border-radius: Theme.radius-pill;
+    background: disabled ? transparent : (active ? Candy.sky.with-alpha(0.16) : (touch.pressed ? Theme.glass-active : (touch.has-hover ? Theme.glass-hover : transparent)));
+    border-width: active ? 1px : 0px;
+    border-color: active ? Candy.sky.with-alpha(0.35) : transparent;
+    animate background { duration: 140ms; }
+
+    Icon {
+        data: root.icon;
+        icon-size: 17px;
+        tint: root.disabled ? Theme.ink-faint : root.icon-tint;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    touch := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CandyPill inherits Rectangle {
+    in property <string> label;
+    in property <string> icon: "";
+    in property <color> tint: Candy.sky;
+    in property <bool> filled: true;
+    in property <bool> disabled: false;
+    in property <length> pill-height: 36px;
+    callback clicked();
+
+    height: pill-height;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-pill;
+    background: disabled ? Theme.line : (filled ? (touch.pressed ? tint.darker(0.18) : (touch.has-hover ? tint.brighter(0.08) : tint)) : (touch.pressed ? Theme.glass-active : (touch.has-hover ? Theme.glass-hover : Theme.glass)));
+    border-width: filled ? 0px : 1px;
+    border-color: Theme.rim;
+    animate background { duration: 130ms; }
+
+    HorizontalLayout {
+        padding-left: icon != "" ? 12px : 16px;
+        padding-right: 16px;
+        spacing: 7px;
+        alignment: center;
+
+        if icon != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                data: root.icon;
+                icon-size: 15px;
+                tint: disabled ? Theme.ink-faint : (filled ? (tint == Candy.lemon ? #172033 : #FFFFFF) : Theme.ink);
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: Theme.font-sans;
+            font-size: 13px;
+            font-weight: 600;
+            color: disabled ? Theme.ink-faint : (filled ? (tint == Candy.lemon ? #172033 : #FFFFFF) : Theme.ink);
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component DeskChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.radius-pill;
+    background: selected ? (Theme.dark ? Candy.sky : Candy.chip) : (touch.has-hover ? Theme.glass-hover : Theme.glass);
+    border-width: 1px;
+    border-color: selected ? (Theme.dark ? Candy.sky : #D7DC4F) : Theme.rim;
+    animate background { duration: 140ms; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            font-family: Theme.font-sans;
+            font-size: 12.5px;
+            font-weight: selected ? 600 : 500;
+            color: selected ? (Theme.dark ? #FFFFFF : #172033) : Theme.ink;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component KindBadge inherits Rectangle {
+    in property <string> kind: "PDF";
+
+    height: 19px;
+    border-radius: 5px;
+    background: (kind == "PDF") ? Candy.tomato
+        : (kind == "DOCX" || kind == "DOC" || kind == "ODT" || kind == "RTF") ? Candy.word-blue
+        : (kind == "XLSX" || kind == "XLSB" || kind == "XLS" || kind == "ODS" || kind == "CSV" || kind == "TSV") ? Candy.sheet-green
+        : (kind == "PPTX" || kind == "PPT") ? Candy.slide-orange
+        : (kind == "MD" || kind == "TXT") ? Candy.grape
+        : Candy.mint;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        alignment: center;
+
+        Text {
+            text: root.kind;
+            font-family: Theme.font-sans;
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            color: #FFFFFF;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ToggleSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: checked ? Candy.sky : (Theme.dark ? #FFFFFF28 : #17203324);
+    animate background { duration: 150ms; }
+
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: #FFFFFF;
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        animate x { duration: 150ms; easing: ease-out; }
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000028;
+        drop-shadow-offset-y: 1px;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component SearchBox inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "Search...";
+    callback edited(string);
+    callback accepted(string);
+
+    height: 36px;
+    border-radius: Theme.radius-pill;
+    background: Theme.input-bg;
+    border-width: 1px;
+    border-color: Theme.rim;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                data: Icons.search;
+                icon-size: 15px;
+                tint: Theme.ink-faint;
+            }
+        }
+
+        input := TextInput {
+            horizontal-stretch: 1;
+            text <=> root.text;
+            font-family: Theme.font-sans;
+            font-size: 13px;
+            color: Theme.ink;
+            vertical-alignment: center;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+        }
+
+        if root.text != "": VerticalLayout {
+            alignment: center;
+            IconBtn {
+                btn-size: 22px;
+                icon: Icons.x;
+                icon-tint: Theme.ink-soft;
+                clicked => {
+                    root.text = "";
+                    root.edited("");
+                }
+            }
+        }
+    }
+
+    if root.text == "": Text {
+        x: 35px;
+        y: 0;
+        height: parent.height;
+        text: root.placeholder;
+        font-family: Theme.font-sans;
+        font-size: 13px;
+        color: Theme.ink-faint;
+        vertical-alignment: center;
+    }
+}

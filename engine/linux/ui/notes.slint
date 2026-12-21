@@ -1,0 +1,463 @@
+// Desk Notes & Checklists view — Markdown editing with live core preview + interactive checklists.
+
+import { Theme, Candy } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { GlassPanel, CandyPill, IconBtn } from "components.slint";
+
+export struct NoteListItem {
+    id: string,
+    title: string,
+    summary: string,
+    date-label: string,
+    is-list: bool,
+    pinned: bool,
+}
+
+export struct CheckItemRow {
+    id: string,
+    text: string,
+    done: bool,
+}
+
+export struct MdPreviewBlock {
+    kind: string, // "h1", "h2", "h3", "p", "item", "quote", "code", "rule"
+    text: string,
+    checked: bool,
+    is-task: bool,
+}
+
+export component NotesView inherits HorizontalLayout {
+    in property <[NoteListItem]> notes;
+    in property <string> active-id: "";
+    in-out property <string> active-title: "";
+    in-out property <string> active-body: "";
+    in property <bool> active-is-list: false;
+    in property <bool> active-pinned: false;
+    in property <[CheckItemRow]> check-items;
+    in property <int> archived-count: 0;
+    in property <[MdPreviewBlock]> md-blocks;
+    in-out property <bool> show-preview: true;
+    in-out property <string> new-task-text: "";
+
+    callback select-note(string);
+    callback new-note();
+    callback new-checklist();
+    callback title-changed(string);
+    callback body-changed(string);
+    callback toggle-pin();
+    callback delete-note();
+    callback toggle-check-item(string);
+    callback delete-check-item(string);
+    callback add-check-item(string);
+    callback archive-completed();
+
+    padding: 20px;
+    spacing: 16px;
+
+    // Left notes list panel
+    GlassPanel {
+        width: 280px;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Notes & Lists";
+                    font-family: Theme.font-sans;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.ink;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                IconBtn { btn-size: 30px; icon: Icons.notebook; icon-tint: Candy.sky; clicked => { root.new-note(); } }
+                IconBtn { btn-size: 30px; icon: Icons.checklist; icon-tint: Candy.lime; clicked => { root.new-checklist(); } }
+            }
+
+            Rectangle { height: 1px; background: Theme.line; }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-height: list-col.preferred-height + 8px;
+
+                list-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 6px;
+
+                    for item in root.notes: Rectangle {
+                        height: 68px;
+                        border-radius: 14px;
+                        background: item.id == root.active-id ? Candy.sky.with-alpha(Theme.dark ? 0.25 : 0.14) : (t.has-hover ? Theme.glass-hover : transparent);
+                        border-width: item.id == root.active-id ? 1px : 0px;
+                        border-color: Candy.sky.with-alpha(0.35);
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: item.title != "" ? item.title : (item.is-list ? "Untitled List" : "Untitled Note");
+                                    font-family: Theme.font-sans;
+                                    font-size: 13.5px;
+                                    font-weight: 600;
+                                    color: Theme.ink;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if item.is-list: Icon { data: Icons.checklist; icon-size: 13px; tint: Candy.mint; }
+                                if item.pinned: Icon { data: Icons.pin; icon-size: 12px; tint: Candy.sky; }
+                            }
+
+                            Text {
+                                text: item.summary;
+                                font-family: Theme.font-sans;
+                                font-size: 11.5px;
+                                color: Theme.ink-soft;
+                                overflow: elide;
+                            }
+                        }
+
+                        t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-note(item.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Right Editor Surface
+    GlassPanel {
+        horizontal-stretch: 1;
+
+        if root.active-id == "": VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+            Text {
+                text: "Select or create a note";
+                font-family: Theme.font-sans;
+                font-size: 16px;
+                font-weight: 600;
+                color: Theme.ink-soft;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                CandyPill { label: "New Note"; icon: Icons.notebook; clicked => { root.new-note(); } }
+                CandyPill { label: "New Checklist"; icon: Icons.checklist; filled: false; clicked => { root.new-checklist(); } }
+            }
+        }
+
+        if root.active-id != "": VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            // Header bar: Title + Actions
+            HorizontalLayout {
+                spacing: 8px;
+
+                TextInput {
+                    horizontal-stretch: 1;
+                    text <=> root.active-title;
+                    font-family: Theme.font-sans;
+                    font-size: 24px;
+                    font-weight: 700;
+                    color: root.active-is-list ? Theme.sage-accent : Theme.paper-accent;
+                    edited => { root.title-changed(self.text); }
+                }
+
+                if !root.active-is-list: CandyPill {
+                    pill-height: 32px;
+                    label: root.show-preview ? "Hide Preview" : "Preview";
+                    filled: false;
+                    clicked => { root.show-preview = !root.show-preview; }
+                }
+
+                IconBtn {
+                    icon: Icons.pin;
+                    active: root.active-pinned;
+                    clicked => { root.toggle-pin(); }
+                }
+
+                IconBtn {
+                    icon: Icons.trash;
+                    danger: true;
+                    clicked => { root.delete-note(); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // Markdown text note mode (split editor + live parsed preview)
+            if !root.active-is-list: HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 16px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 14px;
+                    background: Theme.input-bg;
+                    border-width: 1px;
+                    border-color: Theme.rim;
+                    clip: true;
+
+                    TextInput {
+                        x: 14px;
+                        y: 14px;
+                        width: parent.width - 28px;
+                        height: parent.height - 28px;
+                        text <=> root.active-body;
+                        font-family: Theme.font-mono;
+                        font-size: 13px;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                        single-line: false;
+                        edited => { root.body-changed(self.text); }
+                    }
+                }
+
+                if root.show-preview: Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 14px;
+                    background: @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
+                    border-width: 1px;
+                    border-color: Theme.rim;
+                    clip: true;
+
+                    Flickable {
+                        content-height: pv.preferred-height + 32px;
+                        pv := VerticalLayout {
+                            width: parent.width;
+                            padding: 18px;
+                            spacing: 8px;
+
+                            for blk in root.md-blocks: VerticalLayout {
+                                if blk.kind == "h1": Text {
+                                    text: blk.text;
+                                    font-family: Theme.font-sans;
+                                    font-size: 22px;
+                                    font-weight: 700;
+                                    color: Theme.paper-accent;
+                                    wrap: word-wrap;
+                                }
+                                if blk.kind == "h2": Text {
+                                    text: blk.text;
+                                    font-family: Theme.font-sans;
+                                    font-size: 17px;
+                                    font-weight: 700;
+                                    color: Theme.paper-ink;
+                                    wrap: word-wrap;
+                                }
+                                if blk.kind == "p": Text {
+                                    text: blk.text;
+                                    font-family: Theme.font-sans;
+                                    font-size: 13.5px;
+                                    color: Theme.paper-ink;
+                                    wrap: word-wrap;
+                                }
+                                if blk.kind == "item": HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: blk.is-task ? (blk.checked ? "☑" : "☐") : "•";
+                                        font-size: 13.5px;
+                                        color: Candy.sky;
+                                    }
+                                    Text {
+                                        text: blk.text;
+                                        font-family: Theme.font-sans;
+                                        font-size: 13.5px;
+                                        color: Theme.paper-ink;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                if blk.kind == "quote": Rectangle {
+                                    border-radius: 6px;
+                                    background: Candy.sky.with-alpha(0.08);
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        padding: 10px;
+                                        Rectangle { width: 3px; border-radius: 2px; background: Candy.sky; }
+                                        Text {
+                                            text: blk.text;
+                                            font-family: Theme.font-sans;
+                                            font-size: 13px;
+                                            font-italic: true;
+                                            color: Theme.ink-soft;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
+                                }
+                                if blk.kind == "code": Rectangle {
+                                    border-radius: 8px;
+                                    background: Theme.dark ? #090A18AA : #17203310;
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        Text {
+                                            text: blk.text;
+                                            font-family: Theme.font-mono;
+                                            font-size: 12px;
+                                            color: Theme.paper-ink;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                if blk.kind == "rule": Rectangle {
+                                    height: 1px;
+                                    background: Theme.line;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Interactive Checklist mode
+            if root.active-is-list: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 38px;
+                        border-radius: Theme.radius-pill;
+                        background: Theme.input-bg;
+                        border-width: 1px;
+                        border-color: Theme.rim;
+
+                        task-in := TextInput {
+                            x: 14px;
+                            y: 0;
+                            width: parent.width - 28px;
+                            height: parent.height;
+                            text <=> root.new-task-text;
+                            font-family: Theme.font-sans;
+                            font-size: 13px;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            accepted => {
+                                if root.new-task-text != "" {
+                                    root.add-check-item(root.new-task-text);
+                                    root.new-task-text = "";
+                                }
+                            }
+                        }
+
+                        if root.new-task-text == "": Text {
+                            x: 14px;
+                            height: parent.height;
+                            text: "Add a task and press Enter...";
+                            font-family: Theme.font-sans;
+                            font-size: 13px;
+                            color: Theme.ink-faint;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    CandyPill {
+                        label: "Add";
+                        icon: Icons.plus;
+                        tint: Candy.lime;
+                        clicked => {
+                            if root.new-task-text != "" {
+                                root.add-check-item(root.new-task-text);
+                                root.new-task-text = "";
+                            }
+                        }
+                    }
+
+                    CandyPill {
+                        label: "Archive Done";
+                        filled: false;
+                        clicked => { root.archive-completed(); }
+                    }
+                }
+
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: cl.preferred-height + 16px;
+
+                    cl := VerticalLayout {
+                        width: parent.width;
+                        spacing: 8px;
+
+                        for ci in root.check-items: Rectangle {
+                            height: 44px;
+                            border-radius: 14px;
+                            background: ci.done ? (Theme.dark ? #00000040 : Theme.sage-ink.with-alpha(0.10)) : Theme.input-bg;
+                            border-width: 1px;
+                            border-color: Theme.rim;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 10px;
+                                spacing: 10px;
+
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    y: 11px;
+                                    border-radius: 11px;
+                                    background: ci.done ? Candy.lime : transparent;
+                                    border-width: ci.done ? 0px : 1.8px;
+                                    border-color: Theme.ink-soft;
+
+                                    if ci.done: Icon {
+                                        data: Icons.check;
+                                        icon-size: 13px;
+                                        tint: #FFFFFF;
+                                        x: 4.5px;
+                                        y: 4.5px;
+                                    }
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-check-item(ci.id); }
+                                    }
+                                }
+
+                                Text {
+                                    text: ci.text;
+                                    font-family: Theme.font-sans;
+                                    font-size: 14px;
+                                    color: ci.done ? Theme.ink-soft : Theme.ink;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconBtn {
+                                        btn-size: 28px;
+                                        icon: Icons.x;
+                                        icon-tint: Theme.ink-faint;
+                                        clicked => { root.delete-check-item(ci.id); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.archived-count > 0: Text {
+                            text: root.archived-count + " archived completed item(s)";
+                            font-family: Theme.font-sans;
+                            font-size: 12px;
+                            color: Theme.ink-faint;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,397 @@
+//! Direct Rust bridge over `artefact::MobileSession` — zero UniFFI/FFI serialization overhead.
+//!
+//! Exposes typed helpers for PDF, Word, Slides, Sheets, Markdown, Photos, and all automation tools.
+
+use std::sync::Arc;
+
+use artefact::{
+    CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, MobileSession,
+    OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, TextRange, ToolInfo,
+    WordCaret, WordParagraph,
+};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use serde_json::{Value, json};
+
+pub struct EngineBridge {
+    pub session: Arc<MobileSession>,
+    pub photo: Arc<PhotoEditor>,
+}
+
+impl EngineBridge {
+    pub fn new() -> Self {
+        let session = MobileSession::new();
+        session.set_locale(detect_locale());
+        let photo = PhotoEditor::new();
+        Self { session, photo }
+    }
+
+    pub fn version(&self) -> String {
+        artefact::engine_version()
+    }
+
+    pub fn tools(&self) -> Vec<ToolInfo> {
+        self.session.tools()
+    }
+
+    pub fn open(&self, path: &str, password: Option<&str>) -> Result<DocumentInfo, MobileError> {
+        self.session.open(path.to_string(), password.map(str::to_string))
+    }
+
+    pub fn close(&self, doc: u64, discard: bool) -> Result<(), MobileError> {
+        self.session.close(doc, discard)
+    }
+
+    pub fn document(&self, doc: u64) -> Result<DocumentInfo, MobileError> {
+        self.session.document(doc)
+    }
+
+    pub fn outline(&self, doc: u64) -> Result<Vec<OutlineEntry>, MobileError> {
+        self.session.outline(doc)
+    }
+
+    pub fn comments(&self, doc: u64) -> Result<Vec<CommentInfo>, MobileError> {
+        self.session.comments(doc)
+    }
+
+    pub fn render_page(&self, doc: u64, page: u32, scale: f32) -> Result<RenderedImage, MobileError> {
+        self.session.render_page(doc, page, scale.clamp(0.15, 4.0), None)
+    }
+
+    pub fn thumbnail(&self, path: &str, max_side: u32) -> Result<RenderedImage, MobileError> {
+        artefact::file_thumbnail(path.to_string(), max_side)
+    }
+
+    pub fn slide_notes(&self, doc: u64, page: u32) -> Result<String, MobileError> {
+        self.session.slide_notes(doc, page)
+    }
+
+    pub fn page_text(&self, doc: u64, page: u32) -> Result<String, MobileError> {
+        self.session.page_plain_text(doc, page)
+    }
+
+    pub fn find_all(
+        &self,
+        doc: u64,
+        page_count: u32,
+        query: &str,
+        case_sensitive: bool,
+        whole_words: bool,
+    ) -> Result<Vec<SearchHit>, MobileError> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut hits = Vec::new();
+        for p in 0..page_count {
+            if let Ok(mut found) =
+                self.session
+                    .find_in_page(doc, p, query.to_string(), case_sensitive, whole_words)
+            {
+                hits.append(&mut found);
+                if hits.len() >= 250 {
+                    break;
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    pub fn word_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<String>, MobileError> {
+        let Some(range) = self.session.word_at(doc, page, x, y, 8.0)? else {
+            return Ok(None);
+        };
+        self.session.text_of(doc, range).map(Some)
+    }
+
+    pub fn text_of(&self, doc: u64, range: TextRange) -> Result<String, MobileError> {
+        self.session.text_of(doc, range)
+    }
+
+    pub fn execute(&self, name: &str, args: Value) -> Result<String, MobileError> {
+        self.session.execute(name.to_string(), args.to_string())
+    }
+
+    // ---- PDF Workbench mutations ----
+
+    pub fn save_pdf(&self, doc: u64, path: Option<&str>) -> Result<String, MobileError> {
+        let mut args = json!({ "doc": doc });
+        if let Some(p) = path {
+            args["path"] = Value::String(p.to_string());
+        }
+        self.execute("doc_save", args)
+    }
+
+    pub fn undo(&self, doc: u64, kind: DocumentKind) -> Result<String, MobileError> {
+        match kind {
+            DocumentKind::Pdf => self.execute("edit_undo", json!({ "doc": doc })),
+            DocumentKind::Word => self.session.word_command(doc, "edit.undo".into(), "".into()),
+            DocumentKind::Sheets => self.session.sheet_command(
+                doc,
+                0,
+                CellSpan { row0: 0, col0: 0, row1: 0, col1: 0 },
+                "edit.undo".into(),
+                "".into(),
+            ),
+            DocumentKind::Slides => Err(MobileError::Command("Slides are read-only".into())),
+        }
+    }
+
+    pub fn redo(&self, doc: u64, kind: DocumentKind) -> Result<String, MobileError> {
+        match kind {
+            DocumentKind::Pdf => self.execute("edit_redo", json!({ "doc": doc })),
+            DocumentKind::Word => self.session.word_command(doc, "edit.redo".into(), "".into()),
+            DocumentKind::Sheets => self.session.sheet_command(
+                doc,
+                0,
+                CellSpan { row0: 0, col0: 0, row1: 0, col1: 0 },
+                "edit.redo".into(),
+                "".into(),
+            ),
+            DocumentKind::Slides => Err(MobileError::Command("Slides are read-only".into())),
+        }
+    }
+
+    pub fn rotate_page(&self, doc: u64, page_1based: u32, degrees: i32) -> Result<String, MobileError> {
+        self.execute(
+            "page_rotate",
+            json!({ "doc": doc, "pages": [page_1based], "degrees": degrees }),
+        )
+    }
+
+    pub fn delete_page(&self, doc: u64, page_1based: u32) -> Result<String, MobileError> {
+        self.execute("page_delete", json!({ "doc": doc, "pages": [page_1based] }))
+    }
+
+    pub fn duplicate_page(&self, doc: u64, page_1based: u32) -> Result<String, MobileError> {
+        self.execute("page_duplicate", json!({ "doc": doc, "pages": [page_1based] }))
+    }
+
+    pub fn add_comment(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        text: &str,
+        author: &str,
+        color: &str,
+        x: f32,
+        y: f32,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "kind": "note",
+                "contents": text,
+                "author": author,
+                "color": color,
+                "rect": [x, y, x + 28.0, y + 28.0]
+            }),
+        )
+    }
+
+    pub fn add_highlight_on_search(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        rect: [f32; 4],
+        color: &str,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "kind": "highlight",
+                "color": color,
+                "rect": [rect[0], rect[1], rect[2], rect[3]]
+            }),
+        )
+    }
+
+    pub fn delete_comment(&self, doc: u64, page_1based: u32, index: u32) -> Result<String, MobileError> {
+        self.execute(
+            "comment_delete",
+            json!({ "doc": doc, "page": page_1based, "index": index }),
+        )
+    }
+
+    pub fn export_highlights(&self, doc: u64, markdown: bool, notes: bool) -> Result<String, MobileError> {
+        self.session.export_highlights(doc, markdown, notes)
+    }
+
+    pub fn export_pdf_text(&self, doc: u64, page_1based: Option<u32>) -> Result<String, MobileError> {
+        let mut args = json!({ "doc": doc });
+        if let Some(p) = page_1based {
+            args["pages"] = json!([p]);
+        }
+        self.execute("text_extract", args)
+    }
+
+    pub fn set_metadata(&self, doc: u64, key: &str, value: &str) -> Result<String, MobileError> {
+        self.execute("doc_set_info", json!({ "doc": doc, "key": key, "value": value }))
+    }
+
+    pub fn set_reading_mode(&self, doc: u64, mode: &str) -> Result<String, MobileError> {
+        self.execute("doc_reading_colors", json!({ "doc": doc, "mode": mode }))
+    }
+
+    // ---- Office (Word / Slides / Sheets) ----
+
+    pub fn word_command(&self, doc: u64, command: &str, params: Value) -> Result<String, MobileError> {
+        self.session.word_command(doc, command.into(), params.to_string())
+    }
+
+    pub fn word_paragraph_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<WordParagraph>, MobileError> {
+        self.session.word_paragraph_at(doc, page, x, y)
+    }
+
+    pub fn word_caret(&self, doc: u64) -> Option<WordCaret> {
+        self.session.word_caret(doc)
+    }
+
+    pub fn save_office(&self, doc: u64, path: &str) -> Result<(), MobileError> {
+        self.session.save_office(doc, path.to_string())
+    }
+
+    pub fn export_office(&self, doc: u64, format: &str, path: &str) -> Result<(), MobileError> {
+        self.session.export_office(doc, format.to_string(), path.to_string())
+    }
+
+    pub fn export_formats(&self, doc: u64) -> Vec<String> {
+        self.session.export_formats(doc)
+    }
+
+    pub fn sheets(&self, doc: u64) -> Result<Vec<SheetInfo>, MobileError> {
+        self.session.sheets(doc)
+    }
+
+    pub fn sheet_axes(&self, doc: u64, sheet: u32, rows: u32, cols: u32) -> Result<SheetAxes, MobileError> {
+        self.session.sheet_axes(doc, sheet, 0, rows, 0, cols)
+    }
+
+    pub fn sheet_cells(&self, doc: u64, sheet: u32, rows: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
+        self.session.sheet_cells(doc, sheet, 0, rows, 0, cols)
+    }
+
+    pub fn sheet_input(&self, doc: u64, sheet: u32, row: u32, col: u32) -> Result<String, MobileError> {
+        self.session.sheet_input(doc, sheet, row, col)
+    }
+
+    pub fn sheet_set_cell(&self, doc: u64, sheet: u32, row: u32, col: u32, input: &str) -> Result<(), MobileError> {
+        self.session.sheet_set_cell(doc, sheet, row, col, input.to_string())
+    }
+
+    // ---- Markdown (pure Rust pulldown-cmark) ----
+
+    pub fn parse_markdown(&self, source: &str) -> Vec<SimpleMdBlock> {
+        let opts = Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
+        let parser = Parser::new_ext(source, opts);
+        let mut blocks = Vec::new();
+        let mut cur_kind: Option<&'static str> = None;
+        let mut cur_text = String::new();
+        let mut cur_is_task = false;
+        let mut cur_checked = false;
+
+        let flush = |blocks: &mut Vec<SimpleMdBlock>,
+                     kind: &mut Option<&'static str>,
+                     text: &mut String,
+                     is_task: &mut bool,
+                     checked: &mut bool| {
+            if let Some(k) = kind.take() {
+                let trimmed = text.trim().to_string();
+                if !trimmed.is_empty() || k == "rule" {
+                    blocks.push(SimpleMdBlock {
+                        kind: k,
+                        text: trimmed,
+                        is_task: *is_task,
+                        checked: *checked,
+                    });
+                }
+            }
+            text.clear();
+            *is_task = false;
+            *checked = false;
+        };
+
+        for ev in parser {
+            match ev {
+                Event::Start(Tag::Heading { level, .. }) => {
+                    flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
+                    cur_kind = Some(match level {
+                        HeadingLevel::H1 => "h1",
+                        _ => "h2",
+                    });
+                }
+                Event::Start(Tag::Paragraph) => {
+                    if cur_kind.is_none() {
+                        cur_kind = Some("p");
+                    }
+                }
+                Event::Start(Tag::Item) => {
+                    flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
+                    cur_kind = Some("item");
+                }
+                Event::Start(Tag::BlockQuote(_)) => {
+                    flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
+                    cur_kind = Some("quote");
+                }
+                Event::Start(Tag::CodeBlock(_)) => {
+                    flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
+                    cur_kind = Some("code");
+                }
+                Event::TaskListMarker(c) => {
+                    cur_is_task = true;
+                    cur_checked = c;
+                }
+                Event::Text(t) | Event::Code(t) => {
+                    cur_text.push_str(&t);
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    cur_text.push('\n');
+                }
+                Event::Rule => {
+                    flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
+                    blocks.push(SimpleMdBlock {
+                        kind: "rule",
+                        text: String::new(),
+                        is_task: false,
+                        checked: false,
+                    });
+                }
+                Event::End(
+                    TagEnd::Heading(_)
+                    | TagEnd::Paragraph
+                    | TagEnd::Item
+                    | TagEnd::BlockQuote(_)
+                    | TagEnd::CodeBlock,
+                ) => {
+                    flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
+                }
+                _ => {}
+            }
+        }
+        flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
+        blocks
+    }
+
+    pub fn release_memory(&self) {
+        self.session.release_memory();
+        self.photo.release();
+    }
+}
+
+pub struct SimpleMdBlock {
+    pub kind: &'static str,
+    pub text: String,
+    pub is_task: bool,
+    pub checked: bool,
+}
+
+fn detect_locale() -> String {
+    std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LANG"))
+        .ok()
+        .and_then(|s| s.split('.').next().map(|p| p.replace('_', "-")))
+        .filter(|s| !s.is_empty() && s != "C" && s != "POSIX")
+        .unwrap_or_else(|| "en-US".into())
+}

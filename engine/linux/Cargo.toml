@@ -1,0 +1,52 @@
+[package]
+name = "artefact-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Native Linux desktop frontend for Artefact (Slint + XDG Portals, linked directly to the Rust core)"
+
+[[bin]]
+name = "artefact-linux"
+path = "src/main.rs"
+
+# Note: Slint's generated ItemTreeVTable_static! macro expands with #[allow(unsafe_code)],
+# which conflicts with the workspace's forbid(unsafe_code). All hand-written code in src/
+# uses zero unsafe blocks.
+[lints.rust]
+unsafe_code = "allow"
+
+[dependencies]
+# Reuse the full Artefact engine surface directly as a native Rust library (zero FFI overhead):
+# PDF, Word (.docx/.doc/.odt/.rtf), Slides (.pptx/.ppt), Sheets (.xlsx/.xlsb/.xls/.ods/.csv),
+# Markdown (pulldown-cmark), LightCraft PhotoEditor, highlight export, thumbnails & digital IDs.
+artefact = { package = "artefact-mobile", path = "../mobile" }
+pdfcraft-automation = { workspace = true }
+pdfcraft-engine = { workspace = true }
+pdfcraft-platform = { workspace = true }
+pdfcraft-render = { workspace = true }
+
+# Desktop UI & Linux integration
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "accessibility",
+] }
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "file_chooser"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+dirs = "7.0.0"
+futures-lite = "2"
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+
+# State, serialization & helpers
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+log = { workspace = true }
+thiserror = { workspace = true }
+
+[build-dependencies]
+slint-build = "1.19.1"

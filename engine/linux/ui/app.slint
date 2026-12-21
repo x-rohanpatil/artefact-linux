@@ -1,0 +1,569 @@
+// Artefact Linux — Root MainWindow tying together Aurora wallpaper, Sidebar, all views,
+// modals, toast overlay, and global desktop keyboard shortcuts.
+
+import "../../assets/fonts/Inter-Regular.ttf";
+import "../../assets/fonts/Inter-Medium.ttf";
+import "../../assets/fonts/Inter-SemiBold.ttf";
+import "../../assets/fonts/JetBrainsMono-Regular.ttf";
+import "../../assets/fonts/SourceSerif4-Semibold.ttf";
+
+import { Theme, Candy } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { GlassPanel, CandyPill } from "components.slint";
+import { Sidebar, WorkspaceRow } from "sidebar.slint";
+import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
+import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData } from "viewer.slint";
+import { NotesView, NoteListItem, CheckItemRow, MdPreviewBlock } from "notes.slint";
+import { SettingsView } from "settings.slint";
+
+export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, NoteListItem, CheckItemRow, MdPreviewBlock }
+
+export component MainWindow inherits Window {
+    title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — Artefact") : "Artefact";
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    min-width: 900px;
+    min-height: 600px;
+    default-font-family: Theme.font-sans;
+    background: Theme.wall-mid;
+
+    // Global theme state (re-exported for Rust)
+    in-out property <bool> dark-mode: false;
+    in-out property <bool> clean-appearance: false;
+    in-out property <bool> toolbar-labels: true;
+    in-out property <bool> system-font: false;
+    in-out property <int> theme-choice: 1;
+
+    // Shell state
+    in-out property <int> active-tab: 0; // 0=Desk, 1=Viewer, 2=Notes, 3=Tools, 4=Settings
+    in-out property <bool> sidebar-collapsed: false;
+    in property <string> engine-version: "0.14.0";
+    in property <int> tool-count: 0;
+    in property <string> config-path: "";
+    in property <string> data-path: "";
+
+    // Toast overlay
+    in-out property <bool> toast-visible: false;
+    in property <string> toast-text: "";
+    in property <bool> toast-error: false;
+
+    // Password modal
+    in-out property <bool> password-modal-open: false;
+    in property <string> password-file-name: "";
+    in property <bool> password-wrong: false;
+    in-out property <string> password-input: "";
+
+    // Dashboard
+    in-out property <int> desk-filter: 0;
+    in-out property <string> desk-search: "";
+    in property <[WorkspaceRow]> workspaces;
+    in property <[RecentCardData]> recents;
+    in property <[NoteCardData]> desk-notes;
+
+    // Viewer
+    in property <bool> doc-open: false;
+    in property <string> doc-name: "";
+    in property <string> doc-kind: "PDF";
+    in property <int> doc-kind-id: 0;
+    in property <bool> doc-dirty: false;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <string> doc-title: "";
+    in property <string> doc-author: "";
+    in property <string> doc-size: "";
+    in property <string> doc-version: "";
+    in property <bool> doc-encrypted: false;
+    in property <bool> rendering: false;
+    in property <int> current-page: 0;
+    in property <int> page-count: 0;
+    in property <int> zoom-pct: 100;
+    in property <image> page-image;
+    in property <bool> has-page-image: false;
+    in property <length> page-display-w: 600px;
+    in property <length> page-display-h: 800px;
+    in property <string> page-text: "";
+    in property <string> slide-notes: "";
+    in-out property <bool> viewer-left-open: true;
+    in-out property <int> viewer-left-tab: 0;
+    in-out property <bool> viewer-right-open: false;
+    in property <[OutlineRow]> outline;
+    in property <[CommentRow]> comments;
+    in property <[SearchHitRow]> search-hits;
+    in-out property <string> search-query: "";
+    in-out property <string> new-comment-text: "";
+    in-out property <string> word-insert-text: "";
+    in property <[SheetTabRow]> sheet-tabs;
+    in property <int> active-sheet: 0;
+    in property <[GridColHeader]> grid-cols;
+    in property <[GridRowData]> grid-rows;
+    in property <int> selected-row: 0;
+    in property <int> selected-col: 0;
+    in-out property <string> formula-text: "";
+    in property <string> selected-cell-ref: "A1";
+
+    // Notes
+    in property <[NoteListItem]> notes-list;
+    in property <string> active-note-id: "";
+    in-out property <string> active-note-title: "";
+    in-out property <string> active-note-body: "";
+    in property <bool> active-note-is-list: false;
+    in property <bool> active-note-pinned: false;
+    in property <[CheckItemRow]> check-items;
+    in property <int> archived-count: 0;
+    in property <[MdPreviewBlock]> md-blocks;
+
+    // Settings
+    in-out property <bool> reading-night-mode: false;
+    in-out property <int> default-zoom-pct: 100;
+    in-out property <string> author-name: "";
+
+    // Callbacks
+    callback open-file-dialog();
+    callback open-file-path(string);
+    callback pin-workspace-dialog();
+    callback toggle-sidebar();
+    callback toggle-theme();
+    callback theme-changed(int);
+    callback clean-toggled(bool);
+    callback labels-toggled(bool);
+    callback font-toggled(bool);
+    callback night-toggled(bool);
+    callback zoom-default-changed(int);
+    callback author-changed(string);
+
+    callback filter-changed(int);
+    callback desk-search-changed(string);
+    callback toggle-pin-recent(string);
+    callback remove-recent(string);
+
+    callback new-note();
+    callback new-checklist();
+    callback open-note(string);
+    callback note-title-changed(string);
+    callback note-body-changed(string);
+    callback note-toggle-pin();
+    callback note-delete();
+    callback note-toggle-check(string);
+    callback note-delete-check(string);
+    callback note-add-check(string);
+    callback note-archive-done();
+
+    callback submit-password(string);
+    callback cancel-password();
+
+    callback viewer-prev-page();
+    callback viewer-next-page();
+    callback viewer-goto-page(int);
+    callback viewer-zoom-in();
+    callback viewer-zoom-out();
+    callback viewer-zoom-reset();
+    callback viewer-rotate-cw();
+    callback viewer-rotate-ccw();
+    callback viewer-duplicate-page();
+    callback viewer-delete-page();
+    callback viewer-undo();
+    callback viewer-redo();
+    callback viewer-save();
+    callback viewer-save-as();
+    callback viewer-export-highlights();
+    callback viewer-export-text();
+    callback viewer-export-pdf();
+    callback viewer-copy-text();
+    callback viewer-search(string);
+    callback viewer-highlight-hit(int, float, float, float, float);
+    callback viewer-add-comment(string);
+    callback viewer-delete-comment(int, int);
+    callback viewer-word-insert(string);
+    callback viewer-word-bold();
+    callback viewer-select-sheet(int);
+    callback viewer-select-cell(int, int);
+    callback viewer-commit-cell(string);
+
+    // Sync Theme global from Rust properties
+    changed dark-mode => { Theme.dark = root.dark-mode; }
+    changed clean-appearance => { Theme.clean = root.clean-appearance; }
+    changed toolbar-labels => { Theme.toolbar-labels = root.toolbar-labels; }
+    changed system-font => { Theme.system-font = root.system-font; }
+
+    init => {
+        Theme.dark = root.dark-mode;
+        Theme.clean = root.clean-appearance;
+        Theme.toolbar-labels = root.toolbar-labels;
+        Theme.system-font = root.system-font;
+    }
+
+    // Keyboard shortcuts scope
+    key-scope := FocusScope {
+        key-pressed(ev) => {
+            if ev.modifiers.control {
+                if ev.text == "o" || ev.text == "O" {
+                    root.open-file-dialog();
+                    return accept;
+                }
+                if ev.text == "s" || ev.text == "S" {
+                    if root.doc-open { root.viewer-save(); }
+                    return accept;
+                }
+                if ev.text == "f" || ev.text == "F" {
+                    if root.doc-open {
+                        root.active-tab = 1;
+                        root.viewer-left-open = true;
+                        root.viewer-left-tab = 2;
+                    }
+                    return accept;
+                }
+                if ev.text == "z" && !ev.modifiers.shift {
+                    if root.doc-open { root.viewer-undo(); }
+                    return accept;
+                }
+                if (ev.text == "Z" && ev.modifiers.shift) || ev.text == "y" {
+                    if root.doc-open { root.viewer-redo(); }
+                    return accept;
+                }
+                if ev.text == "=" || ev.text == "+" {
+                    if root.doc-open { root.viewer-zoom-in(); }
+                    return accept;
+                }
+                if ev.text == "-" {
+                    if root.doc-open { root.viewer-zoom-out(); }
+                    return accept;
+                }
+                if ev.text == "0" {
+                    if root.doc-open { root.viewer-zoom-reset(); }
+                    return accept;
+                }
+                if ev.text == "n" || ev.text == "N" {
+                    root.new-note();
+                    return accept;
+                }
+            }
+            if ev.text == Key.Escape {
+                if root.password-modal-open {
+                    root.cancel-password();
+                    return accept;
+                }
+            }
+            if ev.text == Key.PageDown && root.active-tab == 1 {
+                root.viewer-next-page();
+                return accept;
+            }
+            if ev.text == Key.PageUp && root.active-tab == 1 {
+                root.viewer-prev-page();
+                return accept;
+            }
+            reject
+        }
+
+        // Aurora wallpaper gradient
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: @linear-gradient(155deg, Theme.wall-top 0%, Theme.wall-mid 48%, Theme.wall-bot 100%);
+
+            // Soft aurora blooms (disabled in Clean mode)
+            if !Theme.clean: Rectangle {
+                x: -120px;
+                y: -140px;
+                width: 620px;
+                height: 620px;
+                border-radius: 310px;
+                background: @radial-gradient(circle, Theme.bloom-a 0%, transparent 72%);
+            }
+            if !Theme.clean: Rectangle {
+                x: parent.width - 420px;
+                y: -80px;
+                width: 640px;
+                height: 640px;
+                border-radius: 320px;
+                background: @radial-gradient(circle, Theme.bloom-b 0%, transparent 72%);
+            }
+            if !Theme.clean: Rectangle {
+                x: parent.width * 0.35;
+                y: parent.height - 340px;
+                width: 580px;
+                height: 580px;
+                border-radius: 290px;
+                background: @radial-gradient(circle, Theme.bloom-c 0%, transparent 72%);
+            }
+
+            // Main app layout: Sidebar + Content View
+            HorizontalLayout {
+                spacing: 0px;
+
+                Sidebar {
+                    active-tab: root.active-tab;
+                    has-doc: root.doc-open;
+                    doc-name: root.doc-name;
+                    collapsed: root.sidebar-collapsed;
+                    workspaces: root.workspaces;
+                    select-tab(t) => { root.active-tab = t; }
+                    toggle-collapse => { root.toggle-sidebar(); }
+                    open-file => { root.open-file-dialog(); }
+                    new-note => { root.new-note(); }
+                    new-checklist => { root.new-checklist(); }
+                    pin-workspace => { root.pin-workspace-dialog(); }
+                    open-workspace(p) => { root.open-file-dialog(); }
+                    toggle-theme => { root.toggle-theme(); }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                    clip: true;
+
+                    if root.active-tab == 0: DashboardView {
+                        width: parent.width;
+                        height: parent.height;
+                        filter-index <=> root.desk-filter;
+                        search-query <=> root.desk-search;
+                        recents: root.recents;
+                        notes: root.desk-notes;
+                        tool-count: root.tool-count;
+                        filter-changed(i) => { root.filter-changed(i); }
+                        search-changed(q) => { root.desk-search-changed(q); }
+                        open-file-dialog => { root.open-file-dialog(); }
+                        open-recent(p) => { root.open-file-path(p); }
+                        toggle-pin-recent(p) => { root.toggle-pin-recent(p); }
+                        remove-recent(p) => { root.remove-recent(p); }
+                        open-note(id) => { root.open-note(id); }
+                        new-note => { root.new-note(); }
+                        new-checklist => { root.new-checklist(); }
+                        pin-workspace => { root.pin-workspace-dialog(); }
+                        open-tools => { root.active-tab = 3; }
+                    }
+
+                    if root.active-tab == 1: ViewerView {
+                        width: parent.width;
+                        height: parent.height;
+                        doc-open: root.doc-open;
+                        doc-name: root.doc-name;
+                        doc-kind: root.doc-kind;
+                        doc-kind-id: root.doc-kind-id;
+                        doc-dirty: root.doc-dirty;
+                        can-undo: root.can-undo;
+                        can-redo: root.can-redo;
+                        doc-title: root.doc-title;
+                        doc-author: root.doc-author;
+                        doc-size: root.doc-size;
+                        doc-version: root.doc-version;
+                        doc-encrypted: root.doc-encrypted;
+                        rendering: root.rendering;
+                        current-page: root.current-page;
+                        page-count: root.page-count;
+                        zoom-pct: root.zoom-pct;
+                        page-image: root.page-image;
+                        has-page-image: root.has-page-image;
+                        page-display-w: root.page-display-w;
+                        page-display-h: root.page-display-h;
+                        page-text: root.page-text;
+                        slide-notes: root.slide-notes;
+                        left-panel-open <=> root.viewer-left-open;
+                        left-tab <=> root.viewer-left-tab;
+                        right-panel-open <=> root.viewer-right-open;
+                        outline: root.outline;
+                        comments: root.comments;
+                        search-hits: root.search-hits;
+                        search-query <=> root.search-query;
+                        new-comment-text <=> root.new-comment-text;
+                        word-insert-text <=> root.word-insert-text;
+                        sheet-tabs: root.sheet-tabs;
+                        active-sheet: root.active-sheet;
+                        grid-cols: root.grid-cols;
+                        grid-rows: root.grid-rows;
+                        selected-row: root.selected-row;
+                        selected-col: root.selected-col;
+                        formula-text <=> root.formula-text;
+                        selected-cell-ref: root.selected-cell-ref;
+                        back-to-desk => { root.active-tab = 0; }
+                        prev-page => { root.viewer-prev-page(); }
+                        next-page => { root.viewer-next-page(); }
+                        goto-page(p) => { root.viewer-goto-page(p); }
+                        zoom-in => { root.viewer-zoom-in(); }
+                        zoom-out => { root.viewer-zoom-out(); }
+                        zoom-reset => { root.viewer-zoom-reset(); }
+                        rotate-cw => { root.viewer-rotate-cw(); }
+                        rotate-ccw => { root.viewer-rotate-ccw(); }
+                        duplicate-page => { root.viewer-duplicate-page(); }
+                        delete-page => { root.viewer-delete-page(); }
+                        undo => { root.viewer-undo(); }
+                        redo => { root.viewer-redo(); }
+                        save => { root.viewer-save(); }
+                        save-as => { root.viewer-save-as(); }
+                        export-highlights-md => { root.viewer-export-highlights(); }
+                        export-text => { root.viewer-export-text(); }
+                        export-pdf => { root.viewer-export-pdf(); }
+                        copy-page-text => { root.viewer-copy-text(); }
+                        run-search(q) => { root.viewer-search(q); }
+                        highlight-hit(p, x0, y0, x1, y1) => { root.viewer-highlight-hit(p, x0, y0, x1, y1); }
+                        add-comment(t) => { root.viewer-add-comment(t); }
+                        delete-comment(p, i) => { root.viewer-delete-comment(p, i); }
+                        word-insert(t) => { root.viewer-word-insert(t); }
+                        word-toggle-bold => { root.viewer-word-bold(); }
+                        select-sheet(s) => { root.viewer-select-sheet(s); }
+                        select-cell(r, c) => { root.viewer-select-cell(r, c); }
+                        commit-cell(v) => { root.viewer-commit-cell(v); }
+                    }
+
+                    if root.active-tab == 2: NotesView {
+                        width: parent.width;
+                        height: parent.height;
+                        notes: root.notes-list;
+                        active-id: root.active-note-id;
+                        active-title <=> root.active-note-title;
+                        active-body <=> root.active-note-body;
+                        active-is-list: root.active-note-is-list;
+                        active-pinned: root.active-note-pinned;
+                        check-items: root.check-items;
+                        archived-count: root.archived-count;
+                        md-blocks: root.md-blocks;
+                        select-note(id) => { root.open-note(id); }
+                        new-note => { root.new-note(); }
+                        new-checklist => { root.new-checklist(); }
+                        title-changed(t) => { root.note-title-changed(t); }
+                        body-changed(b) => { root.note-body-changed(b); }
+                        toggle-pin => { root.note-toggle-pin(); }
+                        delete-note => { root.note-delete(); }
+                        toggle-check-item(id) => { root.note-toggle-check(id); }
+                        delete-check-item(id) => { root.note-delete-check(id); }
+                        add-check-item(t) => { root.note-add-check(t); }
+                        archive-completed => { root.note-archive-done(); }
+                    }
+
+                    if root.active-tab == 3: ToolsView {
+                        width: parent.width;
+                        height: parent.height;
+                        tool-count: root.tool-count;
+                        open-file-dialog => { root.open-file-dialog(); }
+                        new-note => { root.new-note(); }
+                        new-checklist => { root.new-checklist(); }
+                        pin-workspace => { root.pin-workspace-dialog(); }
+                        open-viewer => { if root.doc-open { root.active-tab = 1; } else { root.open-file-dialog(); } }
+                        back-desk => { root.active-tab = 0; }
+                    }
+
+                    if root.active-tab == 4: SettingsView {
+                        width: parent.width;
+                        height: parent.height;
+                        theme-choice <=> root.theme-choice;
+                        clean-appearance <=> root.clean-appearance;
+                        toolbar-labels <=> root.toolbar-labels;
+                        system-font <=> root.system-font;
+                        reading-night-mode <=> root.reading-night-mode;
+                        default-zoom-pct <=> root.default-zoom-pct;
+                        author-name <=> root.author-name;
+                        config-path: root.config-path;
+                        data-path: root.data-path;
+                        engine-version: root.engine-version;
+                        tool-count: root.tool-count;
+                        theme-changed(t) => { root.theme-changed(t); }
+                        clean-toggled(v) => { root.clean-toggled(v); }
+                        labels-toggled(v) => { root.labels-toggled(v); }
+                        font-toggled(v) => { root.font-toggled(v); }
+                        night-toggled(v) => { root.night-toggled(v); }
+                        zoom-changed(z) => { root.zoom-default-changed(z); }
+                        author-changed(a) => { root.author-changed(a); }
+                    }
+                }
+            }
+
+            // Password Prompt Modal (for encrypted PDF / Office docs)
+            if root.password-modal-open: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: Theme.overlay-scrim;
+
+                GlassPanel {
+                    width: 400px;
+                    height: 220px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+
+                        Text {
+                            text: "Password Required";
+                            font-family: Theme.font-sans;
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                        }
+
+                        Text {
+                            text: root.password-wrong
+                                ? ("Incorrect password for " + root.password-file-name + ". Try again.")
+                                : (root.password-file-name + " is encrypted.");
+                            font-family: Theme.font-sans;
+                            font-size: 12.5px;
+                            color: root.password-wrong ? Candy.tomato : Theme.ink-soft;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            height: 38px;
+                            border-radius: 10px;
+                            background: Theme.input-bg;
+                            border-width: 1px;
+                            border-color: root.password-wrong ? Candy.tomato : Theme.rim;
+
+                            TextInput {
+                                x: 12px;
+                                width: parent.width - 24px;
+                                height: parent.height;
+                                text <=> root.password-input;
+                                input-type: password;
+                                font-family: Theme.font-sans;
+                                font-size: 13px;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                accepted => { root.submit-password(root.password-input); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            CandyPill {
+                                label: "Cancel";
+                                filled: false;
+                                clicked => { root.cancel-password(); }
+                            }
+                            CandyPill {
+                                label: "Unlock";
+                                tint: Candy.sky;
+                                clicked => { root.submit-password(root.password-input); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Glass Toast Notification
+            if root.toast-visible: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - 76px;
+                height: 38px;
+                border-radius: Theme.radius-pill;
+                background: root.toast-error ? Candy.tomato : (Theme.dark ? #1A1B3CF0 : #172033E8);
+                drop-shadow-blur: 14px;
+                drop-shadow-color: #00000040;
+                drop-shadow-offset-y: 4px;
+
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    alignment: center;
+                    Text {
+                        text: root.toast-text;
+                        font-family: Theme.font-sans;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: #FFFFFF;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

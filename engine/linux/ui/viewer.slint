@@ -1,0 +1,1074 @@
+// Unified Document Workbench: PDF, Word (.docx/.doc/.odt/.rtf), Slides (.pptx/.ppt), Excel (.xlsx/.csv).
+
+import { Theme, Candy } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { GlassPanel, CandyPill, IconBtn, KindBadge, SearchBox, DeskChip } from "components.slint";
+
+export struct OutlineRow {
+    title: string,
+    level: int,
+    page: int,
+}
+
+export struct CommentRow {
+    page: int,
+    index: int,
+    kind: string,
+    author: string,
+    contents: string,
+}
+
+export struct SearchHitRow {
+    page: int,
+    context: string,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+}
+
+export struct SheetTabRow {
+    index: int,
+    name: string,
+}
+
+export struct GridCellData {
+    row: int,
+    col: int,
+    text: string,
+    bold: bool,
+}
+
+export struct GridRowData {
+    row-index: int,
+    label: string,
+    cells: [GridCellData],
+}
+
+export struct GridColHeader {
+    index: int,
+    label: string,
+}
+
+export component ViewerView inherits VerticalLayout {
+    // Doc metadata
+    in property <bool> doc-open: false;
+    in property <string> doc-name: "";
+    in property <string> doc-kind: "PDF"; // PDF, DOCX, PPTX, XLSX, etc.
+    in property <int> doc-kind-id: 0; // 0=Pdf, 1=Word, 2=Slides, 3=Sheets
+    in property <bool> doc-dirty: false;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <string> doc-title: "";
+    in property <string> doc-author: "";
+    in property <string> doc-size: "";
+    in property <string> doc-version: "";
+    in property <bool> doc-encrypted: false;
+    in property <bool> rendering: false;
+
+    // Navigation & zoom
+    in property <int> current-page: 0; // 0-based
+    in property <int> page-count: 0;
+    in property <int> zoom-pct: 100;
+    in property <image> page-image;
+    in property <bool> has-page-image: false;
+    in property <length> page-display-w: 600px;
+    in property <length> page-display-h: 800px;
+    in property <string> page-text: "";
+    in property <string> slide-notes: "";
+
+    // Panels
+    in-out property <bool> left-panel-open: true;
+    in-out property <int> left-tab: 0; // 0=Outline, 1=Comments, 2=Search
+    in-out property <bool> right-panel-open: false;
+
+    // Data lists
+    in property <[OutlineRow]> outline;
+    in property <[CommentRow]> comments;
+    in property <[SearchHitRow]> search-hits;
+    in-out property <string> search-query: "";
+    in-out property <string> new-comment-text: "";
+    in-out property <string> word-insert-text: "";
+
+    // Sheets state
+    in property <[SheetTabRow]> sheet-tabs;
+    in property <int> active-sheet: 0;
+    in property <[GridColHeader]> grid-cols;
+    in property <[GridRowData]> grid-rows;
+    in property <int> selected-row: 0;
+    in property <int> selected-col: 0;
+    in-out property <string> formula-text: "";
+    in property <string> selected-cell-ref: "A1";
+
+    // Callbacks
+    callback back-to-desk();
+    callback prev-page();
+    callback next-page();
+    callback goto-page(int);
+    callback zoom-in();
+    callback zoom-out();
+    callback zoom-reset();
+    callback rotate-cw();
+    callback rotate-ccw();
+    callback duplicate-page();
+    callback delete-page();
+    callback undo();
+    callback redo();
+    callback save();
+    callback save-as();
+    callback export-highlights-md();
+    callback export-text();
+    callback export-pdf();
+    callback copy-page-text();
+    callback run-search(string);
+    callback highlight-hit(int, float, float, float, float);
+    callback add-comment(string);
+    callback delete-comment(int, int);
+    callback word-insert(string);
+    callback word-toggle-bold();
+    callback select-sheet(int);
+    callback select-cell(int, int);
+    callback commit-cell(string);
+
+    spacing: 0px;
+
+    // Top glass toolbar
+    Rectangle {
+        height: 54px;
+        background: Theme.frost;
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            width: parent.width;
+            background: Theme.line;
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 6px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.chevron-left;
+                    clicked => { root.back-to-desk(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.sidebar;
+                    active: root.left-panel-open;
+                    clicked => { root.left-panel-open = !root.left-panel-open; }
+                }
+            }
+
+            Rectangle { width: 4px; }
+
+            VerticalLayout {
+                alignment: center;
+                KindBadge { kind: root.doc-kind; }
+            }
+
+            Text {
+                text: root.doc-name + (root.doc-dirty ? " •" : "");
+                font-family: Theme.font-sans;
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            // Edit & Page Controls (PDF & Word)
+            if root.doc-kind-id == 0 || root.doc-kind-id == 1 || root.doc-kind-id == 3: HorizontalLayout {
+                spacing: 2px;
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn { icon: Icons.undo; disabled: !root.can-undo; clicked => { root.undo(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn { icon: Icons.redo; disabled: !root.can-redo; clicked => { root.redo(); } }
+                }
+            }
+
+            if root.doc-kind-id == 0: HorizontalLayout {
+                spacing: 2px;
+                Rectangle { width: 1px; height: 22px; background: Theme.line; y: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn { icon: Icons.rotate-ccw; clicked => { root.rotate-ccw(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn { icon: Icons.rotate-cw; clicked => { root.rotate-cw(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn { icon: Icons.copy; clicked => { root.duplicate-page(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn { icon: Icons.trash; danger: true; disabled: root.page-count <= 1; clicked => { root.delete-page(); } }
+                }
+            }
+
+            Rectangle { width: 6px; }
+
+            // Save button
+            if root.doc-kind-id != 2: VerticalLayout {
+                alignment: center;
+                CandyPill {
+                    pill-height: 32px;
+                    label: Theme.toolbar-labels ? "Save" : "";
+                    icon: Icons.save;
+                    tint: root.doc-dirty ? Candy.sky : Candy.mint;
+                    clicked => { root.save(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.search;
+                    active: root.left-panel-open && root.left-tab == 2;
+                    clicked => {
+                        root.left-panel-open = true;
+                        root.left-tab = 2;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.info;
+                    active: root.right-panel-open;
+                    clicked => { root.right-panel-open = !root.right-panel-open; }
+                }
+            }
+        }
+    }
+
+    // Inline Word quick-edit toolbar (DOCX/DOC/ODT/RTF)
+    if root.doc-kind-id == 1: Rectangle {
+        height: 44px;
+        background: Theme.glass-strong;
+        Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+
+            Text {
+                text: "WORD EDIT";
+                font-family: Theme.font-sans;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 0.9px;
+                color: Candy.word-blue;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 30px;
+                y: 7px;
+                border-radius: 8px;
+                background: Theme.input-bg;
+                border-width: 1px;
+                border-color: Theme.rim;
+
+                TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text <=> root.word-insert-text;
+                    font-family: Theme.font-sans;
+                    font-size: 12.5px;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    accepted => {
+                        if root.word-insert-text != "" {
+                            root.word-insert(root.word-insert-text);
+                            root.word-insert-text = "";
+                        }
+                    }
+                }
+
+                if root.word-insert-text == "": Text {
+                    x: 10px;
+                    height: parent.height;
+                    text: "Type text to insert into document and press Enter...";
+                    font-family: Theme.font-sans;
+                    font-size: 12px;
+                    color: Theme.ink-faint;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                CandyPill {
+                    pill-height: 28px;
+                    label: "Insert";
+                    tint: Candy.word-blue;
+                    clicked => {
+                        if root.word-insert-text != "" {
+                            root.word-insert(root.word-insert-text);
+                            root.word-insert-text = "";
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                CandyPill {
+                    pill-height: 28px;
+                    label: "B";
+                    filled: false;
+                    clicked => { root.word-toggle-bold(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                CandyPill {
+                    pill-height: 28px;
+                    label: "Export PDF";
+                    filled: false;
+                    clicked => { root.export-pdf(); }
+                }
+            }
+        }
+    }
+
+    // Main split workbench area
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 0px;
+
+        // Left collapsible sidebar: Outline / Comments / Search
+        if root.left-panel-open && root.doc-kind-id != 3: Rectangle {
+            width: 268px;
+            background: Theme.frost;
+
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.line;
+            }
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    DeskChip { label: "Outline"; selected: root.left-tab == 0; clicked => { root.left-tab = 0; } }
+                    DeskChip { label: "Notes"; selected: root.left-tab == 1; clicked => { root.left-tab = 1; } }
+                    DeskChip { label: "Find"; selected: root.left-tab == 2; clicked => { root.left-tab = 2; } }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                // Outline tab
+                if root.left-tab == 0: Flickable {
+                    vertical-stretch: 1;
+                    content-height: ol.preferred-height + 16px;
+                    ol := VerticalLayout {
+                        width: parent.width;
+                        spacing: 3px;
+
+                        if root.outline.length == 0: Text {
+                            text: "No bookmarks in this document.";
+                            font-family: Theme.font-sans;
+                            font-size: 12.5px;
+                            color: Theme.ink-faint;
+                            wrap: word-wrap;
+                        }
+
+                        for entry in root.outline: Rectangle {
+                            height: 30px;
+                            border-radius: 8px;
+                            background: ot.has-hover ? Theme.glass-hover : transparent;
+
+                            HorizontalLayout {
+                                padding-left: 8px + entry.level * 12px;
+                                padding-right: 8px;
+                                spacing: 6px;
+
+                                Text {
+                                    text: entry.title;
+                                    font-family: Theme.font-sans;
+                                    font-size: 12.5px;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                if entry.page >= 0: Text {
+                                    text: (entry.page + 1);
+                                    font-family: Theme.font-mono;
+                                    font-size: 11px;
+                                    color: Theme.ink-faint;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            ot := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if entry.page >= 0 {
+                                        root.goto-page(entry.page);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Comments / Annotations tab
+                if root.left-tab == 1: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 8px;
+
+                    if root.doc-kind-id == 0: VerticalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            height: 62px;
+                            border-radius: 10px;
+                            background: Theme.input-bg;
+                            border-width: 1px;
+                            border-color: Theme.rim;
+                            clip: true;
+
+                            TextInput {
+                                x: 10px;
+                                y: 8px;
+                                width: parent.width - 20px;
+                                height: parent.height - 16px;
+                                text <=> root.new-comment-text;
+                                font-family: Theme.font-sans;
+                                font-size: 12.5px;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                                single-line: false;
+                            }
+
+                            if root.new-comment-text == "": Text {
+                                x: 10px;
+                                y: 8px;
+                                text: "Add a sticky note on page " + (root.current-page + 1) + "...";
+                                font-family: Theme.font-sans;
+                                font-size: 12px;
+                                color: Theme.ink-faint;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CandyPill {
+                                horizontal-stretch: 1;
+                                pill-height: 30px;
+                                label: "Add Comment";
+                                icon: Icons.comment;
+                                tint: Candy.tangerine;
+                                clicked => {
+                                    if root.new-comment-text != "" {
+                                        root.add-comment(root.new-comment-text);
+                                        root.new-comment-text = "";
+                                    }
+                                }
+                            }
+                            IconBtn {
+                                btn-size: 30px;
+                                icon: Icons.download;
+                                icon-tint: Candy.sky;
+                                clicked => { root.export-highlights-md(); }
+                            }
+                        }
+                    }
+
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: clist.preferred-height + 16px;
+                        clist := VerticalLayout {
+                            width: parent.width;
+                            spacing: 8px;
+
+                            if root.comments.length == 0: Text {
+                                text: "No annotations yet.";
+                                font-family: Theme.font-sans;
+                                font-size: 12.5px;
+                                color: Theme.ink-faint;
+                            }
+
+                            for cm in root.comments: Rectangle {
+                                border-radius: 12px;
+                                background: Theme.input-bg;
+                                border-width: 1px;
+                                border-color: Theme.rim;
+
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Text {
+                                            text: cm.kind + " · p." + (cm.page + 1);
+                                            font-family: Theme.font-sans;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            color: Candy.tangerine;
+                                            horizontal-stretch: 1;
+                                        }
+                                        IconBtn {
+                                            btn-size: 20px;
+                                            icon: Icons.x;
+                                            icon-tint: Theme.ink-faint;
+                                            clicked => { root.delete-comment(cm.page, cm.index); }
+                                        }
+                                    }
+
+                                    if cm.contents != "": Text {
+                                        text: cm.contents;
+                                        font-family: Theme.font-sans;
+                                        font-size: 12px;
+                                        color: Theme.ink;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                TouchArea {
+                                    y: 26px;
+                                    height: parent.height - 26px;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.goto-page(cm.page); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Search tab
+                if root.left-tab == 2: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 8px;
+
+                    SearchBox {
+                        placeholder: "Find in document...";
+                        text <=> root.search-query;
+                        accepted(q) => { root.run-search(q); }
+                        edited(q) => { if q == "" { root.run-search(""); } }
+                    }
+
+                    Text {
+                        text: root.search-hits.length + " match(es)";
+                        font-family: Theme.font-sans;
+                        font-size: 11px;
+                        color: Theme.ink-faint;
+                    }
+
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: sres.preferred-height + 16px;
+                        sres := VerticalLayout {
+                            width: parent.width;
+                            spacing: 6px;
+
+                            for hit in root.search-hits: Rectangle {
+                                border-radius: 10px;
+                                background: st.has-hover ? Theme.glass-hover : Theme.input-bg;
+                                border-width: 1px;
+                                border-color: Theme.rim;
+
+                                VerticalLayout {
+                                    padding: 9px;
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        Text {
+                                            text: "Page " + (hit.page + 1);
+                                            font-family: Theme.font-sans;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            color: Candy.sky;
+                                            horizontal-stretch: 1;
+                                        }
+                                        if root.doc-kind-id == 0: IconBtn {
+                                            btn-size: 20px;
+                                            icon: Icons.highlighter;
+                                            icon-tint: Candy.lemon;
+                                            clicked => { root.highlight-hit(hit.page, hit.x0, hit.y0, hit.x1, hit.y1); }
+                                        }
+                                    }
+                                    Text {
+                                        text: hit.context;
+                                        font-family: Theme.font-sans;
+                                        font-size: 11.5px;
+                                        color: Theme.ink;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                st := TouchArea {
+                                    y: 26px;
+                                    height: parent.height - 26px;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.goto-page(hit.page); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Center Canvas: PDF / Word / Slides
+        if root.doc-kind-id != 3: Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.desk;
+            clip: true;
+
+            VerticalLayout {
+                width: parent.width;
+                height: parent.height;
+
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: Math.max(self.width, root.page-display-w + 80px);
+                    content-height: Math.max(self.height, root.page-display-h + 120px);
+
+                    Rectangle {
+                        width: Math.max(parent.width, root.page-display-w + 80px);
+                        height: Math.max(parent.height, root.page-display-h + 120px);
+                        background: transparent;
+
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: 28px;
+                            width: root.page-display-w;
+                            height: root.page-display-h;
+                            background: #FFFFFF;
+                            border-radius: 4px;
+                            drop-shadow-blur: 24px;
+                            drop-shadow-color: #00000038;
+                            drop-shadow-offset-y: 8px;
+
+                            if root.has-page-image: Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.page-image;
+                                image-fit: contain;
+                            }
+
+                            if !root.has-page-image: Text {
+                                text: root.rendering ? "Rendering page..." : "Page unavailable";
+                                font-family: Theme.font-sans;
+                                font-size: 14px;
+                                color: #64748B;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Slide speaker notes bar (PPTX/PPT)
+                if root.doc-kind-id == 2 && root.slide-notes != "": Rectangle {
+                    height: 82px;
+                    background: Theme.frost;
+                    Rectangle { height: 1px; width: parent.width; background: Theme.line; }
+                    Flickable {
+                        content-height: sn.preferred-height + 20px;
+                        sn := VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            Text {
+                                text: "SPEAKER NOTES";
+                                font-family: Theme.font-sans;
+                                font-size: 10px;
+                                font-weight: 700;
+                                letter-spacing: 0.9px;
+                                color: Candy.slide-orange;
+                            }
+                            Text {
+                                text: root.slide-notes;
+                                font-family: Theme.font-sans;
+                                font-size: 12.5px;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating glass bottom control pill (Pages + Zoom)
+            GlassPanel {
+                y: parent.height - self.height - 18px - (root.doc-kind-id == 2 && root.slide-notes != "" ? 82px : 0px);
+                x: (parent.width - self.width) / 2;
+                height: 44px;
+                corner: Theme.radius-pill;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000028;
+                drop-shadow-offset-y: 4px;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    alignment: center;
+
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.chevron-left;
+                        disabled: root.current-page <= 0;
+                        clicked => { root.prev-page(); }
+                    }
+
+                    Text {
+                        text: root.page-count > 0 ? ((root.current-page + 1) + " / " + root.page-count) : "0 / 0";
+                        font-family: Theme.font-mono;
+                        font-size: 12px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        width: 68px;
+                        horizontal-alignment: center;
+                    }
+
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.chevron-right;
+                        disabled: root.current-page + 1 >= root.page-count;
+                        clicked => { root.next-page(); }
+                    }
+
+                    Rectangle { width: 1px; height: 20px; background: Theme.line; y: 12px; }
+
+                    IconBtn { btn-size: 30px; icon: Icons.zoom-out; clicked => { root.zoom-out(); } }
+
+                    Rectangle {
+                        width: 52px;
+                        height: 28px;
+                        y: 8px;
+                        border-radius: 14px;
+                        background: zt.has-hover ? Theme.glass-hover : transparent;
+                        Text {
+                            text: root.zoom-pct + "%";
+                            font-family: Theme.font-mono;
+                            font-size: 11.5px;
+                            color: Theme.ink;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        zt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.zoom-reset(); }
+                        }
+                    }
+
+                    IconBtn { btn-size: 30px; icon: Icons.zoom-in; clicked => { root.zoom-in(); } }
+
+                    Rectangle { width: 1px; height: 20px; background: Theme.line; y: 12px; }
+
+                    IconBtn { btn-size: 30px; icon: Icons.copy; clicked => { root.copy-page-text(); } }
+                }
+            }
+        }
+
+        // Center Canvas: Excel Spreadsheet Grid (XLSX/XLSB/XLS/ODS/CSV)
+        if root.doc-kind-id == 3: VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0px;
+
+            // Formula bar
+            Rectangle {
+                height: 44px;
+                background: Theme.glass-strong;
+                Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    Rectangle {
+                        width: 54px;
+                        height: 28px;
+                        y: 8px;
+                        border-radius: 6px;
+                        background: Candy.sheet-green.with-alpha(0.16);
+                        Text {
+                            text: root.selected-cell-ref;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Candy.sheet-green;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Text {
+                        text: "fx";
+                        font-family: Theme.font-serif;
+                        font-italic: true;
+                        font-size: 15px;
+                        color: Theme.ink-soft;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        y: 7px;
+                        border-radius: 8px;
+                        background: Theme.input-bg;
+                        border-width: 1px;
+                        border-color: Theme.rim;
+
+                        TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            text <=> root.formula-text;
+                            font-family: Theme.font-mono;
+                            font-size: 12.5px;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            accepted => { root.commit-cell(root.formula-text); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 28px;
+                            label: "Set";
+                            tint: Candy.sheet-green;
+                            clicked => { root.commit-cell(root.formula-text); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 28px;
+                            label: "Export PDF";
+                            filled: false;
+                            clicked => { root.export-pdf(); }
+                        }
+                    }
+                }
+            }
+
+            // Grid viewport
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.dark ? #111328 : #FFFFFF;
+                clip: true;
+
+                Flickable {
+                    content-width: grid-body.preferred-width + 24px;
+                    content-height: grid-body.preferred-height + 24px;
+
+                    grid-body := VerticalLayout {
+                        spacing: 0px;
+
+                        // Column headers
+                        HorizontalLayout {
+                            height: 26px;
+                            Rectangle {
+                                width: 46px;
+                                background: Theme.frost;
+                                border-width: 0.5px;
+                                border-color: Theme.line;
+                            }
+                            for col in root.grid-cols: Rectangle {
+                                width: 112px;
+                                background: col.index == root.selected-col ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
+                                border-width: 0.5px;
+                                border-color: Theme.line;
+                                Text {
+                                    text: col.label;
+                                    font-family: Theme.font-sans;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    color: col.index == root.selected-col ? Candy.sheet-green : Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Rows
+                        for grow in root.grid-rows: HorizontalLayout {
+                            height: 28px;
+
+                            Rectangle {
+                                width: 46px;
+                                background: grow.row-index == root.selected-row ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
+                                border-width: 0.5px;
+                                border-color: Theme.line;
+                                Text {
+                                    text: grow.label;
+                                    font-family: Theme.font-mono;
+                                    font-size: 11px;
+                                    color: grow.row-index == root.selected-row ? Candy.sheet-green : Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            for cell in grow.cells: Rectangle {
+                                width: 112px;
+                                background: (cell.row == root.selected-row && cell.col == root.selected-col)
+                                    ? Candy.sheet-green.with-alpha(0.16)
+                                    : transparent;
+                                border-width: (cell.row == root.selected-row && cell.col == root.selected-col) ? 1.5px : 0.5px;
+                                border-color: (cell.row == root.selected-row && cell.col == root.selected-col) ? Candy.sheet-green : Theme.line;
+
+                                Text {
+                                    x: 6px;
+                                    width: parent.width - 12px;
+                                    height: parent.height;
+                                    text: cell.text;
+                                    font-family: Theme.font-sans;
+                                    font-size: 12px;
+                                    font-weight: cell.bold ? 700 : 400;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                TouchArea {
+                                    clicked => { root.select-cell(cell.row, cell.col); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sheet tabs bar
+            Rectangle {
+                height: 36px;
+                background: Theme.frost;
+                Rectangle { height: 1px; width: parent.width; background: Theme.line; }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    alignment: start;
+
+                    for st in root.sheet-tabs: DeskChip {
+                        label: st.name;
+                        selected: st.index == root.active-sheet;
+                        clicked => { root.select-sheet(st.index); }
+                    }
+                }
+            }
+        }
+
+        // Right collapsible Inspector panel (Metadata, Export, Extracted Page Text)
+        if root.right-panel-open: Rectangle {
+            width: 280px;
+            background: Theme.frost;
+
+            Rectangle {
+                x: 0;
+                width: 1px;
+                height: parent.height;
+                background: Theme.line;
+            }
+
+            Flickable {
+                content-height: insp.preferred-height + 24px;
+                insp := VerticalLayout {
+                    width: parent.width;
+                    padding: 16px;
+                    spacing: 14px;
+
+                    Text {
+                        text: "DOCUMENT INFO";
+                        font-family: Theme.font-sans;
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        letter-spacing: 1.1px;
+                        color: Theme.ink-faint;
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        if root.doc-title != "": Text { text: "Title: " + root.doc-title; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                        if root.doc-author != "": Text { text: "Author: " + root.doc-author; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                        Text { text: "Pages: " + root.page-count; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
+                        if root.doc-size != "": Text { text: "Size: " + root.doc-size; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
+                        if root.doc-version != "": Text { text: "PDF Version: " + root.doc-version; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
+                        Text { text: root.doc-encrypted ? "Protected: Yes" : "Protected: No"; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.line; }
+
+                    Text {
+                        text: "EXPORT";
+                        font-family: Theme.font-sans;
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        letter-spacing: 1.1px;
+                        color: Theme.ink-faint;
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        CandyPill { pill-height: 32px; label: "Save As..."; icon: Icons.save; filled: false; clicked => { root.save-as(); } }
+                        if root.doc-kind-id == 0: CandyPill { pill-height: 32px; label: "Highlights → Markdown"; icon: Icons.highlighter; filled: false; clicked => { root.export-highlights-md(); } }
+                        if root.doc-kind-id == 0: CandyPill { pill-height: 32px; label: "Extract Text (.txt)"; icon: Icons.file-text; filled: false; clicked => { root.export-text(); } }
+                        if root.doc-kind-id != 0: CandyPill { pill-height: 32px; label: "Export as PDF"; icon: Icons.download; filled: false; clicked => { root.export-pdf(); } }
+                    }
+
+                    if root.doc-kind-id != 3: VerticalLayout {
+                        spacing: 6px;
+                        Rectangle { height: 1px; background: Theme.line; }
+                        Text {
+                            text: "PAGE TEXT";
+                            font-family: Theme.font-sans;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            letter-spacing: 1.1px;
+                            color: Theme.ink-faint;
+                        }
+                        Rectangle {
+                            border-radius: 10px;
+                            background: Theme.input-bg;
+                            border-width: 1px;
+                            border-color: Theme.rim;
+                            VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    text: root.page-text != "" ? root.page-text : "(No selectable text on this page)";
+                                    font-family: Theme.font-mono;
+                                    font-size: 11px;
+                                    color: Theme.ink-soft;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

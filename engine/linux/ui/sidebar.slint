@@ -1,0 +1,325 @@
+// Collapsible desktop navigation rail matching Artefact's tabs & quick actions.
+
+import { Theme, Candy } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconBtn } from "components.slint";
+
+export struct WorkspaceRow {
+    id: string,
+    name: string,
+    path: string,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> collapsed: false;
+    in property <color> accent: Candy.sky;
+    callback clicked();
+
+    height: 38px;
+    border-radius: Theme.radius-md;
+    background: active ? (Theme.dark ? Candy.sky.with-alpha(0.24) : #FFFFFFCC) : (touch.has-hover ? Theme.glass-hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: active ? (Theme.dark ? Candy.sky.with-alpha(0.45) : Theme.rim) : transparent;
+    animate background { duration: 130ms; }
+
+    HorizontalLayout {
+        padding-left: collapsed ? 0px : 11px;
+        padding-right: collapsed ? 0px : 12px;
+        spacing: 10px;
+        alignment: collapsed ? center : start;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                data: root.icon;
+                icon-size: 17px;
+                tint: root.active ? root.accent : Theme.ink-soft;
+            }
+        }
+
+        if !collapsed: Text {
+            text: root.label;
+            font-family: Theme.font-sans;
+            font-size: 13.5px;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.ink : Theme.ink-soft;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    // 0=Desk, 1=Viewer, 2=Notes, 3=Tools, 4=Settings
+    in property <int> active-tab: 0;
+    in property <bool> has-doc: false;
+    in property <string> doc-name: "";
+    in property <bool> collapsed: false;
+    in property <[WorkspaceRow]> workspaces;
+
+    callback select-tab(int);
+    callback toggle-collapse();
+    callback open-file();
+    callback new-note();
+    callback new-checklist();
+    callback pin-workspace();
+    callback open-workspace(string);
+    callback toggle-theme();
+
+    width: collapsed ? 64px : 232px;
+    animate width { duration: 180ms; easing: ease-out; }
+    background: Theme.sidebar-bg;
+    border-width: 0px;
+    clip: true;
+
+    // Right hairline divider
+    Rectangle {
+        x: parent.width - 1px;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: Theme.line;
+    }
+
+    VerticalLayout {
+        padding-left: collapsed ? 10px : 14px;
+        padding-right: collapsed ? 10px : 14px;
+        padding-top: 16px;
+        padding-bottom: 14px;
+        spacing: 6px;
+
+        // Brand row
+        HorizontalLayout {
+            height: 38px;
+            spacing: 8px;
+            alignment: collapsed ? center : start;
+
+            if !collapsed: Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 9px;
+                background: @linear-gradient(135deg, Candy.sky 0%, Candy.grape 100%);
+                y: 5px;
+                Text {
+                    text: "A";
+                    font-family: Theme.font-serif;
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: #FFFFFF;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if !collapsed: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Artefact";
+                    font-family: Theme.font-sans;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.ink;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    btn-size: 30px;
+                    icon: Icons.sidebar;
+                    icon-tint: Theme.ink-soft;
+                    clicked => { root.toggle-collapse(); }
+                }
+            }
+        }
+
+        Rectangle { height: 6px; }
+
+        // Primary action: Open file
+        Rectangle {
+            height: 38px;
+            border-radius: Theme.radius-pill;
+            background: open-touch.pressed ? Candy.sky.darker(0.18) : (open-touch.has-hover ? Candy.sky.brighter(0.08) : Candy.sky);
+            animate background { duration: 130ms; }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        data: Icons.folder-open;
+                        icon-size: 16px;
+                        tint: #FFFFFF;
+                    }
+                }
+                if !collapsed: Text {
+                    text: "Open File";
+                    font-family: Theme.font-sans;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: #FFFFFF;
+                    vertical-alignment: center;
+                }
+            }
+
+            open-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-file(); }
+            }
+        }
+
+        Rectangle { height: 10px; }
+
+        // Core Navigation
+        NavItem {
+            icon: Icons.home;
+            label: "Desk";
+            active: root.active-tab == 0;
+            collapsed: root.collapsed;
+            accent: Candy.sky;
+            clicked => { root.select-tab(0); }
+        }
+
+        if root.has-doc: NavItem {
+            icon: Icons.file-text;
+            label: root.doc-name;
+            active: root.active-tab == 1;
+            collapsed: root.collapsed;
+            accent: Candy.tomato;
+            clicked => { root.select-tab(1); }
+        }
+
+        NavItem {
+            icon: Icons.notebook;
+            label: "Notes & Lists";
+            active: root.active-tab == 2;
+            collapsed: root.collapsed;
+            accent: Candy.mint;
+            clicked => { root.select-tab(2); }
+        }
+
+        NavItem {
+            icon: Icons.wrench;
+            label: "Tools";
+            active: root.active-tab == 3;
+            collapsed: root.collapsed;
+            accent: Candy.tangerine;
+            clicked => { root.select-tab(3); }
+        }
+
+        // Quick Create section
+        if !collapsed: VerticalLayout {
+            padding-top: 14px;
+            spacing: 4px;
+
+            Text {
+                text: "QUICK CREATE";
+                font-family: Theme.font-sans;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 1.1px;
+                color: Theme.ink-faint;
+            }
+
+            Rectangle { height: 2px; }
+
+            NavItem {
+                icon: Icons.plus;
+                label: "New Note";
+                collapsed: false;
+                accent: Candy.grape;
+                clicked => { root.new-note(); }
+            }
+
+            NavItem {
+                icon: Icons.checklist;
+                label: "New Checklist";
+                collapsed: false;
+                accent: Candy.lime;
+                clicked => { root.new-checklist(); }
+            }
+        }
+
+        // Pinned Workspaces
+        if !collapsed: VerticalLayout {
+            padding-top: 14px;
+            spacing: 4px;
+
+            HorizontalLayout {
+                Text {
+                    text: "WORKSPACES";
+                    font-family: Theme.font-sans;
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 1.1px;
+                    color: Theme.ink-faint;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                IconBtn {
+                    btn-size: 24px;
+                    icon: Icons.folder-plus;
+                    icon-tint: Theme.ink-soft;
+                    clicked => { root.pin-workspace(); }
+                }
+            }
+
+            for ws in root.workspaces: NavItem {
+                icon: Icons.pin;
+                label: ws.name;
+                collapsed: false;
+                accent: Candy.grape;
+                clicked => { root.open-workspace(ws.path); }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Rectangle { height: 1px; background: Theme.line; }
+        Rectangle { height: 4px; }
+
+        // Bottom Controls
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: collapsed ? center : start;
+
+            if !collapsed: NavItem {
+                horizontal-stretch: 1;
+                icon: Icons.settings;
+                label: "Settings";
+                active: root.active-tab == 4;
+                collapsed: false;
+                accent: Candy.grape;
+                clicked => { root.select-tab(4); }
+            }
+
+            if collapsed: IconBtn {
+                btn-size: 36px;
+                icon: Icons.settings;
+                active: root.active-tab == 4;
+                icon-tint: Theme.ink-soft;
+                clicked => { root.select-tab(4); }
+            }
+
+            if !collapsed: VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    btn-size: 34px;
+                    icon: Theme.dark ? Icons.sun : Icons.moon;
+                    icon-tint: Theme.dark ? Candy.lemon : Theme.ink-soft;
+                    clicked => { root.toggle-theme(); }
+                }
+            }
+        }
+    }
+}

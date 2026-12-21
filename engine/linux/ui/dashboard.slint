@@ -1,0 +1,608 @@
+// Home / Desk Dashboard and Tools Bento view, faithfully translating Artefact's Android desk.
+
+import { Theme, Candy } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { GlassPanel, CandyPill, DeskChip, KindBadge, SearchBox, IconBtn } from "components.slint";
+
+export struct RecentCardData {
+    path: string,
+    name: string,
+    kind: string,
+    when-label: string,
+    size-label: string,
+    pages-label: string,
+    pinned: bool,
+    has-thumb: bool,
+    thumb: image,
+}
+
+export struct NoteCardData {
+    id: string,
+    title: string,
+    summary: string,
+    date-label: string,
+    is-list: bool,
+    pinned: bool,
+}
+
+component ToolBentoTile inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> icon;
+    in property <color> top-color;
+    in property <color> bot-color;
+    in property <color> text-color;
+    in property <color> accent;
+    callback clicked();
+
+    height: 126px;
+    border-radius: Theme.radius-card;
+    background: @linear-gradient(180deg, top-color 0%, bot-color 100%);
+    border-width: 1px;
+    border-color: Theme.dark ? #FFFFFF22 : #FFFFFF99;
+    clip: true;
+
+    Icon {
+        data: root.icon;
+        icon-size: 72px;
+        stroke-width: 1.4px;
+        tint: root.accent.with-alpha(0.18);
+        x: parent.width - 54px;
+        y: parent.height - 54px;
+    }
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 6px;
+        alignment: start;
+
+        Text {
+            text: root.title;
+            font-family: Theme.clean ? Theme.font-sans : Theme.font-serif;
+            font-size: Theme.clean ? 18px : 24px;
+            font-weight: Theme.clean ? 700 : 600;
+            color: root.text-color;
+        }
+
+        Text {
+            text: root.subtitle;
+            font-family: Theme.font-sans;
+            font-size: 12.5px;
+            color: root.text-color.with-alpha(0.75);
+            wrap: word-wrap;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component RecentDocCard inherits Rectangle {
+    in property <RecentCardData> doc;
+    callback open(string);
+    callback toggle-pin(string);
+    callback remove(string);
+
+    height: 188px;
+    border-radius: Theme.radius-card;
+    background: @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
+    border-width: 1px;
+    border-color: touch.has-hover ? Candy.sky.with-alpha(0.55) : Theme.rim;
+    animate border-color { duration: 140ms; }
+    clip: true;
+
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+
+        // Thumbnail preview on white paper
+        Rectangle {
+            width: 112px;
+            height: 160px;
+            border-radius: 12px;
+            background: #FFFFFF;
+            border-width: 1px;
+            border-color: #1720331A;
+            clip: true;
+
+            if doc.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: doc.thumb;
+                image-fit: cover;
+            }
+
+            if !doc.has-thumb: VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                alignment: center;
+                Rectangle { width: 52px; height: 6px; border-radius: 3px; background: #17203326; }
+                Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
+                Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
+                Rectangle { width: 64px; height: 4px; border-radius: 2px; background: #17203314; }
+                Rectangle { width: 40px; height: 4px; border-radius: 2px; background: #17203314; }
+            }
+
+            KindBadge {
+                kind: doc.kind;
+                x: parent.width - self.width - 6px;
+                y: parent.height - self.height - 6px;
+            }
+        }
+
+        // Metadata
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 4px;
+                Text {
+                    text: doc.name;
+                    font-family: Theme.font-sans;
+                    font-size: 14.5px;
+                    font-weight: 700;
+                    color: Theme.paper-ink;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            Text {
+                text: doc.when-label + (doc.size-label != "" ? " · " + doc.size-label : "");
+                font-family: Theme.font-sans;
+                font-size: 12px;
+                color: Theme.ink-soft;
+            }
+
+            if doc.pages-label != "": Text {
+                text: doc.pages-label;
+                font-family: Theme.font-sans;
+                font-size: 12px;
+                color: Theme.paper-accent;
+                font-weight: 600;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: end;
+
+                IconBtn {
+                    btn-size: 28px;
+                    icon: Icons.pin;
+                    active: doc.pinned;
+                    icon-tint: doc.pinned ? Candy.sky : Theme.ink-soft;
+                    clicked => { root.toggle-pin(doc.path); }
+                }
+
+                IconBtn {
+                    btn-size: 28px;
+                    icon: Icons.trash;
+                    icon-tint: Theme.ink-soft;
+                    clicked => { root.remove(doc.path); }
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height - 40px;
+        mouse-cursor: pointer;
+        clicked => { root.open(doc.path); }
+    }
+}
+
+component NotePreviewCard inherits Rectangle {
+    in property <NoteCardData> note;
+    callback open(string);
+
+    height: 156px;
+    border-radius: Theme.radius-card;
+    background: note.is-list
+        ? @linear-gradient(180deg, Theme.sage-top 0%, Theme.sage-bot 100%)
+        : @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
+    border-width: 1px;
+    border-color: touch.has-hover ? Candy.sky.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99);
+    animate border-color { duration: 140ms; }
+    clip: true;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: note.title != "" ? note.title : (note.is-list ? "Untitled List" : "Untitled Note");
+                font-family: Theme.font-sans;
+                font-size: 16px;
+                font-weight: 700;
+                color: note.is-list ? Theme.sage-accent : Theme.paper-accent;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if note.is-list: Icon {
+                data: Icons.checklist;
+                icon-size: 15px;
+                tint: Theme.sage-accent;
+            }
+        }
+
+        Text {
+            text: note.summary;
+            font-family: Theme.font-sans;
+            font-size: 12.5px;
+            color: (note.is-list ? Theme.sage-ink : Theme.paper-ink).with-alpha(0.82);
+            wrap: word-wrap;
+            vertical-stretch: 1;
+            overflow: elide;
+        }
+
+        Text {
+            text: note.date-label;
+            font-family: Theme.font-sans;
+            font-size: 11px;
+            color: (note.is-list ? Theme.sage-ink : Theme.paper-ink).with-alpha(0.60);
+            horizontal-alignment: right;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(note.id); }
+    }
+}
+
+export component DashboardView inherits Flickable {
+    // Filter index: 0=All, 1=PDFs, 2=Office, 3=Notes, 4=Checklists
+    in-out property <int> filter-index: 0;
+    in-out property <string> search-query: "";
+    in property <[RecentCardData]> recents;
+    in property <[NoteCardData]> notes;
+    in property <string> greeting: "Desk";
+    in property <int> tool-count: 0;
+
+    callback filter-changed(int);
+    callback search-changed(string);
+    callback open-file-dialog();
+    callback open-recent(string);
+    callback toggle-pin-recent(string);
+    callback remove-recent(string);
+    callback open-note(string);
+    callback new-note();
+    callback new-checklist();
+    callback pin-workspace();
+    callback open-tools();
+
+    content-height: content.preferred-height + 40px;
+
+    content := VerticalLayout {
+        width: root.width;
+        padding: 32px;
+        spacing: 24px;
+
+        // Hero Header
+        HorizontalLayout {
+            spacing: 16px;
+            alignment: start;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+
+                Text {
+                    text: root.filter-index == 0 ? "Desk"
+                        : root.filter-index == 1 ? "PDFs"
+                        : root.filter-index == 2 ? "Office"
+                        : root.filter-index == 3 ? "Notes"
+                        : "Checklists";
+                    font-family: Theme.clean ? Theme.font-sans : (root.filter-index == 1 ? Theme.font-serif : Theme.font-sans);
+                    font-size: 40px;
+                    font-weight: 700;
+                    color: Theme.hero;
+                }
+
+                Text {
+                    text: "Your local documents, notes, and checklists — zero cloud, pure Rust core.";
+                    font-family: Theme.font-sans;
+                    font-size: 13.5px;
+                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                SearchBox {
+                    width: 260px;
+                    placeholder: "Search files & notes...";
+                    text <=> root.search-query;
+                    edited(q) => { root.search-changed(q); }
+                }
+            }
+        }
+
+        // Category filter chips + Quick actions
+        HorizontalLayout {
+            spacing: 8px;
+
+            DeskChip { label: "All"; selected: root.filter-index == 0; clicked => { root.filter-index = 0; root.filter-changed(0); } }
+            DeskChip { label: "PDFs"; selected: root.filter-index == 1; clicked => { root.filter-index = 1; root.filter-changed(1); } }
+            DeskChip { label: "Office"; selected: root.filter-index == 2; clicked => { root.filter-index = 2; root.filter-changed(2); } }
+            DeskChip { label: "Notes"; selected: root.filter-index == 3; clicked => { root.filter-index = 3; root.filter-changed(3); } }
+            DeskChip { label: "Checklists"; selected: root.filter-index == 4; clicked => { root.filter-index = 4; root.filter-changed(4); } }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            CandyPill { label: "Open"; icon: Icons.folder-open; tint: Candy.sky; clicked => { root.open-file-dialog(); } }
+            CandyPill { label: "Note"; icon: Icons.notebook; filled: false; clicked => { root.new-note(); } }
+            CandyPill { label: "List"; icon: Icons.checklist; filled: false; clicked => { root.new-checklist(); } }
+        }
+
+        // Recent Documents section
+        if root.filter-index <= 2: VerticalLayout {
+            spacing: 12px;
+
+            HorizontalLayout {
+                Text {
+                    text: "RECENT DOCUMENTS";
+                    font-family: Theme.font-sans;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 1.2px;
+                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FF99 : #17203399);
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.recents.length + " files";
+                    font-family: Theme.font-sans;
+                    font-size: 12px;
+                    color: Theme.ink-soft;
+                }
+            }
+
+            if root.recents.length == 0: GlassPanel {
+                height: 148px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    padding: 24px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Icon { data: Icons.file-text; icon-size: 28px; tint: Candy.sky; }
+                    }
+                    Text {
+                        text: "No documents open yet";
+                        font-family: Theme.font-sans;
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: Theme.ink;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Press Ctrl+O or drop a PDF, DOCX, PPTX, XLSX, or Markdown file to get started.";
+                        font-family: Theme.font-sans;
+                        font-size: 12.5px;
+                        color: Theme.ink-soft;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if root.recents.length > 0: VerticalLayout {
+                spacing: 12px;
+                for i in Math.ceil(root.recents.length / 2.0): HorizontalLayout {
+                    spacing: 12px;
+                    if i * 2 < root.recents.length: RecentDocCard {
+                        horizontal-stretch: 1;
+                        doc: root.recents[i * 2];
+                        open(p) => { root.open-recent(p); }
+                        toggle-pin(p) => { root.toggle-pin-recent(p); }
+                        remove(p) => { root.remove-recent(p); }
+                    }
+                    if i * 2 + 1 < root.recents.length: RecentDocCard {
+                        horizontal-stretch: 1;
+                        doc: root.recents[i * 2 + 1];
+                        open(p) => { root.open-recent(p); }
+                        toggle-pin(p) => { root.toggle-pin-recent(p); }
+                        remove(p) => { root.remove-recent(p); }
+                    }
+                    if i * 2 + 1 >= root.recents.length: Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        // Desk Notes & Checklists
+        if root.filter-index == 0 || root.filter-index >= 3: VerticalLayout {
+            spacing: 12px;
+
+            HorizontalLayout {
+                Text {
+                    text: "NOTES & CHECKLISTS";
+                    font-family: Theme.font-sans;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 1.2px;
+                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FF99 : #17203399);
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.notes.length + " cards";
+                    font-family: Theme.font-sans;
+                    font-size: 12px;
+                    color: Theme.ink-soft;
+                }
+            }
+
+            if root.notes.length > 0: VerticalLayout {
+                spacing: 12px;
+                for i in Math.ceil(root.notes.length / 3.0): HorizontalLayout {
+                    spacing: 12px;
+                    if i * 3 < root.notes.length: NotePreviewCard {
+                        horizontal-stretch: 1;
+                        note: root.notes[i * 3];
+                        open(id) => { root.open-note(id); }
+                    }
+                    if i * 3 + 1 < root.notes.length: NotePreviewCard {
+                        horizontal-stretch: 1;
+                        note: root.notes[i * 3 + 1];
+                        open(id) => { root.open-note(id); }
+                    }
+                    if i * 3 + 2 < root.notes.length: NotePreviewCard {
+                        horizontal-stretch: 1;
+                        note: root.notes[i * 3 + 2];
+                        open(id) => { root.open-note(id); }
+                    }
+                    if i * 3 + 1 >= root.notes.length: Rectangle { horizontal-stretch: 1; }
+                    if i * 3 + 2 >= root.notes.length: Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}
+
+export component ToolsView inherits Flickable {
+    in property <int> tool-count: 0;
+    callback open-file-dialog();
+    callback new-note();
+    callback new-checklist();
+    callback pin-workspace();
+    callback open-viewer();
+    callback back-desk();
+
+    content-height: content.preferred-height + 40px;
+
+    content := VerticalLayout {
+        width: root.width;
+        padding: 32px;
+        spacing: 22px;
+
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "Tools";
+                font-family: Theme.clean ? Theme.font-sans : Theme.font-serif;
+                font-size: 40px;
+                font-weight: 700;
+                color: Theme.hero;
+            }
+            Text {
+                text: root.tool-count + " PDF, Office, annotation, signing, and OCR tools built directly into the Rust core.";
+                font-family: Theme.font-sans;
+                font-size: 13.5px;
+                color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
+            }
+        }
+
+        // Row 1
+        HorizontalLayout {
+            spacing: 14px;
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Edit PDF";
+                subtitle: "Rotate, duplicate, reorder, delete pages, and edit content directly.";
+                icon: Icons.edit;
+                top-color: Theme.blush-top;
+                bot-color: Theme.blush-bot;
+                text-color: Theme.blush-ink;
+                accent: Candy.bubblegum;
+                clicked => { root.open-file-dialog(); }
+            }
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Annotate";
+                subtitle: "Add sticky comments, highlights, and export your notes to Markdown.";
+                icon: Icons.highlighter;
+                top-color: Theme.butter-top;
+                bot-color: Theme.butter-bot;
+                text-color: Theme.butter-ink;
+                accent: Candy.tangerine;
+                clicked => { root.open-file-dialog(); }
+            }
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Office Suite";
+                subtitle: "View & edit Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) natively.";
+                icon: Icons.table;
+                top-color: Theme.sky-top;
+                bot-color: Theme.sky-bot;
+                text-color: Theme.sky-ink;
+                accent: Candy.sky;
+                clicked => { root.open-file-dialog(); }
+            }
+        }
+
+        // Row 2
+        HorizontalLayout {
+            spacing: 14px;
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Protect & Sign";
+                subtitle: "Unlock password PDFs, inspect digital IDs, and manage permissions.";
+                icon: Icons.lock;
+                top-color: Theme.lavender-top;
+                bot-color: Theme.lavender-bot;
+                text-color: Theme.lavender-ink;
+                accent: Candy.grape;
+                clicked => { root.open-file-dialog(); }
+            }
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Desk Notes";
+                subtitle: "Write clean Markdown notes with live block preview via pulldown-cmark.";
+                icon: Icons.notebook;
+                top-color: Theme.sage-top;
+                bot-color: Theme.sage-bot;
+                text-color: Theme.sage-ink;
+                accent: Candy.mint;
+                clicked => { root.new-note(); }
+            }
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Pin Workspace";
+                subtitle: "Keep your project folders one click away in the sidebar.";
+                icon: Icons.folder-plus;
+                top-color: Theme.peach-top;
+                bot-color: Theme.peach-bot;
+                text-color: Theme.peach-ink;
+                accent: Candy.tangerine;
+                clicked => { root.pin-workspace(); }
+            }
+        }
+
+        // Row 3
+        HorizontalLayout {
+            spacing: 14px;
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Export";
+                subtitle: "Convert Office files to PDF, or extract PDF text & highlights.";
+                icon: Icons.download;
+                top-color: Theme.orchid-top;
+                bot-color: Theme.orchid-bot;
+                text-color: Theme.orchid-ink;
+                accent: Candy.bubblegum;
+                clicked => { root.open-file-dialog(); }
+            }
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                title: "Checklists";
+                subtitle: "Fast task lists with archive-completed and persistent XDG storage.";
+                icon: Icons.checklist;
+                top-color: Theme.sage-top;
+                bot-color: Theme.sage-bot;
+                text-color: Theme.sage-ink;
+                accent: Candy.lime;
+                clicked => { root.new-checklist(); }
+            }
+        }
+    }
+}

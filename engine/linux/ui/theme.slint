@@ -1,0 +1,107 @@
+// Artefact Linux Design System — exact translation of Android's ClearTheme.kt & DESIGN.md.
+
+export global Candy {
+    out property <color> tomato: #FF5B4F;
+    out property <color> tangerine: #FF9F0A;
+    out property <color> lemon: #FFC21A;
+    out property <color> lime: #34C759;
+    out property <color> mint: #00BFB3;
+    out property <color> sky: #0A84FF;
+    out property <color> grape: #5E5CE6;
+    out property <color> bubblegum: #FF4F8B;
+    out property <color> chip: #EEF27E;
+    out property <color> ink-blue: #2C6DB5;
+    out property <color> word-blue: #2F6FED;
+    out property <color> sheet-green: #1E9E5A;
+    out property <color> slide-orange: #E85D2A;
+}
+
+export global Theme {
+    in-out property <bool> dark: false;
+    in-out property <bool> clean: false;
+    in-out property <bool> toolbar-labels: true;
+    in-out property <bool> system-font: false;
+
+    out property <string> font-sans: system-font ? "" : "Inter";
+    out property <string> font-mono: "JetBrains Mono";
+    out property <string> font-serif: "Source Serif 4";
+
+    // Wallpaper / window background
+    out property <color> wall-top: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #0A0B1E : #9AB4DC);
+    out property <color> wall-mid: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #14123A : #B3C5E8);
+    out property <color> wall-bot: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #0B1030 : #A8BEE3);
+
+    // Subtle aurora accents
+    out property <color> bloom-a: dark ? #1E6FD955 : #CDF2F388;
+    out property <color> bloom-b: dark ? #7C3AED66 : #D9C3F477;
+    out property <color> bloom-c: dark ? #D62C8638 : #F7BEDD4D;
+
+    // Text hierarchy
+    out property <color> hero: clean ? ink : #FFFFFF;
+    out property <color> ink: dark ? #EEF1FF : #172033;
+    out property <color> ink-soft: dark ? #EEF1FFAD : #172033A3;
+    out property <color> ink-faint: dark ? #EEF1FF70 : #17203366;
+    out property <color> line: dark ? #EEF1FF1A : #17203314;
+
+    // Surfaces (Glass / Frost / Desk)
+    out property <color> glass: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #C9D2FF1F : #FFFFFF5C);
+    out property <color> glass-strong: clean ? (dark ? #262B33 : #FFFFFF) : (dark ? #1A1B3CE8 : #F3F6FCE6);
+    out property <color> glass-hover: dark ? #FFFFFF1F : #FFFFFF80;
+    out property <color> glass-active: dark ? #FFFFFF2E : #FFFFFFB3;
+    out property <color> rim: clean ? line : (dark ? #FFFFFF33 : #FFFFFFB8);
+    out property <color> frost: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #1A1B3CEB : #F3F6FCD9);
+    out property <color> solid-panel: dark ? #1A1B3C : #F7F9FD;
+    out property <color> desk: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #090A18 : #DCE3EE);
+    out property <color> sidebar-bg: clean ? (dark ? #181C22 : #FFFFFF) : (dark ? #10122BDD : #EBF0F9CC);
+    out property <color> input-bg: dark ? #0D0F2499 : #FFFFFFB8;
+    out property <color> overlay-scrim: #00000066;
+
+    // Card Tones: Paper
+    out property <color> paper-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #CBD5FF29 : #FFFFFFE0);
+    out property <color> paper-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #CBD5FF17 : #F1F5FCD1);
+    out property <color> paper-ink: dark ? #EEF1FF : #172033;
+    out property <color> paper-accent: dark ? #9DB8FF : #2C6DB5;
+
+    // Card Tones: Sage (Checklists / To-do)
+    out property <color> sage-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #22877A : #8ED0C1);
+    out property <color> sage-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #15605A : #B2DFD6);
+    out property <color> sage-ink: clean ? ink : (dark ? #EAFBF6 : #12302B);
+    out property <color> sage-accent: clean ? #1B6E60 : (dark ? #7CE3CF : #1B6E60);
+
+    // Card Tones: Lavender (Workspaces / Maps)
+    out property <color> lavender-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #5B4FD6 : #9FA5EA);
+    out property <color> lavender-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #3F34A6 : #BABDF5);
+    out property <color> lavender-ink: clean ? ink : #FFFFFF;
+
+    // Card Tones: Butter
+    out property <color> butter-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #B38A1F : #EAE5BC);
+    out property <color> butter-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #7C5C12 : #F4F1DA);
+    out property <color> butter-ink: clean ? ink : (dark ? #FFF6DA : #3A3420);
+
+    // Card Tones: Peach
+    out property <color> peach-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #D2723B : #F8C6A3);
+    out property <color> peach-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #9C4A22 : #FBDCC5);
+    out property <color> peach-ink: clean ? ink : (dark ? #FFF0E4 : #4A2512);
+
+    // Card Tones: Sky
+    out property <color> sky-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #2D79D6 : #A8D0F5);
+    out property <color> sky-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #1A4FA0 : #C9E3FA);
+    out property <color> sky-ink: clean ? ink : (dark ? #E8F3FF : #13304F);
+
+    // Card Tones: Blush
+    out property <color> blush-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #C7415F : #F5AFBF);
+    out property <color> blush-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #8F2644 : #F7C3CF);
+    out property <color> blush-ink: clean ? ink : (dark ? #FFE9EE : #4A1824);
+
+    // Card Tones: Orchid
+    out property <color> orchid-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #9A3FB5 : #E9C1EC);
+    out property <color> orchid-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #66257F : #D8AEE7);
+    out property <color> orchid-ink: clean ? ink : (dark ? #FBE9FF : #3B1E3F);
+
+    // Spacing & radii
+    out property <length> radius-sm: 8px;
+    out property <length> radius-md: 14px;
+    out property <length> radius-lg: 20px;
+    out property <length> radius-card: 24px;
+    out property <length> radius-pill: 999px;
+}

@@ -1,0 +1,434 @@
+//! Background worker threads so heavy PDF/Office/thumbnail/portal work never blocks Slint's UI thread.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
+use std::thread;
+
+use artefact::{
+    CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, OutlineEntry, RenderedImage,
+    SearchHit, SheetAxes, SheetInfo,
+};
+
+use crate::engine_bridge::EngineBridge;
+use crate::portal;
+
+#[derive(Debug)]
+pub enum WorkerJob {
+    OpenFile {
+        path: String,
+        password: Option<String>,
+    },
+    RenderPage {
+        doc_id: u64,
+        page: u32,
+        scale: f32,
+        request_id: u64,
+        kind: DocumentKind,
+    },
+    RenderThumbnail {
+        path: String,
+        max_side: u32,
+    },
+    LoadSheet {
+        doc_id: u64,
+        sheet: u32,
+        rows: u32,
+        cols: u32,
+    },
+    Search {
+        doc_id: u64,
+        page_count: u32,
+        query: String,
+        case_sensitive: bool,
+    },
+    RunSave {
+        doc_id: u64,
+        kind: DocumentKind,
+        path: String,
+        save_as: bool,
+    },
+    RunExport {
+        doc_id: u64,
+        kind: DocumentKind,
+        format: String,
+        out_path: String,
+    },
+    PickOpenDocument,
+    PickFolder,
+    PickSaveDocument {
+        title: String,
+        suggested_name: String,
+        doc_id: u64,
+        kind: DocumentKind,
+        export_format: Option<String>,
+    },
+    RefreshDocState {
+        doc_id: u64,
+        page: u32,
+        scale: f32,
+        request_id: u64,
+    },
+    Shutdown,
+}
+
+#[derive(Debug)]
+pub enum WorkerEvent {
+    FileOpened {
+        info: DocumentInfo,
+        outline: Vec<OutlineEntry>,
+        comments: Vec<CommentInfo>,
+        sheets: Vec<SheetInfo>,
+        export_formats: Vec<String>,
+    },
+    OpenNeedsPassword {
+        path: String,
+        wrong: bool,
+    },
+    OpenFailed {
+        path: String,
+        error: String,
+    },
+    PageRendered {
+        doc_id: u64,
+        page: u32,
+        request_id: u64,
+        image: RenderedImage,
+        page_text: String,
+        slide_notes: String,
+    },
+    PageRenderFailed {
+        doc_id: u64,
+        page: u32,
+        error: String,
+    },
+    ThumbnailReady {
+        path: String,
+        image: RenderedImage,
+    },
+    SheetLoaded {
+        doc_id: u64,
+        sheet: u32,
+        info: SheetInfo,
+        axes: SheetAxes,
+        cells: Vec<CellView>,
+    },
+    SearchFinished {
+        doc_id: u64,
+        query: String,
+        hits: Vec<SearchHit>,
+    },
+    DocRefreshed {
+        info: DocumentInfo,
+        outline: Vec<OutlineEntry>,
+        comments: Vec<CommentInfo>,
+    },
+    Saved {
+        doc_id: u64,
+        path: String,
+        message: String,
+    },
+    Exported {
+        path: String,
+        message: String,
+    },
+    Error {
+        message: String,
+    },
+    DialogPickedFile(PathBuf),
+    DialogPickedFolder(PathBuf),
+}
+
+pub struct WorkerPool {
+    tx: Sender<WorkerJob>,
+}
+
+impl WorkerPool {
+    pub fn spawn<F>(engine: Arc<EngineBridge>, on_event: F) -> Self
+    where
+        F: Fn(WorkerEvent) + Send + Sync + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<WorkerJob>();
+        let on_event = Arc::new(on_event);
+        thread::Builder::new()
+            .name("artefact-worker".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    match job {
+                        WorkerJob::Shutdown => break,
+                        WorkerJob::PickOpenDocument => {
+                            let cb = on_event.clone();
+                            thread::spawn(move || {
+                                if let Some(path) = portal::open_document_dialog() {
+                                    cb(WorkerEvent::DialogPickedFile(path));
+                                }
+                            });
+                        }
+                        WorkerJob::PickFolder => {
+                            let cb = on_event.clone();
+                            thread::spawn(move || {
+                                if let Some(path) = portal::open_folder_dialog() {
+                                    cb(WorkerEvent::DialogPickedFolder(path));
+                                }
+                            });
+                        }
+                        WorkerJob::PickSaveDocument {
+                            title,
+                            suggested_name,
+                            doc_id,
+                            kind,
+                            export_format,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                if let Some(path) = portal::save_file_dialog(&title, &suggested_name) {
+                                    let p = path.to_string_lossy().into_owned();
+                                    match export_format {
+                                        Some(fmt) => run_export(&eng, doc_id, kind, &fmt, &p, &cb),
+                                        None => run_save(&eng, doc_id, kind, &p, true, &cb),
+                                    }
+                                }
+                            });
+                        }
+                        WorkerJob::OpenFile { path, password } => {
+                            match engine.open(&path, password.as_deref()) {
+                                Ok(info) => {
+                                    let outline = engine.outline(info.id).unwrap_or_default();
+                                    let comments = engine.comments(info.id).unwrap_or_default();
+                                    let sheets = if info.kind == DocumentKind::Sheets {
+                                        engine.sheets(info.id).unwrap_or_default()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    let export_formats = engine.export_formats(info.id);
+                                    on_event(WorkerEvent::FileOpened {
+                                        info,
+                                        outline,
+                                        comments,
+                                        sheets,
+                                        export_formats,
+                                    });
+                                }
+                                Err(MobileError::NeedsPassword) => {
+                                    on_event(WorkerEvent::OpenNeedsPassword { path, wrong: false });
+                                }
+                                Err(MobileError::WrongPassword) => {
+                                    on_event(WorkerEvent::OpenNeedsPassword { path, wrong: true });
+                                }
+                                Err(e) => {
+                                    on_event(WorkerEvent::OpenFailed {
+                                        path,
+                                        error: e.to_string(),
+                                    });
+                                }
+                            }
+                        }
+                        WorkerJob::RenderPage {
+                            doc_id,
+                            page,
+                            scale,
+                            request_id,
+                            kind,
+                        } => match engine.render_page(doc_id, page, scale) {
+                            Ok(image) => {
+                                let page_text =
+                                    engine.page_text(doc_id, page).unwrap_or_default();
+                                let slide_notes = if kind == DocumentKind::Slides {
+                                    engine.slide_notes(doc_id, page).unwrap_or_default()
+                                } else {
+                                    String::new()
+                                };
+                                on_event(WorkerEvent::PageRendered {
+                                    doc_id,
+                                    page,
+                                    request_id,
+                                    image,
+                                    page_text,
+                                    slide_notes,
+                                });
+                            }
+                            Err(e) => on_event(WorkerEvent::PageRenderFailed {
+                                doc_id,
+                                page,
+                                error: e.to_string(),
+                            }),
+                        },
+                        WorkerJob::RenderThumbnail { path, max_side } => {
+                            if let Ok(image) = engine.thumbnail(&path, max_side) {
+                                on_event(WorkerEvent::ThumbnailReady { path, image });
+                            }
+                        }
+                        WorkerJob::LoadSheet {
+                            doc_id,
+                            sheet,
+                            rows,
+                            cols,
+                        } => {
+                            let Ok(all_sheets) = engine.sheets(doc_id) else {
+                                continue;
+                            };
+                            let Some(info) = all_sheets.get(sheet as usize).cloned() else {
+                                continue;
+                            };
+                            let r = rows.min(info.rows.max(30)).max(1).min(80);
+                            let c = cols.min(info.cols.max(12)).max(1).min(26);
+                            let axes = engine.sheet_axes(doc_id, sheet, r, c).unwrap_or(SheetAxes {
+                                col_widths: vec![72.0; c as usize],
+                                row_heights: vec![20.0; r as usize],
+                            });
+                            let cells = engine
+                                .sheet_cells(doc_id, sheet, r, c)
+                                .unwrap_or_default();
+                            on_event(WorkerEvent::SheetLoaded {
+                                doc_id,
+                                sheet,
+                                info,
+                                axes,
+                                cells,
+                            });
+                        }
+                        WorkerJob::Search {
+                            doc_id,
+                            page_count,
+                            query,
+                            case_sensitive,
+                        } => {
+                            let hits = engine
+                                .find_all(doc_id, page_count, &query, case_sensitive, false)
+                                .unwrap_or_default();
+                            on_event(WorkerEvent::SearchFinished {
+                                doc_id,
+                                query,
+                                hits,
+                            });
+                        }
+                        WorkerJob::RunSave {
+                            doc_id,
+                            kind,
+                            path,
+                            save_as,
+                        } => {
+                            run_save(&engine, doc_id, kind, &path, save_as, &on_event);
+                        }
+                        WorkerJob::RunExport {
+                            doc_id,
+                            kind,
+                            format,
+                            out_path,
+                        } => {
+                            run_export(&engine, doc_id, kind, &format, &out_path, &on_event);
+                        }
+                        WorkerJob::RefreshDocState {
+                            doc_id,
+                            page,
+                            scale,
+                            request_id,
+                        } => {
+                            if let Ok(info) = engine.document(doc_id) {
+                                let outline = engine.outline(doc_id).unwrap_or_default();
+                                let comments = engine.comments(doc_id).unwrap_or_default();
+                                let kind = info.kind;
+                                on_event(WorkerEvent::DocRefreshed {
+                                    info,
+                                    outline,
+                                    comments,
+                                });
+                                if kind != DocumentKind::Sheets {
+                                    if let Ok(image) = engine.render_page(doc_id, page, scale) {
+                                        let page_text =
+                                            engine.page_text(doc_id, page).unwrap_or_default();
+                                        let slide_notes = if kind == DocumentKind::Slides {
+                                            engine.slide_notes(doc_id, page).unwrap_or_default()
+                                        } else {
+                                            String::new()
+                                        };
+                                        on_event(WorkerEvent::PageRendered {
+                                            doc_id,
+                                            page,
+                                            request_id,
+                                            image,
+                                            page_text,
+                                            slide_notes,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            .expect("spawn artefact-worker");
+
+        Self { tx }
+    }
+
+    pub fn send(&self, job: WorkerJob) {
+        let _ = self.tx.send(job);
+    }
+}
+
+fn run_save(
+    engine: &Arc<EngineBridge>,
+    doc_id: u64,
+    kind: DocumentKind,
+    path: &str,
+    save_as: bool,
+    on_event: &Arc<impl Fn(WorkerEvent) + Send + Sync + 'static>,
+) {
+    let res = match kind {
+        DocumentKind::Pdf => engine
+            .save_pdf(doc_id, if save_as { Some(path) } else { None })
+            .map(|_| ()),
+        DocumentKind::Word | DocumentKind::Sheets => engine.save_office(doc_id, path),
+        DocumentKind::Slides => Err(MobileError::Command("Slides are read-only".into())),
+    };
+    match res {
+        Ok(()) => on_event(WorkerEvent::Saved {
+            doc_id,
+            path: path.to_string(),
+            message: format!("Saved {}", file_name(path)),
+        }),
+        Err(e) => on_event(WorkerEvent::Error {
+            message: format!("Save failed: {e}"),
+        }),
+    }
+}
+
+fn run_export(
+    engine: &Arc<EngineBridge>,
+    doc_id: u64,
+    kind: DocumentKind,
+    format: &str,
+    out_path: &str,
+    on_event: &Arc<impl Fn(WorkerEvent) + Send + Sync + 'static>,
+) {
+    let res = match kind {
+        DocumentKind::Pdf => match format {
+            "md" | "markdown" => engine
+                .export_highlights(doc_id, true, true)
+                .and_then(|s| std::fs::write(out_path, s).map_err(|e| MobileError::Command(e.to_string()))),
+            "txt" => engine
+                .export_pdf_text(doc_id, None)
+                .and_then(|s| std::fs::write(out_path, s).map_err(|e| MobileError::Command(e.to_string()))),
+            _ => engine.save_pdf(doc_id, Some(out_path)).map(|_| ()),
+        },
+        _ => engine.export_office(doc_id, format, out_path),
+    };
+    match res {
+        Ok(()) => on_event(WorkerEvent::Exported {
+            path: out_path.to_string(),
+            message: format!("Exported {}", file_name(out_path)),
+        }),
+        Err(e) => on_event(WorkerEvent::Error {
+            message: format!("Export failed: {e}"),
+        }),
+    }
+}
+
+fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}

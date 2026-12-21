@@ -1,0 +1,288 @@
+// Settings & Theme Switcher persisted via XDG config directories (`dirs` crate).
+
+import { Theme, Candy } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { GlassPanel, DeskChip, ToggleSwitch, CandyPill } from "components.slint";
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> icon;
+    in property <color> tile-color: Candy.sky;
+    in property <string> title;
+    in property <string> subtitle: "";
+    spacing: 12px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+
+    Rectangle {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: tile-color;
+        y: 4px;
+        Icon {
+            data: root.icon;
+            icon-size: 17px;
+            tint: tile-color == Candy.lemon ? #172033 : #FFFFFF;
+            x: 8.5px;
+            y: 8.5px;
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+
+        Text {
+            text: root.title;
+            font-family: Theme.font-sans;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: Theme.ink;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-family: Theme.font-sans;
+            font-size: 11.5px;
+            color: Theme.ink-soft;
+            wrap: word-wrap;
+        }
+    }
+
+    @children
+}
+
+export component SettingsView inherits Flickable {
+    // 0=System, 1=Light, 2=Dark
+    in-out property <int> theme-choice: 1;
+    in-out property <bool> clean-appearance: false;
+    in-out property <bool> toolbar-labels: true;
+    in-out property <bool> system-font: false;
+    in-out property <bool> reading-night-mode: false;
+    in-out property <int> default-zoom-pct: 100;
+    in-out property <string> author-name: "";
+    in property <string> config-path: "";
+    in property <string> data-path: "";
+    in property <string> engine-version: "";
+    in property <int> tool-count: 0;
+
+    callback theme-changed(int);
+    callback clean-toggled(bool);
+    callback labels-toggled(bool);
+    callback font-toggled(bool);
+    callback night-toggled(bool);
+    callback zoom-changed(int);
+    callback author-changed(string);
+
+    content-height: col.preferred-height + 48px;
+
+    col := VerticalLayout {
+        width: Math.min(root.width, 820px);
+        x: (root.width - self.width) / 2;
+        padding: 32px;
+        spacing: 20px;
+
+        Text {
+            text: "Settings";
+            font-family: Theme.font-sans;
+            font-size: 36px;
+            font-weight: 700;
+            color: Theme.hero;
+        }
+
+        // Appearance
+        Text {
+            text: "LOOK & FEEL";
+            font-family: Theme.font-sans;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            color: Theme.ink-soft;
+        }
+
+        GlassPanel {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+
+                SettingRow {
+                    icon: Theme.dark ? Icons.moon : Icons.sun;
+                    tile-color: Candy.sky;
+                    title: "Theme";
+                    subtitle: "Light Sky Aurora, Dark Midnight Aurora, or follow system";
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        DeskChip { label: "System"; selected: root.theme-choice == 0; clicked => { root.theme-choice = 0; root.theme-changed(0); } }
+                        DeskChip { label: "Light"; selected: root.theme-choice == 1; clicked => { root.theme-choice = 1; root.theme-changed(1); } }
+                        DeskChip { label: "Dark"; selected: root.theme-choice == 2; clicked => { root.theme-choice = 2; root.theme-changed(2); } }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                SettingRow {
+                    icon: Icons.grid;
+                    tile-color: Candy.mint;
+                    title: "Clean Flat Appearance";
+                    subtitle: "Solid neutral surfaces instead of Aurora gradients and pastel cards";
+
+                    VerticalLayout {
+                        alignment: center;
+                        ToggleSwitch {
+                            checked: root.clean-appearance;
+                            toggled(v) => { root.clean-toggled(v); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                SettingRow {
+                    icon: Icons.edit;
+                    tile-color: Candy.grape;
+                    title: "System Font";
+                    subtitle: "Use your CachyOS/desktop font instead of bundled Inter";
+
+                    VerticalLayout {
+                        alignment: center;
+                        ToggleSwitch {
+                            checked: root.system-font;
+                            toggled(v) => { root.font-toggled(v); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                SettingRow {
+                    icon: Icons.info;
+                    tile-color: Candy.tangerine;
+                    title: "Toolbar Labels";
+                    subtitle: "Show text captions beside viewer toolbar actions";
+
+                    VerticalLayout {
+                        alignment: center;
+                        ToggleSwitch {
+                            checked: root.toolbar-labels;
+                            toggled(v) => { root.labels-toggled(v); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reading & Annotations
+        Text {
+            text: "READING & ANNOTATIONS";
+            font-family: Theme.font-sans;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            color: Theme.ink-soft;
+        }
+
+        GlassPanel {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+
+                SettingRow {
+                    icon: Icons.zoom-in;
+                    tile-color: Candy.lime;
+                    title: "Default Zoom";
+                    subtitle: "Starting scale when opening PDF and Word documents";
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        DeskChip { label: "100%"; selected: root.default-zoom-pct == 100; clicked => { root.default-zoom-pct = 100; root.zoom-changed(100); } }
+                        DeskChip { label: "125%"; selected: root.default-zoom-pct == 125; clicked => { root.default-zoom-pct = 125; root.zoom-changed(125); } }
+                        DeskChip { label: "150%"; selected: root.default-zoom-pct == 150; clicked => { root.default-zoom-pct = 150; root.zoom-changed(150); } }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                SettingRow {
+                    icon: Icons.moon;
+                    tile-color: Candy.bubblegum;
+                    title: "Invert PDF Pages at Night";
+                    subtitle: "Apply dark reading colors to PDFs when opened";
+
+                    VerticalLayout {
+                        alignment: center;
+                        ToggleSwitch {
+                            checked: root.reading-night-mode;
+                            toggled(v) => { root.night-toggled(v); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.line; }
+
+                SettingRow {
+                    icon: Icons.comment;
+                    tile-color: Candy.lemon;
+                    title: "Comment Author Name";
+                    subtitle: "Used when adding new PDF comments and highlights";
+
+                    Rectangle {
+                        width: 200px;
+                        height: 34px;
+                        border-radius: 10px;
+                        background: Theme.input-bg;
+                        border-width: 1px;
+                        border-color: Theme.rim;
+                        y: 4px;
+
+                        TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            text <=> root.author-name;
+                            font-family: Theme.font-sans;
+                            font-size: 13px;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            edited => { root.author-changed(self.text); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Storage & Engine Info
+        Text {
+            text: "STORAGE & ENGINE";
+            font-family: Theme.font-sans;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            color: Theme.ink-soft;
+        }
+
+        GlassPanel {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    Text { text: "Engine Version"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
+                    Text { text: root.engine-version + " (" + root.tool-count + " automation tools, direct Rust)"; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; }
+                }
+                HorizontalLayout {
+                    Text { text: "Config Directory"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
+                    Text { text: root.config-path; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; overflow: elide; }
+                }
+                HorizontalLayout {
+                    Text { text: "Data Directory"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
+                    Text { text: root.data-path; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; overflow: elide; }
+                }
+                HorizontalLayout {
+                    Text { text: "Platform"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
+                    Text { text: "Linux x86_64 · Slint + XDG Desktop Portals (ashpd)"; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; }
+                }
+            }
+        }
+    }
+}
