@@ -26,6 +26,7 @@ export component MainWindow inherits Window {
     min-height: 600px;
     default-font-family: Theme.font-sans;
     background: Theme.wall-mid;
+    forward-focus: key-scope;
 
     // Global theme state (re-exported for Rust)
     in-out property <bool> dark-mode: false;
@@ -196,6 +197,10 @@ export component MainWindow inherits Window {
     key-scope := FocusScope {
         key-pressed(ev) => {
             if ev.modifiers.control {
+                if ev.text == "b" || ev.text == "B" {
+                    root.toggle-sidebar();
+                    return accept;
+                }
                 if ev.text == "o" || ev.text == "O" {
                     root.open-file-dialog();
                     return accept;
