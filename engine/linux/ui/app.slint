@@ -83,6 +83,8 @@ export component MainWindow inherits Window {
     in property <bool> has-page-image: false;
     in property <length> page-display-w: 600px;
     in property <length> page-display-h: 800px;
+    in-out property <length> doc-content-x: 0px;
+    in-out property <length> doc-content-y: 0px;
     in property <string> page-text: "";
     in property <string> slide-notes: "";
     in-out property <bool> viewer-left-open: true;
@@ -161,6 +163,7 @@ export component MainWindow inherits Window {
     callback viewer-zoom-in();
     callback viewer-zoom-out();
     callback viewer-zoom-reset();
+    callback viewer-zoom-at(float, float, float, float, float);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
@@ -371,6 +374,8 @@ export component MainWindow inherits Window {
                         has-page-image: root.has-page-image;
                         page-display-w: root.page-display-w;
                         page-display-h: root.page-display-h;
+                        doc-content-x <=> root.doc-content-x;
+                        doc-content-y <=> root.doc-content-y;
                         page-text: root.page-text;
                         slide-notes: root.slide-notes;
                         left-panel-open <=> root.viewer-left-open;
@@ -399,6 +404,7 @@ export component MainWindow inherits Window {
                         zoom-in => { root.viewer-zoom-in(); }
                         zoom-out => { root.viewer-zoom-out(); }
                         zoom-reset => { root.viewer-zoom-reset(); }
+                        zoom-at(dy, mx, my, vw, vh) => { root.viewer-zoom-at(dy, mx, my, vw, vh); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }

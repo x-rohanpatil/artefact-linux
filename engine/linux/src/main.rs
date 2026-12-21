@@ -52,6 +52,9 @@ struct AppState {
     pending_password_path: Option<String>,
     current_page: u32,
     zoom_pct: i32,
+    zoom_f: f32,
+    zoom_render_pending: bool,
+    zoom_render_timer: Timer,
     active_sheet: u32,
     sheets: Vec<SheetInfo>,
     selected_row: u32,
@@ -425,6 +428,9 @@ fn handle_worker_event(
             st.active_doc_path = Some(path);
             st.current_page = 0;
             st.zoom_pct = st.settings.default_zoom_pct;
+            st.zoom_f = st.zoom_pct as f32;
+            st.zoom_render_pending = false;
+            st.zoom_render_timer.stop();
             st.active_sheet = 0;
             st.sheets = sheets.clone();
             st.active_doc = Some(info.clone());
@@ -436,6 +442,8 @@ fn handle_worker_event(
             ui.set_search_query("".into());
             ui.set_active_tab(1);
             ui.set_has_page_image(false);
+            ui.set_doc_content_x(0.0);
+            ui.set_doc_content_y(0.0);
 
             let sheet_tabs: Vec<SheetTabRow> = sheets
                 .iter()
@@ -465,12 +473,14 @@ fn handle_worker_event(
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
-            let display_w = (image.width as f32 / 1.5).max(160.0);
-            let display_h = (image.height as f32 / 1.5).max(160.0);
+            if !st.zoom_render_pending {
+                let display_w = (image.width as f32 / 1.5).max(160.0);
+                let display_h = (image.height as f32 / 1.5).max(160.0);
+                ui.set_page_display_w(display_w);
+                ui.set_page_display_h(display_h);
+            }
             ui.set_page_image(to_slint_image(image));
             ui.set_has_page_image(true);
-            ui.set_page_display_w(display_w);
-            ui.set_page_display_h(display_h);
             ui.set_rendering(false);
             ui.set_page_text(page_text.clone().into());
             ui.set_slide_notes(slide_notes.into());
@@ -624,6 +634,9 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_password_path: None,
         current_page: 0,
         zoom_pct: 100,
+        zoom_f: 100.0,
+        zoom_render_pending: false,
+        zoom_render_timer: Timer::default(),
         active_sheet: 0,
         sheets: Vec::new(),
         selected_row: 0,
@@ -640,6 +653,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut st = state.borrow_mut();
         st.active_note_id = st.library.notes.first().map(|n| n.id.clone());
         st.zoom_pct = st.settings.default_zoom_pct;
+        st.zoom_f = st.zoom_pct as f32;
         sync_workspaces(&ui, &st);
         sync_dashboard(&ui, &st);
         sync_notes_list(&ui, &st);
@@ -1179,6 +1193,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_zoom_in(move || {
             let mut s = st.borrow_mut();
             s.zoom_pct = (s.zoom_pct + 20).min(300);
+            s.zoom_f = s.zoom_pct as f32;
+            s.zoom_render_pending = false;
+            s.zoom_render_timer.stop();
             if let Some(u) = ui_w.upgrade() {
                 request_current_page_render(&u, &s, &w, &rc);
             }
@@ -1192,6 +1209,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_zoom_out(move || {
             let mut s = st.borrow_mut();
             s.zoom_pct = (s.zoom_pct - 20).max(40);
+            s.zoom_f = s.zoom_pct as f32;
+            s.zoom_render_pending = false;
+            s.zoom_render_timer.stop();
             if let Some(u) = ui_w.upgrade() {
                 request_current_page_render(&u, &s, &w, &rc);
             }
@@ -1205,9 +1225,94 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_zoom_reset(move || {
             let mut s = st.borrow_mut();
             s.zoom_pct = s.settings.default_zoom_pct;
+            s.zoom_f = s.zoom_pct as f32;
+            s.zoom_render_pending = false;
+            s.zoom_render_timer.stop();
             if let Some(u) = ui_w.upgrade() {
                 request_current_page_render(&u, &s, &w, &rc);
             }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_zoom_at(move |delta_y, mouse_cx, mouse_cy, viewport_w, viewport_h| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.active_doc.is_none() || !u.get_has_page_image() || delta_y.abs() < f32::EPSILON {
+                return;
+            }
+            if s.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Sheets) {
+                return;
+            }
+
+            let old_zoom_f = s.zoom_f;
+            let clamped_dy = delta_y.clamp(-120.0, 120.0);
+            let factor = (clamped_dy / 300.0).exp();
+            let new_zoom_f = (old_zoom_f * factor).clamp(40.0, 300.0);
+            if (new_zoom_f - old_zoom_f).abs() < 0.01 {
+                return;
+            }
+            let ratio = new_zoom_f / old_zoom_f;
+            let new_zoom_pct = new_zoom_f.round() as i32;
+            s.zoom_f = new_zoom_f;
+            s.zoom_pct = new_zoom_pct;
+
+            let old_pw = u.get_page_display_w().max(1.0);
+            let old_ph = u.get_page_display_h().max(1.0);
+            let new_pw = (old_pw * ratio).max(160.0);
+            let new_ph = (old_ph * ratio).max(160.0);
+
+            let old_cw = viewport_w.max(old_pw + 80.0);
+            let old_px = (old_cw - old_pw) / 2.0;
+            let old_py = 28.0;
+
+            let old_vx = u.get_doc_content_x();
+            let old_vy = u.get_doc_content_y();
+            let screen_x = mouse_cx + old_vx;
+            let screen_y = mouse_cy + old_vy;
+
+            let u_norm = (mouse_cx - old_px) / old_pw;
+            let v_norm = (mouse_cy - old_py) / old_ph;
+
+            let new_cw = viewport_w.max(new_pw + 80.0);
+            let new_ch = viewport_h.max(new_ph + 120.0);
+            let new_px = (new_cw - new_pw) / 2.0;
+            let new_py = 28.0;
+
+            let new_cx = new_px + u_norm * new_pw;
+            let new_cy = new_py + v_norm * new_ph;
+
+            let min_vx = (viewport_w - new_cw).min(0.0);
+            let min_vy = (viewport_h - new_ch).min(0.0);
+            let new_vx = (screen_x - new_cx).clamp(min_vx, 0.0);
+            let new_vy = (screen_y - new_cy).clamp(min_vy, 0.0);
+
+            u.set_zoom_pct(new_zoom_pct);
+            u.set_page_display_w(new_pw);
+            u.set_page_display_h(new_ph);
+            u.set_doc_content_x(new_vx);
+            u.set_doc_content_y(new_vy);
+
+            // Debounce crisp raster re-render after rapid wheel ticks settle
+            s.zoom_render_pending = true;
+            let st_t = st.clone();
+            let w_t = w.clone();
+            let rc_t = rc.clone();
+            let ui_t = ui_w.clone();
+            s.zoom_render_timer.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(80),
+                move || {
+                    let mut st_b = st_t.borrow_mut();
+                    st_b.zoom_render_pending = false;
+                    if let Some(u_b) = ui_t.upgrade() {
+                        request_current_page_render(&u_b, &st_b, &w_t, &rc_t);
+                    }
+                },
+            );
         });
     }
 

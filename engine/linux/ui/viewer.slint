@@ -74,6 +74,8 @@ export component ViewerView inherits VerticalLayout {
     in property <bool> has-page-image: false;
     in property <length> page-display-w: 600px;
     in property <length> page-display-h: 800px;
+    in-out property <length> doc-content-x: 0px;
+    in-out property <length> doc-content-y: 0px;
     in property <string> page-text: "";
     in property <string> slide-notes: "";
 
@@ -110,6 +112,7 @@ export component ViewerView inherits VerticalLayout {
     callback zoom-in();
     callback zoom-out();
     callback zoom-reset();
+    callback zoom-at(float, float, float, float, float);
     callback rotate-cw();
     callback rotate-ccw();
     callback duplicate-page();
@@ -655,10 +658,12 @@ export component ViewerView inherits VerticalLayout {
                 width: parent.width;
                 height: parent.height;
 
-                Flickable {
+                doc-flick := Flickable {
                     vertical-stretch: 1;
                     content-width: Math.max(self.width, root.page-display-w + 80px);
                     content-height: Math.max(self.height, root.page-display-h + 120px);
+                    content-x <=> root.doc-content-x;
+                    content-y <=> root.doc-content-y;
 
                     Rectangle {
                         width: Math.max(parent.width, root.page-display-w + 80px);
@@ -681,6 +686,7 @@ export component ViewerView inherits VerticalLayout {
                                 height: parent.height;
                                 source: root.page-image;
                                 image-fit: contain;
+                                image-rendering: smooth;
                             }
 
                             if !root.has-page-image: Text {
@@ -690,6 +696,25 @@ export component ViewerView inherits VerticalLayout {
                                 color: #64748B;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
+                            }
+                        }
+
+                        // Ctrl+scroll zoom anchored at cursor (forwards non-Ctrl scroll to Flickable)
+                        TouchArea {
+                            width: parent.width;
+                            height: parent.height;
+                            scroll-event(event) => {
+                                if event.modifiers.control {
+                                    root.zoom-at(
+                                        event.delta-y / 1px,
+                                        self.mouse-x / 1px,
+                                        self.mouse-y / 1px,
+                                        doc-flick.width / 1px,
+                                        doc-flick.height / 1px,
+                                    );
+                                    return accept;
+                                }
+                                reject
                             }
                         }
                     }
