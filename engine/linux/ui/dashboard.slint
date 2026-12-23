@@ -2,7 +2,7 @@
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, CandyPill, DeskChip, KindBadge, SearchBox, IconBtn } from "components.slint";
+import { GlassPanel, DeskChip, KindBadge, SearchBox, IconBtn } from "components.slint";
 
 export struct RecentCardData {
     path: string,
@@ -271,13 +271,10 @@ export component DashboardView inherits Flickable {
 
     callback filter-changed(int);
     callback search-changed(string);
-    callback open-file-dialog();
     callback open-recent(string);
     callback toggle-pin-recent(string);
     callback remove-recent(string);
     callback open-note(string);
-    callback new-note();
-    callback new-checklist();
     callback pin-workspace();
     callback open-tools();
 
@@ -328,21 +325,16 @@ export component DashboardView inherits Flickable {
             }
         }
 
-        // Category filter chips + Quick actions
+        // Category filter chips
         HorizontalLayout {
             spacing: 8px;
+            alignment: start;
 
             DeskChip { label: "All"; selected: root.filter-index == 0; clicked => { root.filter-index = 0; root.filter-changed(0); } }
             DeskChip { label: "PDFs"; selected: root.filter-index == 1; clicked => { root.filter-index = 1; root.filter-changed(1); } }
             DeskChip { label: "Office"; selected: root.filter-index == 2; clicked => { root.filter-index = 2; root.filter-changed(2); } }
             DeskChip { label: "Notes"; selected: root.filter-index == 3; clicked => { root.filter-index = 3; root.filter-changed(3); } }
             DeskChip { label: "Checklists"; selected: root.filter-index == 4; clicked => { root.filter-index = 4; root.filter-changed(4); } }
-
-            Rectangle { horizontal-stretch: 1; }
-
-            CandyPill { label: "Open"; icon: Icons.folder-open; tint: Candy.sky; clicked => { root.open-file-dialog(); } }
-            CandyPill { label: "Note"; icon: Icons.notebook; filled: false; clicked => { root.new-note(); } }
-            CandyPill { label: "List"; icon: Icons.checklist; filled: false; clicked => { root.new-checklist(); } }
         }
 
         // Recent Documents section

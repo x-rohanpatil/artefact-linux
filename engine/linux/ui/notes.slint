@@ -208,7 +208,14 @@ export component NotesView inherits HorizontalLayout {
                     border-color: Theme.rim;
                     clip: true;
 
-                    TextInput {
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: MouseCursor.text;
+                        clicked => { note-body-in.focus(); }
+                    }
+
+                    note-body-in := TextInput {
                         x: 14px;
                         y: 14px;
                         width: parent.width - 28px;
@@ -333,8 +340,15 @@ export component NotesView inherits HorizontalLayout {
                         height: 38px;
                         border-radius: Theme.radius-pill;
                         background: Theme.input-bg;
-                        border-width: 1px;
-                        border-color: Theme.rim;
+                        border-width: task-in.has-focus ? 1.5px : 1px;
+                        border-color: task-in.has-focus ? Candy.lime.with-alpha(0.7) : Theme.rim;
+
+                        TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: MouseCursor.text;
+                            clicked => { task-in.focus(); }
+                        }
 
                         task-in := TextInput {
                             x: 14px;
@@ -356,6 +370,7 @@ export component NotesView inherits HorizontalLayout {
 
                         if root.new-task-text == "": Text {
                             x: 14px;
+                            width: parent.width - 28px;
                             height: parent.height;
                             text: "Add a task and press Enter...";
                             font-family: Theme.font-sans;

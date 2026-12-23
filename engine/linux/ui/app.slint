@@ -173,6 +173,7 @@ export component MainWindow inherits Window {
     callback open-file-dialog();
     callback open-file-path(string);
     callback pin-workspace-dialog();
+    callback remove-workspace(string);
     callback toggle-sidebar();
     callback toggle-fullscreen();
     callback exit-fullscreen();
@@ -432,6 +433,7 @@ export component MainWindow inherits Window {
                     new-checklist => { root.new-checklist(); }
                     pin-workspace => { root.pin-workspace-dialog(); }
                     open-workspace(p) => { root.open-file-dialog(); }
+                    remove-workspace(id) => { root.remove-workspace(id); }
                     toggle-theme => { root.toggle-theme(); }
                 }
 
@@ -450,13 +452,10 @@ export component MainWindow inherits Window {
                         tool-count: root.tool-count;
                         filter-changed(i) => { root.filter-changed(i); }
                         search-changed(q) => { root.desk-search-changed(q); }
-                        open-file-dialog => { root.open-file-dialog(); }
                         open-recent(p) => { root.open-file-path(p); }
                         toggle-pin-recent(p) => { root.toggle-pin-recent(p); }
                         remove-recent(p) => { root.remove-recent(p); }
                         open-note(id) => { root.open-note(id); }
-                        new-note => { root.new-note(); }
-                        new-checklist => { root.new-checklist(); }
                         pin-workspace => { root.pin-workspace-dialog(); }
                         open-tools => { root.active-tab = 3; }
                     }
@@ -780,10 +779,17 @@ export component MainWindow inherits Window {
                             height: 38px;
                             border-radius: 10px;
                             background: Theme.input-bg;
-                            border-width: 1px;
-                            border-color: root.password-wrong ? Candy.tomato : Theme.rim;
+                            border-width: pw-in.has-focus ? 1.5px : 1px;
+                            border-color: root.password-wrong ? Candy.tomato : (pw-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim);
 
-                            TextInput {
+                            TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: MouseCursor.text;
+                                clicked => { pw-in.focus(); }
+                            }
+
+                            pw-in := TextInput {
                                 x: 12px;
                                 width: parent.width - 24px;
                                 height: parent.height;

@@ -1115,6 +1115,27 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
+        ui.on_remove_workspace(move |id| {
+            let mut s = st.borrow_mut();
+            let removed_name = s
+                .library
+                .workspaces
+                .iter()
+                .find(|w| w.id == id.as_str())
+                .map(|w| w.name.clone());
+            if let Some(name) = removed_name {
+                s.library.workspaces.retain(|w| w.id != id.as_str());
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_workspaces(&u, &s);
+                    show_toast(&u, &mut s, format!("Removed workspace: {name}"), false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
         ui.on_toggle_sidebar(move || {
             let mut s = st.borrow_mut();
             s.settings.sidebar_collapsed = !s.settings.sidebar_collapsed;
