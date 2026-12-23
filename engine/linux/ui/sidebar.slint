@@ -157,24 +157,34 @@ export component Sidebar inherits Rectangle {
 
         // Brand row
         HorizontalLayout {
-            height: 38px;
-            spacing: 8px;
+            height: 36px;
+            spacing: 9px;
             alignment: collapsed ? center : start;
 
             if !collapsed: Rectangle {
-                width: 28px;
-                height: 28px;
-                border-radius: 9px;
-                background: @linear-gradient(135deg, Candy.sky 0%, Candy.grape 100%);
+                width: 26px;
+                height: 26px;
+                border-radius: 7px;
+                background: Theme.dark ? #FFFFFF14 : #1720330D;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF22 : #1720331A;
                 y: 5px;
-                Text {
-                    text: "A";
-                    font-family: Theme.font-serif;
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: #FFFFFF;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+
+                Icon {
+                    data: Icons.app-mark-back;
+                    icon-size: 17px;
+                    stroke-width: 1.7px;
+                    tint: Theme.ink-faint;
+                    x: 4.5px;
+                    y: 4.5px;
+                }
+                Icon {
+                    data: Icons.app-mark-front;
+                    icon-size: 17px;
+                    stroke-width: 1.85px;
+                    tint: Theme.ink;
+                    x: 4.5px;
+                    y: 4.5px;
                 }
             }
 
@@ -184,8 +194,9 @@ export component Sidebar inherits Rectangle {
                 Text {
                     text: "Artefact";
                     font-family: Theme.font-sans;
-                    font-size: 16px;
-                    font-weight: 700;
+                    font-size: 14.5px;
+                    font-weight: 600;
+                    letter-spacing: -0.1px;
                     color: Theme.ink;
                 }
             }
