@@ -129,7 +129,7 @@ fn show_toast(ui: &MainWindow, state: &mut AppState, text: impl Into<String>, er
     ui.set_toast_error(error);
     ui.set_toast_visible(true);
     let weak = ui.as_weak();
-    state.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(3200), move || {
+    state.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(2400), move || {
         if let Some(w) = weak.upgrade() {
             w.set_toast_visible(false);
         }
@@ -2162,18 +2162,26 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_note_save(move |title, body, tone| {
             let mut s = st.borrow_mut();
+            let mut is_sticky = false;
             if let Some(id) = s.active_note_id.clone() {
                 if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
                     n.title = title.to_string();
                     n.body = body.to_string();
                     n.tone = tone.clamp(0, 7);
+                    is_sticky = n.is_sticky;
                     n.touch();
+                }
+                if is_sticky {
+                    s.inspector_kind = 0;
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
                     sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
+                    if is_sticky {
+                        sync_inspector(&u, &s);
+                    }
                     show_toast(&u, &mut s, "Saved note", false);
                 }
             }
