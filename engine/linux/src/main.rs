@@ -2047,6 +2047,27 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
+        ui.on_task_delete_by_id(move |id| {
+            let mut s = st.borrow_mut();
+            let target = id.as_str();
+            if s.library.tasks.iter().any(|t| t.id == target) {
+                s.library.tasks.retain(|t| t.id != target);
+                if s.active_task_id.as_deref() == Some(target) {
+                    s.active_task_id = None;
+                    s.inspector_kind = 0;
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, "Deleted task", false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
         ui.on_new_note(move || {
             let mut s = st.borrow_mut();
             let note = Note::new_text("Untitled Note", "");
@@ -2191,6 +2212,29 @@ fn main() -> Result<(), slint::PlatformError> {
                     sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_note_delete_by_id(move |id| {
+            let mut s = st.borrow_mut();
+            let target = id.as_str();
+            let removed = s.library.notes.iter().any(|n| n.id == target);
+            if removed {
+                s.library.notes.retain(|n| n.id != target);
+                if s.active_note_id.as_deref() == Some(target) {
+                    s.active_note_id = None;
+                    s.inspector_kind = 0;
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, "Deleted note", false);
                 }
             }
         });

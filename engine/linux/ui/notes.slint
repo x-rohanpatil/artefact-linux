@@ -62,7 +62,7 @@ export struct CheckItemRow {
     done: bool,
 }
 
-global WorkspacePalette {
+export global WorkspacePalette {
     public pure function list-color(idx: int) -> color {
         idx == 1 ? Candy.tomato
         : idx == 2 ? Candy.tangerine
@@ -205,59 +205,87 @@ component StickyCard inherits Rectangle {
     in property <NoteListItem> note;
     in property <bool> selected: false;
     callback clicked();
+    callback delete-clicked();
 
     height: 172px;
     border-radius: 18px;
     background: @linear-gradient(165deg, WorkspacePalette.tone-top(note.tone) 0%, WorkspacePalette.tone-bot(note.tone) 100%);
     border-width: selected ? 2px : 1px;
-    border-color: selected ? Candy.sky : (touch.has-hover ? Candy.sky.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99));
+    border-color: selected ? Candy.sky : (card-hover.has-hover ? Candy.sky.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99));
     animate border-color { duration: 130ms; }
     clip: true;
 
-    VerticalLayout {
-        padding: 15px;
-        spacing: 7px;
-
-        HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: note.title != "" ? note.title : "Untitled Sticky";
-                font-family: Theme.font-sans;
-                font-size: 14.5px;
-                font-weight: 700;
-                color: WorkspacePalette.tone-ink(note.tone);
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            if note.pinned: Icon {
-                data: Icons.pin;
-                icon-size: 13px;
-                tint: WorkspacePalette.tone-ink(note.tone).with-alpha(0.75);
-            }
-        }
-
-        Text {
-            text: note.body != "" ? note.body : "Click to write...";
-            font-family: Theme.font-sans;
-            font-size: 12.5px;
-            color: WorkspacePalette.tone-ink(note.tone).with-alpha(note.body != "" ? 0.82 : 0.45);
-            wrap: word-wrap;
-            vertical-stretch: 1;
-            overflow: elide;
-        }
-
-        Text {
-            text: note.date-label;
-            font-family: Theme.font-sans;
-            font-size: 10.5px;
-            color: WorkspacePalette.tone-ink(note.tone).with-alpha(0.58);
-            horizontal-alignment: right;
-        }
-    }
-
-    touch := TouchArea {
+    card-hover := TouchArea {
+        width: 100%;
+        height: 100%;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+
+        VerticalLayout {
+            padding: 15px;
+            spacing: 7px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: note.title != "" ? note.title : "Untitled Sticky";
+                    font-family: Theme.font-sans;
+                    font-size: 14.5px;
+                    font-weight: 700;
+                    color: WorkspacePalette.tone-ink(note.tone);
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if note.pinned && !card-hover.has-hover: VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        data: Icons.pin;
+                        icon-size: 13px;
+                        tint: WorkspacePalette.tone-ink(note.tone).with-alpha(0.75);
+                    }
+                }
+                if card-hover.has-hover: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: del-touch.has-hover ? Candy.tomato : #00000022;
+                        animate background { duration: 110ms; }
+                        Icon {
+                            data: Icons.trash;
+                            icon-size: 13px;
+                            tint: #FFFFFF;
+                            x: 5.5px;
+                            y: 5.5px;
+                        }
+                        del-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.delete-clicked(); }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: note.body != "" ? note.body : "Click to write...";
+                font-family: Theme.font-sans;
+                font-size: 12.5px;
+                color: WorkspacePalette.tone-ink(note.tone).with-alpha(note.body != "" ? 0.82 : 0.45);
+                wrap: word-wrap;
+                vertical-stretch: 1;
+                overflow: elide;
+            }
+
+            Text {
+                text: note.date-label;
+                font-family: Theme.font-sans;
+                font-size: 10.5px;
+                color: WorkspacePalette.tone-ink(note.tone).with-alpha(0.58);
+                horizontal-alignment: right;
+            }
+        }
     }
 }
 
@@ -266,6 +294,7 @@ component TaskListItemCard inherits Rectangle {
     in property <bool> selected: false;
     callback select();
     callback toggle-done();
+    callback delete-clicked();
 
     border-radius: 14px;
     background: selected
@@ -278,156 +307,164 @@ component TaskListItemCard inherits Rectangle {
     animate background { duration: 120ms; }
     animate border-color { duration: 120ms; }
 
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-top: 10px;
-        padding-bottom: 10px;
-        spacing: 11px;
-        alignment: start;
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.select(); }
 
-        // Round checkbox
-        Rectangle {
-            width: 22px;
-            height: 22px;
-            y: 1px;
-            border-radius: 11px;
-            background: task.done ? Candy.lime : transparent;
-            border-width: task.done ? 0px : 1.8px;
-            border-color: task.due-overdue && !task.done ? Candy.tomato : Theme.ink-soft;
-            animate background { duration: 120ms; }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 11px;
+            alignment: start;
 
-            if task.done: Icon {
-                data: Icons.check;
-                icon-size: 13px;
-                tint: #FFFFFF;
-                x: 4.5px;
-                y: 4.5px;
+            // Round checkbox
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                y: 1px;
+                border-radius: 11px;
+                background: task.done ? Candy.lime : transparent;
+                border-width: task.done ? 0px : 1.8px;
+                border-color: task.due-overdue && !task.done ? Candy.tomato : Theme.ink-soft;
+                animate background { duration: 120ms; }
+
+                if task.done: Icon {
+                    data: Icons.check;
+                    icon-size: 13px;
+                    tint: #FFFFFF;
+                    x: 4.5px;
+                    y: 4.5px;
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-done(); }
+                }
             }
 
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.toggle-done(); }
-            }
-        }
+            // Main title + metadata row
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 5px;
 
-        // Main title + metadata row
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 5px;
+                Text {
+                    text: task.title != "" ? task.title : "Untitled task";
+                    font-family: Theme.font-sans;
+                    font-size: 13.5px;
+                    font-weight: task.done ? 400 : 600;
+                    color: task.done ? Theme.ink-faint : Theme.ink;
+                    wrap: word-wrap;
+                }
 
-            Text {
-                text: task.title != "" ? task.title : "Untitled task";
-                font-family: Theme.font-sans;
-                font-size: 13.5px;
-                font-weight: task.done ? 400 : 600;
-                color: task.done ? Theme.ink-faint : Theme.ink;
-                wrap: word-wrap;
-            }
+                if task.due-label != "" || task.subtask-total > 0 || task.list-name != "" || task.tags.length > 0: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
 
-            if task.due-label != "" || task.subtask-total > 0 || task.list-name != "" || task.tags.length > 0: HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
+                    if task.due-label != "": Rectangle {
+                        height: 19px;
+                        border-radius: 6px;
+                        background: task.due-overdue && !task.done
+                            ? Candy.tomato.with-alpha(0.18)
+                            : (task.due-today && !task.done ? Candy.tangerine.with-alpha(0.18) : (Theme.dark ? #FFFFFF14 : #17203310));
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 4px;
+                            alignment: center;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    data: Icons.calendar;
+                                    icon-size: 10.5px;
+                                    tint: task.due-overdue && !task.done ? Candy.tomato : (task.due-today && !task.done ? Candy.tangerine : Theme.ink-soft);
+                                }
+                            }
+                            Text {
+                                text: task.due-label;
+                                font-family: Theme.font-sans;
+                                font-size: 10.5px;
+                                font-weight: 600;
+                                color: task.due-overdue && !task.done ? Candy.tomato : (task.due-today && !task.done ? Candy.tangerine : Theme.ink-soft);
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
 
-                if task.due-label != "": Rectangle {
-                    height: 19px;
-                    border-radius: 6px;
-                    background: task.due-overdue && !task.done
-                        ? Candy.tomato.with-alpha(0.18)
-                        : (task.due-today && !task.done ? Candy.tangerine.with-alpha(0.18) : (Theme.dark ? #FFFFFF14 : #17203310));
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
+                    if task.subtask-total > 0: Rectangle {
+                        height: 19px;
+                        border-radius: 6px;
+                        background: Theme.dark ? #FFFFFF12 : #1720330D;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 4px;
+                            alignment: center;
+                            Text {
+                                text: task.subtask-done + "/" + task.subtask-total;
+                                font-family: Theme.font-mono;
+                                font-size: 10px;
+                                color: task.subtask-done == task.subtask-total ? Candy.mint : Theme.ink-soft;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if task.list-name != "": HorizontalLayout {
                         spacing: 4px;
                         alignment: center;
                         VerticalLayout {
                             alignment: center;
-                            Icon {
-                                data: Icons.calendar;
-                                icon-size: 10.5px;
-                                tint: task.due-overdue && !task.done ? Candy.tomato : (task.due-today && !task.done ? Candy.tangerine : Theme.ink-soft);
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 3.5px;
+                                background: WorkspacePalette.list-color(task.list-color-idx);
                             }
                         }
                         Text {
-                            text: task.due-label;
+                            text: task.list-name;
                             font-family: Theme.font-sans;
                             font-size: 10.5px;
-                            font-weight: 600;
-                            color: task.due-overdue && !task.done ? Candy.tomato : (task.due-today && !task.done ? Candy.tangerine : Theme.ink-soft);
+                            color: Theme.ink-soft;
                             vertical-alignment: center;
                         }
                     }
-                }
 
-                if task.subtask-total > 0: Rectangle {
-                    height: 19px;
-                    border-radius: 6px;
-                    background: Theme.dark ? #FFFFFF12 : #1720330D;
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        spacing: 4px;
-                        alignment: center;
-                        Text {
-                            text: task.subtask-done + "/" + task.subtask-total;
-                            font-family: Theme.font-mono;
-                            font-size: 10px;
-                            color: task.subtask-done == task.subtask-total ? Candy.mint : Theme.ink-soft;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-
-                if task.list-name != "": HorizontalLayout {
-                    spacing: 4px;
-                    alignment: center;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 3.5px;
-                            background: WorkspacePalette.list-color(task.list-color-idx);
-                        }
-                    }
-                    Text {
-                        text: task.list-name;
-                        font-family: Theme.font-sans;
-                        font-size: 10.5px;
-                        color: Theme.ink-soft;
-                        vertical-alignment: center;
-                    }
-                }
-
-                for tg in task.tags: Rectangle {
-                    height: 19px;
-                    border-radius: 6px;
-                    background: Candy.grape.with-alpha(Theme.dark ? 0.22 : 0.12);
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        alignment: center;
-                        Text {
-                            text: "#" + tg;
-                            font-family: Theme.font-sans;
-                            font-size: 10.5px;
-                            font-weight: 500;
-                            color: Theme.dark ? #C6C4FF : Candy.grape;
-                            vertical-alignment: center;
+                    for tg in task.tags: Rectangle {
+                        height: 19px;
+                        border-radius: 6px;
+                        background: Candy.grape.with-alpha(Theme.dark ? 0.22 : 0.12);
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            alignment: center;
+                            Text {
+                                text: "#" + tg;
+                                font-family: Theme.font-sans;
+                                font-size: 10.5px;
+                                font-weight: 500;
+                                color: Theme.dark ? #C6C4FF : Candy.grape;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }
             }
-        }
-    }
 
-    touch := TouchArea {
-        x: 42px;
-        y: 0;
-        width: parent.width - 42px;
-        height: parent.height;
-        mouse-cursor: pointer;
-        clicked => { root.select(); }
+            if touch.has-hover: VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    btn-size: 24px;
+                    icon: Icons.trash;
+                    danger: true;
+                    clicked => { root.delete-clicked(); }
+                }
+            }
+        }
     }
 }
 
@@ -506,6 +543,7 @@ export component NotesView inherits HorizontalLayout {
     callback archive-all-done();
     callback clear-archive();
     callback delete-task();
+    callback delete-task-by-id(string);
 
     // Callbacks — Notes & Stickies
     callback select-note(string);
@@ -514,6 +552,7 @@ export component NotesView inherits HorizontalLayout {
     callback save-note(string, string, int); // title, body, tone
     callback toggle-pin();
     callback delete-note();
+    callback delete-note-by-id(string);
     callback close-inspector();
 
     padding: 16px;
@@ -976,6 +1015,7 @@ export component NotesView inherits HorizontalLayout {
                             selected: root.inspector-kind == 1 && root.active-id == t.id;
                             select => { root.select-task(t.id); }
                             toggle-done => { root.toggle-task-done(t.id); }
+                            delete-clicked => { root.delete-task-by-id(t.id); }
                         }
                     }
                 }
@@ -985,14 +1025,16 @@ export component NotesView inherits HorizontalLayout {
             if root.view-mode == 3: wall-flick := Flickable {
                 vertical-stretch: 1;
                 content-width: self.width;
-                content-height: Math.max(self.height, self.wall-rows * 184px + 12px);
+                content-height: self.wall-rows * 184px + 12px;
 
-                property <length> approx-wall-w: root.width - 260px - (root.inspector-kind != 0 ? 320px : 0px);
+                property <length> approx-wall-w: root.width - 260px;
                 property <int> wall-cols: Math.max(1, Math.min(4, Math.floor((self.approx-wall-w + 12px) / 215px)));
                 property <int> wall-items: root.sticky-notes.length + 1;
                 property <int> wall-rows: Math.ceil(self.wall-items / self.wall-cols);
 
                 wall-col := Rectangle {
+                    x: 0px;
+                    y: 0px;
                     width: parent.width;
                     height: wall-flick.wall-rows * 184px;
                     property <length> gap: 12px;
@@ -1009,6 +1051,7 @@ export component NotesView inherits HorizontalLayout {
                         note: note;
                         selected: root.inspector-kind == 2 && root.active-id == note.id;
                         clicked => { root.select-note(note.id); }
+                        delete-clicked => { root.delete-note-by-id(note.id); }
                     }
 
                     // "+ New Sticky" card placed right after the last sticky note
@@ -1105,54 +1148,69 @@ export component NotesView inherits HorizontalLayout {
                             : (Theme.dark ? #FFFFFF14 : #17203312);
                         animate background { duration: 120ms; }
 
-                        HorizontalLayout {
-                            padding: 13px;
-                            spacing: 10px;
-
-                            Rectangle {
-                                width: 4px;
-                                border-radius: 2px;
-                                background: WorkspacePalette.swatch(n.tone);
-                            }
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 4px;
-
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    Text {
-                                        text: n.title != "" ? n.title : "Untitled Note";
-                                        font-family: Theme.font-sans;
-                                        font-size: 14px;
-                                        font-weight: 700;
-                                        color: Theme.ink;
-                                        horizontal-stretch: 1;
-                                        overflow: elide;
-                                    }
-                                    if n.pinned: Icon { data: Icons.pin; icon-size: 12px; tint: Candy.sky; }
-                                    Text {
-                                        text: n.date-label;
-                                        font-family: Theme.font-sans;
-                                        font-size: 10.5px;
-                                        color: Theme.ink-faint;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                Text {
-                                    text: n.summary;
-                                    font-family: Theme.font-sans;
-                                    font-size: 12px;
-                                    color: Theme.ink-soft;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-
                         nt := TouchArea {
+                            width: 100%;
+                            height: 100%;
                             mouse-cursor: pointer;
                             clicked => { root.select-note(n.id); }
+
+                            HorizontalLayout {
+                                padding: 13px;
+                                spacing: 10px;
+
+                                Rectangle {
+                                    width: 4px;
+                                    border-radius: 2px;
+                                    background: WorkspacePalette.swatch(n.tone);
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Text {
+                                            text: n.title != "" ? n.title : "Untitled Note";
+                                            font-family: Theme.font-sans;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                            color: Theme.ink;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        if n.pinned && !nt.has-hover: VerticalLayout {
+                                            alignment: center;
+                                            Icon { data: Icons.pin; icon-size: 12px; tint: Candy.sky; }
+                                        }
+                                        if !nt.has-hover: Text {
+                                            text: n.date-label;
+                                            font-family: Theme.font-sans;
+                                            font-size: 10.5px;
+                                            color: Theme.ink-faint;
+                                            vertical-alignment: center;
+                                        }
+                                        if nt.has-hover: VerticalLayout {
+                                            alignment: center;
+                                            IconBtn {
+                                                btn-size: 24px;
+                                                icon: Icons.trash;
+                                                danger: true;
+                                                clicked => { root.delete-note-by-id(n.id); }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: n.summary;
+                                        font-family: Theme.font-sans;
+                                        font-size: 12px;
+                                        color: Theme.ink-soft;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1161,7 +1219,8 @@ export component NotesView inherits HorizontalLayout {
     }
 
     // ==================== PANE 3: Contextual Right Inspector Drawer ====================
-    if root.inspector-kind != 0: GlassPanel {
+    // Note: Sticky Notes open in a centered expanded popup card instead of a side panel!
+    if root.inspector-kind != 0 && !(root.view-mode == 3 && root.inspector-kind == 2): GlassPanel {
         width: root.inspector-kind == 2 && root.view-mode == 4
             ? Math.max(300px, Math.min(480px, root.width * 0.44))
             : Math.max(260px, Math.min(340px, root.width * 0.30));
