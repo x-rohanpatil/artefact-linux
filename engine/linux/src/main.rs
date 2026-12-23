@@ -225,31 +225,21 @@ fn sync_notes_list(ui: &MainWindow, state: &AppState) {
     ui.set_notes_list(ModelRc::new(VecModel::from(items)));
 }
 
-fn build_md_preview(engine: &EngineBridge, source: &str) -> Vec<MdPreviewBlock> {
-    engine
-        .parse_markdown(source)
-        .into_iter()
-        .map(|b| MdPreviewBlock {
-            kind: b.kind.into(),
-            text: b.text.into(),
-            is_task: b.is_task,
-            checked: b.checked,
-        })
-        .collect()
-}
-
-fn sync_active_note(ui: &MainWindow, state: &AppState, engine: &EngineBridge) {
+fn sync_active_note(ui: &MainWindow, state: &AppState) {
     let Some(id) = state.active_note_id.as_deref() else {
         ui.set_active_note_id("".into());
+        ui.set_active_note_dirty(false);
         return;
     };
     let Some(note) = state.library.notes.iter().find(|n| n.id == id) else {
         ui.set_active_note_id("".into());
+        ui.set_active_note_dirty(false);
         return;
     };
     ui.set_active_note_id(note.id.clone().into());
     ui.set_active_note_title(note.title.clone().into());
     ui.set_active_note_body(note.body.clone().into());
+    ui.set_active_note_dirty(false);
     ui.set_active_note_is_list(note.kind == NoteKind::List);
     ui.set_active_note_pinned(note.pinned);
     ui.set_archived_count(note.archived.len() as i32);
@@ -264,13 +254,6 @@ fn sync_active_note(ui: &MainWindow, state: &AppState, engine: &EngineBridge) {
         })
         .collect();
     ui.set_check_items(ModelRc::new(VecModel::from(checks)));
-
-    if note.kind == NoteKind::Text {
-        let blocks = build_md_preview(engine, &note.body);
-        ui.set_md_blocks(ModelRc::new(VecModel::from(blocks)));
-    } else {
-        ui.set_md_blocks(ModelRc::new(VecModel::from(Vec::<MdPreviewBlock>::new())));
-    }
 }
 
 fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
@@ -1041,7 +1024,7 @@ fn main() -> Result<(), slint::PlatformError> {
         sync_workspaces(&ui, &st);
         sync_dashboard(&ui, &st);
         sync_notes_list(&ui, &st);
-        sync_active_note(&ui, &st, &engine);
+        sync_active_note(&ui, &st);
     }
 
     // Worker pool communicating back to Slint UI thread via invoke_from_event_loop + thread_local! UI_CTX
@@ -1097,7 +1080,15 @@ fn main() -> Result<(), slint::PlatformError> {
     // ---- Shell & Dialog Callbacks ----
     {
         let w = worker.clone();
-        ui.on_open_file_dialog(move || w.send(WorkerJob::PickOpenDocument));
+        ui.on_open_file_dialog(move || w.send(WorkerJob::PickOpenDocument { current_folder: None }));
+    }
+    {
+        let w = worker.clone();
+        ui.on_open_workspace_folder(move |folder| {
+            let path = PathBuf::from(folder.as_str());
+            let current_folder = if path.is_dir() { Some(path) } else { None };
+            w.send(WorkerJob::PickOpenDocument { current_folder });
+        });
     }
     {
         let w = worker.clone();
@@ -1343,7 +1334,6 @@ fn main() -> Result<(), slint::PlatformError> {
     // ---- Notes & Checklists Callbacks ----
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_new_note(move || {
             let mut s = st.borrow_mut();
@@ -1355,14 +1345,13 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(u) = ui_w.upgrade() {
                 sync_dashboard(&u, &s);
                 sync_notes_list(&u, &s);
-                sync_active_note(&u, &s, &eng);
+                sync_active_note(&u, &s);
                 u.set_active_tab(2);
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_new_checklist(move || {
             let mut s = st.borrow_mut();
@@ -1374,20 +1363,19 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(u) = ui_w.upgrade() {
                 sync_dashboard(&u, &s);
                 sync_notes_list(&u, &s);
-                sync_active_note(&u, &s, &eng);
+                sync_active_note(&u, &s);
                 u.set_active_tab(2);
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_open_note(move |id| {
             let mut s = st.borrow_mut();
             s.active_note_id = Some(id.to_string());
             if let Some(u) = ui_w.upgrade() {
-                sync_active_note(&u, &s, &eng);
+                sync_active_note(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -1395,45 +1383,26 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
-        ui.on_note_title_changed(move |t| {
+        ui.on_note_save(move |title, body| {
             let mut s = st.borrow_mut();
             if let Some(id) = s.active_note_id.clone() {
                 if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
-                    n.title = t.to_string();
+                    n.title = title.to_string();
+                    n.body = body.to_string();
                     n.touch();
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    u.set_active_note_dirty(false);
                     sync_dashboard(&u, &s);
                     sync_notes_list(&u, &s);
+                    show_toast(&u, &mut s, "Saved note", false);
                 }
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
-        let ui_w = ui_weak.clone();
-        ui.on_note_body_changed(move |b| {
-            let mut s = st.borrow_mut();
-            if let Some(id) = s.active_note_id.clone() {
-                if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
-                    n.body = b.to_string();
-                    n.touch();
-                }
-                let _ = s.paths.save_library(&s.library);
-                if let Some(u) = ui_w.upgrade() {
-                    let blocks = build_md_preview(&eng, b.as_str());
-                    u.set_md_blocks(ModelRc::new(VecModel::from(blocks)));
-                    sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
-                }
-            }
-        });
-    }
-    {
-        let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_note_toggle_pin(move || {
             let mut s = st.borrow_mut();
@@ -1447,14 +1416,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
                     sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s, &eng);
+                    sync_active_note(&u, &s);
                 }
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_note_delete(move || {
             let mut s = st.borrow_mut();
@@ -1465,14 +1433,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
                     sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s, &eng);
+                    sync_active_note(&u, &s);
                 }
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_note_add_check(move |text| {
             let mut s = st.borrow_mut();
@@ -1485,14 +1452,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
                     sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s, &eng);
+                    sync_active_note(&u, &s);
                 }
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_note_toggle_check(move |cid| {
             let mut s = st.borrow_mut();
@@ -1507,14 +1473,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
                     sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s, &eng);
+                    sync_active_note(&u, &s);
                 }
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_note_delete_check(move |cid| {
             let mut s = st.borrow_mut();
@@ -1527,14 +1492,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
                     sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s, &eng);
+                    sync_active_note(&u, &s);
                 }
             }
         });
     }
     {
         let st = state.clone();
-        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_note_archive_done(move || {
             let mut s = st.borrow_mut();
@@ -1546,7 +1510,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
                     sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s, &eng);
+                    sync_active_note(&u, &s);
                 }
             }
         });

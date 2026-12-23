@@ -13,10 +13,10 @@ import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
 import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData } from "viewer.slint";
-import { NotesView, NoteListItem, CheckItemRow, MdPreviewBlock } from "notes.slint";
+import { NotesView, NoteListItem, CheckItemRow } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, CheckItemRow, MdPreviewBlock }
+export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, CheckItemRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -158,11 +158,11 @@ export component MainWindow inherits Window {
     in property <string> active-note-id: "";
     in-out property <string> active-note-title: "";
     in-out property <string> active-note-body: "";
+    in-out property <bool> active-note-dirty: false;
     in property <bool> active-note-is-list: false;
     in property <bool> active-note-pinned: false;
     in property <[CheckItemRow]> check-items;
     in property <int> archived-count: 0;
-    in property <[MdPreviewBlock]> md-blocks;
 
     // Settings
     in-out property <bool> reading-night-mode: false;
@@ -171,6 +171,7 @@ export component MainWindow inherits Window {
 
     // Callbacks
     callback open-file-dialog();
+    callback open-workspace-folder(string);
     callback open-file-path(string);
     callback pin-workspace-dialog();
     callback remove-workspace(string);
@@ -194,8 +195,7 @@ export component MainWindow inherits Window {
     callback new-note();
     callback new-checklist();
     callback open-note(string);
-    callback note-title-changed(string);
-    callback note-body-changed(string);
+    callback note-save(string, string);
     callback note-toggle-pin();
     callback note-delete();
     callback note-toggle-check(string);
@@ -275,7 +275,11 @@ export component MainWindow inherits Window {
                     return accept;
                 }
                 if ev.text == "s" || ev.text == "S" {
-                    if root.doc-open { root.viewer-save(); }
+                    if root.active-tab == 2 && root.active-note-id != "" {
+                        root.note-save(root.active-note-title, root.active-note-body);
+                    } else if root.doc-open {
+                        root.viewer-save();
+                    }
                     return accept;
                 }
                 if ev.text == "f" || ev.text == "F" {
@@ -432,7 +436,7 @@ export component MainWindow inherits Window {
                     new-note => { root.new-note(); }
                     new-checklist => { root.new-checklist(); }
                     pin-workspace => { root.pin-workspace-dialog(); }
-                    open-workspace(p) => { root.open-file-dialog(); }
+                    open-workspace(p) => { root.open-workspace-folder(p); }
                     remove-workspace(id) => { root.remove-workspace(id); }
                     toggle-theme => { root.toggle-theme(); }
                 }
@@ -558,16 +562,15 @@ export component MainWindow inherits Window {
                         active-id: root.active-note-id;
                         active-title <=> root.active-note-title;
                         active-body <=> root.active-note-body;
+                        active-dirty <=> root.active-note-dirty;
                         active-is-list: root.active-note-is-list;
                         active-pinned: root.active-note-pinned;
                         check-items: root.check-items;
                         archived-count: root.archived-count;
-                        md-blocks: root.md-blocks;
                         select-note(id) => { root.open-note(id); }
                         new-note => { root.new-note(); }
                         new-checklist => { root.new-checklist(); }
-                        title-changed(t) => { root.note-title-changed(t); }
-                        body-changed(b) => { root.note-body-changed(b); }
+                        save-note(t, b) => { root.note-save(t, b); }
                         toggle-pin => { root.note-toggle-pin(); }
                         delete-note => { root.note-delete(); }
                         toggle-check-item(id) => { root.note-toggle-check(id); }
