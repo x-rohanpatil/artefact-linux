@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use artefact::{DocumentInfo, DocumentKind, PageInfo, SheetInfo};
+use chrono::Datelike;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
 
@@ -226,6 +227,21 @@ fn offset_iso(days: i64) -> String {
         .to_string()
 }
 
+fn format_due_short(due: &str) -> String {
+    let d = due.trim();
+    if d.is_empty() {
+        return String::new();
+    }
+    if let Ok(parsed) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+        let cur_year = chrono::Local::now().year();
+        if parsed.year() == cur_year {
+            return parsed.format("%b %-d").to_string();
+        }
+        return parsed.format("%b %-d, %Y").to_string();
+    }
+    d.to_string()
+}
+
 fn format_due_label(due: &str, today: &str, tomorrow: &str) -> (String, bool, bool) {
     let d = due.trim();
     if d.is_empty() {
@@ -238,9 +254,9 @@ fn format_due_label(due: &str, today: &str, tomorrow: &str) -> (String, bool, bo
         return ("Tomorrow".into(), false, false);
     }
     if d < today {
-        return (d.to_string(), true, false);
+        return ("Overdue".into(), true, false);
     }
-    (d.to_string(), false, false)
+    (String::new(), false, false)
 }
 
 fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
@@ -349,6 +365,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .into_iter()
         .map(|t| {
             let (due_label, due_overdue, due_today) = format_due_label(&t.due_date, &today, &tomorrow);
+            let due_date_short = format_due_short(&t.due_date);
             let (list_name, list_color_idx) = list_lookup
                 .get(t.list_id.as_str())
                 .copied()
@@ -356,6 +373,15 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
             let subtask_done = t.subtasks.iter().filter(|s| s.done).count() as i32;
             let subtask_total = t.subtasks.len() as i32;
             let tags_vec: Vec<slint::SharedString> = t.tags.iter().map(|x| x.clone().into()).collect();
+            let subtasks_vec: Vec<SubTaskRow> = t
+                .subtasks
+                .iter()
+                .map(|s| SubTaskRow {
+                    id: s.id.clone().into(),
+                    text: s.text.clone().into(),
+                    done: s.done,
+                })
+                .collect();
             TaskRow {
                 id: t.id.clone().into(),
                 title: t.title.clone().into(),
@@ -366,9 +392,11 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
                 list_name: list_name.into(),
                 list_color_idx,
                 due_label: due_label.into(),
+                due_date_short: due_date_short.into(),
                 due_overdue,
                 due_today,
                 tags: ModelRc::new(VecModel::from(tags_vec)),
+                subtasks: ModelRc::new(VecModel::from(subtasks_vec)),
                 subtask_done,
                 subtask_total,
             }
@@ -418,6 +446,42 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
     };
     ui.set_notes_view_title(title.into());
     ui.set_notes_view_count(count);
+}
+
+fn sync_active_task_collections(ui: &MainWindow, state: &AppState) {
+    if state.inspector_kind != 1 {
+        return;
+    }
+    let Some(tid) = state.active_task_id.as_deref() else {
+        return;
+    };
+    let Some(task) = state.library.tasks.iter().find(|t| t.id == tid) else {
+        return;
+    };
+    ui.set_active_task_done(task.done);
+    ui.set_active_task_archived(task.archived);
+
+    let tag_rows: Vec<TagChipRow> = state
+        .library
+        .tags
+        .iter()
+        .map(|tg| TagChipRow {
+            name: tg.clone().into(),
+            selected: task.tags.iter().any(|x| x == tg),
+        })
+        .collect();
+    ui.set_active_task_tag_rows(ModelRc::new(VecModel::from(tag_rows)));
+
+    let subtasks: Vec<SubTaskRow> = task
+        .subtasks
+        .iter()
+        .map(|s| SubTaskRow {
+            id: s.id.clone().into(),
+            text: s.text.clone().into(),
+            done: s.done,
+        })
+        .collect();
+    ui.set_active_subtasks(ModelRc::new(VecModel::from(subtasks)));
 }
 
 fn sync_inspector(ui: &MainWindow, state: &AppState) {
@@ -1636,7 +1700,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1657,12 +1721,15 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if s.notes_view_mode == 6 && s.notes_active_list_id == lid.as_str() {
                 s.notes_view_mode = 0;
-                s.notes_active_list_id = fallback;
+                s.notes_active_list_id = fallback.clone();
             }
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
+                if u.get_active_task_list_id().as_str() == lid.as_str() {
+                    u.set_active_task_list_id(fallback.into());
+                }
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1681,7 +1748,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1701,7 +1768,80 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_add_list(move |name| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            let lid = if let Some(existing) = s
+                .library
+                .task_lists
+                .iter()
+                .find(|l| l.name.eq_ignore_ascii_case(trimmed))
+            {
+                existing.id.clone()
+            } else {
+                let color_idx = s.library.task_lists.len() as i32;
+                let list = TaskList::new(trimmed, color_idx);
+                let id = list.id.clone();
+                s.library.task_lists.push(list);
+                id
+            };
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.list_id = lid.clone();
+                    t.touch();
+                }
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_active_task_list_id(lid.into());
+                u.set_active_note_dirty(true);
+                sync_notes_workspace(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_add_tag(move |name| {
+            let trimmed = name.trim().trim_start_matches('#');
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            let canonical = if let Some(existing) = s
+                .library
+                .tags
+                .iter()
+                .find(|t| t.eq_ignore_ascii_case(trimmed))
+            {
+                existing.clone()
+            } else {
+                s.library.tags.push(trimmed.to_string());
+                trimmed.to_string()
+            };
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    if !t.tags.iter().any(|x| x == &canonical) {
+                        t.tags.push(canonical);
+                    }
+                    t.touch();
+                }
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_active_note_dirty(true);
+                sync_notes_workspace(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1807,7 +1947,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
                     if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
-                        sync_inspector(&u, &s);
+                        sync_active_task_collections(&u, &s);
                     }
                     show_toast(
                         &u,
@@ -1836,7 +1976,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
                     if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
-                        sync_inspector(&u, &s);
+                        sync_active_task_collections(&u, &s);
                     }
                     show_toast(&u, &mut s, "Restored task", false);
                 }
@@ -1883,8 +2023,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    u.set_active_note_dirty(true);
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                 }
             }
         });
@@ -1908,6 +2049,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_task_due(due.into());
+                    u.set_active_note_dirty(true);
                     sync_notes_workspace(&u, &s);
                 }
             }
@@ -1930,7 +2072,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                 }
             }
         });
@@ -1950,7 +2092,33 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_card_subtask_toggle(move |tid, sid| {
+            let mut s = st.borrow_mut();
+            let mut found = false;
+            if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid.as_str()) {
+                if let Some(sub) = t.subtasks.iter_mut().find(|x| x.id == sid.as_str()) {
+                    sub.done = !sub.done;
+                    found = true;
+                }
+                if found {
+                    t.touch();
+                }
+            }
+            if found {
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
+                        sync_active_task_collections(&u, &s);
+                    }
                 }
             }
         });
@@ -1968,7 +2136,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                 }
             }
         });
@@ -1990,7 +2158,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
-                    show_toast(&u, &mut s, "Archived task", false);
+                    show_toast(&u, &mut s, "Completed task", false);
                 }
             }
         });
@@ -2009,7 +2177,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                     show_toast(&u, &mut s, "Restored task", false);
                 }
             }

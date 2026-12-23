@@ -187,6 +187,10 @@ export component MainWindow inherits Window {
 
     // Notes & Lists modal input state
     in-out property <string> new-subtask-text: "";
+    in-out property <string> popup-new-list-name: "";
+    in-out property <string> popup-new-tag-name: "";
+    property <bool> popup-adding-list: false;
+    property <bool> popup-adding-tag: false;
 
     // Settings
     in-out property <bool> reading-night-mode: false;
@@ -236,6 +240,9 @@ export component MainWindow inherits Window {
     callback task-select(string);
     callback task-toggle-done(string);
     callback task-restore-by-id(string);
+    callback card-subtask-toggle(string, string);
+    callback task-add-list(string);
+    callback task-add-tag(string);
     callback task-save(string, string, string, string);
     callback task-toggle-tag(string);
     callback task-due-preset(int);
@@ -638,6 +645,7 @@ export component MainWindow inherits Window {
                         select-task(id) => { root.task-select(id); }
                         toggle-task-done(id) => { root.task-toggle-done(id); }
                         restore-task-by-id(id) => { root.task-restore-by-id(id); }
+                        card-subtask-toggle(tid, sid) => { root.card-subtask-toggle(tid, sid); }
                         clear-archive => { root.task-clear-archive(); }
                         delete-task-by-id(id) => { root.task-delete-by-id(id); }
                         select-note(id) => { root.open-note(id); }
@@ -846,7 +854,7 @@ export component MainWindow inherits Window {
                         padding: 24px;
                         spacing: 14px;
 
-                        // Header: Editable Title + Pencil + Status pill + Close
+                        // Header: Editable Title + Pencil + Complete/Restore action + Close
                         HorizontalLayout {
                             spacing: 8px;
 
@@ -907,35 +915,89 @@ export component MainWindow inherits Window {
                                         Icon {
                                             data: Icons.edit;
                                             icon-size: 15px;
-                                            tint: tk-title-in.has-focus ? Candy.sky : Theme.ink-faint;
+                                            tint: tk-title-in.has-focus ? Theme.ink-soft : Theme.ink-faint;
                                         }
                                     }
                                 }
                             }
 
-                            if root.active-task-done || root.active-task-archived: VerticalLayout {
+                            // Mark Complete (✓) or Restore (↺) sits clearly in the header, separate from Save
+                            if !root.active-task-archived && !root.active-task-done: VerticalLayout {
                                 alignment: center;
                                 Rectangle {
-                                    height: 24px;
-                                    border-radius: 12px;
-                                    background: Candy.lime.with-alpha(0.2);
+                                    height: 30px;
+                                    border-radius: 15px;
+                                    background: tk-done-touch.has-hover
+                                        ? #1FA358
+                                        : (Theme.dark ? #FFFFFF14 : #1720330A);
+                                    border-width: 1px;
+                                    border-color: tk-done-touch.has-hover ? #1FA358 : (Theme.dark ? #FFFFFF1E : #17203314);
+                                    animate background { duration: 120ms; }
                                     HorizontalLayout {
-                                        padding-left: 9px;
-                                        padding-right: 9px;
-                                        spacing: 4px;
+                                        padding-left: 10px;
+                                        padding-right: 11px;
+                                        spacing: 5px;
                                         alignment: center;
                                         VerticalLayout {
                                             alignment: center;
-                                            Icon { data: Icons.check; icon-size: 12px; tint: Candy.lime; }
+                                            Icon {
+                                                data: Icons.check;
+                                                icon-size: 13px;
+                                                tint: tk-done-touch.has-hover ? #FFFFFF : Theme.ink-soft;
+                                            }
                                         }
                                         Text {
-                                            text: "Completed";
+                                            text: "Complete";
                                             font-family: Theme.font-sans;
-                                            font-size: 11px;
+                                            font-size: 11.5px;
                                             font-weight: 600;
-                                            color: Candy.lime;
+                                            color: tk-done-touch.has-hover ? #FFFFFF : Theme.ink-soft;
                                             vertical-alignment: center;
                                         }
+                                    }
+                                    tk-done-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.task-archive(); }
+                                    }
+                                }
+                            }
+
+                            if root.active-task-archived || root.active-task-done: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 30px;
+                                    border-radius: 15px;
+                                    background: tk-rest-touch.has-hover
+                                        ? (Theme.dark ? #FFFFFF28 : #1720331A)
+                                        : (Theme.dark ? #1FA35833 : #1FA35818);
+                                    border-width: 1px;
+                                    border-color: tk-rest-touch.has-hover ? (Theme.dark ? #FFFFFF33 : #17203324) : #1FA35855;
+                                    animate background { duration: 120ms; }
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 11px;
+                                        spacing: 5px;
+                                        alignment: center;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Icon {
+                                                data: tk-rest-touch.has-hover ? Icons.restore : Icons.check;
+                                                icon-size: 13px;
+                                                tint: tk-rest-touch.has-hover ? Theme.ink : (Theme.dark ? #5FE097 : #178044);
+                                            }
+                                        }
+                                        Text {
+                                            text: tk-rest-touch.has-hover ? "Restore" : "Completed";
+                                            font-family: Theme.font-sans;
+                                            font-size: 11.5px;
+                                            font-weight: 600;
+                                            color: tk-rest-touch.has-hover ? Theme.ink : (Theme.dark ? #5FE097 : #178044);
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    tk-rest-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.task-restore(); }
                                     }
                                 }
                             }
@@ -946,7 +1008,11 @@ export component MainWindow inherits Window {
                                     btn-size: 32px;
                                     icon: Icons.x;
                                     icon-tint: Theme.ink-soft;
-                                    clicked => { root.notes-close-inspector(); }
+                                    clicked => {
+                                        root.popup-adding-list = false;
+                                        root.popup-adding-tag = false;
+                                        root.notes-close-inspector();
+                                    }
                                 }
                             }
                         }
@@ -1019,17 +1085,69 @@ export component MainWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 14px;
 
-                                    // List assignment
+                                    // List assignment with inline "+" creation
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 6px;
-                                        Text {
-                                            text: "LIST";
-                                            font-family: Theme.font-sans;
-                                            font-size: 10px;
-                                            font-weight: 700;
-                                            letter-spacing: 1.0px;
-                                            color: Theme.ink-faint;
+                                        HorizontalLayout {
+                                            Text {
+                                                text: "LIST";
+                                                font-family: Theme.font-sans;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                letter-spacing: 1.0px;
+                                                color: Theme.ink-faint;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                            }
+                                            IconBtn {
+                                                btn-size: 20px;
+                                                icon: root.popup-adding-list ? Icons.x : Icons.plus;
+                                                icon-tint: Theme.ink-soft;
+                                                clicked => { root.popup-adding-list = !root.popup-adding-list; }
+                                            }
+                                        }
+                                        if root.popup-adding-list: Rectangle {
+                                            height: 28px;
+                                            border-radius: 7px;
+                                            background: Theme.input-bg;
+                                            border-width: 1px;
+                                            border-color: Theme.dark ? #FFFFFF33 : #1720332A;
+                                            clip: true;
+
+                                            TouchArea {
+                                                width: 100%;
+                                                height: 100%;
+                                                mouse-cursor: MouseCursor.text;
+                                                clicked => { p-list-in.focus(); }
+                                            }
+                                            p-list-in := TextInput {
+                                                x: 8px;
+                                                width: parent.width - 16px;
+                                                height: parent.height;
+                                                text <=> root.popup-new-list-name;
+                                                font-family: Theme.font-sans;
+                                                font-size: 11.5px;
+                                                color: Theme.ink;
+                                                vertical-alignment: center;
+                                                init => { self.focus(); }
+                                                accepted => {
+                                                    if root.popup-new-list-name != "" {
+                                                        root.task-add-list(root.popup-new-list-name);
+                                                        root.popup-new-list-name = "";
+                                                        root.popup-adding-list = false;
+                                                    }
+                                                }
+                                            }
+                                            if root.popup-new-list-name == "": Text {
+                                                x: 8px;
+                                                height: parent.height;
+                                                text: "New list + Enter";
+                                                font-family: Theme.font-sans;
+                                                font-size: 11px;
+                                                color: Theme.ink-faint;
+                                                vertical-alignment: center;
+                                            }
                                         }
                                         for r in Math.ceil(root.task-lists.length / 2.0): HorizontalLayout {
                                             spacing: 5px;
@@ -1042,11 +1160,11 @@ export component MainWindow inherits Window {
                                                     height: 100%;
                                                     border-radius: 8px;
                                                     background: root.active-task-list-id == root.task-lists[idx].id
-                                                        ? WorkspacePalette.list-color(root.task-lists[idx].color-idx).with-alpha(0.22)
+                                                        ? (Theme.dark ? #FFFFFF1F : #17203312)
                                                         : Theme.input-bg;
                                                     border-width: 1px;
                                                     border-color: root.active-task-list-id == root.task-lists[idx].id
-                                                        ? WorkspacePalette.list-color(root.task-lists[idx].color-idx)
+                                                        ? (Theme.dark ? #FFFFFF44 : #17203333)
                                                         : (Theme.dark ? #FFFFFF14 : #17203314);
                                                     HorizontalLayout {
                                                         padding-left: 8px;
@@ -1059,15 +1177,15 @@ export component MainWindow inherits Window {
                                                                 width: 7px;
                                                                 height: 7px;
                                                                 border-radius: 3.5px;
-                                                                background: WorkspacePalette.list-color(root.task-lists[idx].color-idx);
+                                                                background: WorkspacePalette.list-color(root.task-lists[idx].color-idx).with-alpha(0.85);
                                                             }
                                                         }
                                                         Text {
                                                             text: root.task-lists[idx].name;
                                                             font-family: Theme.font-sans;
                                                             font-size: 11.5px;
-                                                            font-weight: 600;
-                                                            color: Theme.ink;
+                                                            font-weight: root.active-task-list-id == root.task-lists[idx].id ? 600 : 500;
+                                                            color: root.active-task-list-id == root.task-lists[idx].id ? Theme.ink : Theme.ink-soft;
                                                             overflow: elide;
                                                             vertical-alignment: center;
                                                         }
@@ -1163,16 +1281,68 @@ export component MainWindow inherits Window {
                                     }
                                 }
 
-                                // Tags
-                                if root.active-task-tag-rows.length > 0: VerticalLayout {
+                                // Tags with inline "+" creation
+                                VerticalLayout {
                                     spacing: 6px;
-                                    Text {
-                                        text: "TAGS";
-                                        font-family: Theme.font-sans;
-                                        font-size: 10px;
-                                        font-weight: 700;
-                                        letter-spacing: 1.0px;
-                                        color: Theme.ink-faint;
+                                    HorizontalLayout {
+                                        Text {
+                                            text: "TAGS";
+                                            font-family: Theme.font-sans;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            letter-spacing: 1.0px;
+                                            color: Theme.ink-faint;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                        IconBtn {
+                                            btn-size: 20px;
+                                            icon: root.popup-adding-tag ? Icons.x : Icons.plus;
+                                            icon-tint: Theme.ink-soft;
+                                            clicked => { root.popup-adding-tag = !root.popup-adding-tag; }
+                                        }
+                                    }
+                                    if root.popup-adding-tag: Rectangle {
+                                        height: 28px;
+                                        border-radius: 7px;
+                                        background: Theme.input-bg;
+                                        border-width: 1px;
+                                        border-color: Theme.dark ? #FFFFFF33 : #1720332A;
+                                        clip: true;
+
+                                        TouchArea {
+                                            width: 100%;
+                                            height: 100%;
+                                            mouse-cursor: MouseCursor.text;
+                                            clicked => { p-tag-in.focus(); }
+                                        }
+                                        p-tag-in := TextInput {
+                                            x: 8px;
+                                            width: parent.width - 16px;
+                                            height: parent.height;
+                                            text <=> root.popup-new-tag-name;
+                                            font-family: Theme.font-sans;
+                                            font-size: 11.5px;
+                                            color: Theme.ink;
+                                            vertical-alignment: center;
+                                            init => { self.focus(); }
+                                            accepted => {
+                                                if root.popup-new-tag-name != "" {
+                                                    root.task-add-tag(root.popup-new-tag-name);
+                                                    root.popup-new-tag-name = "";
+                                                    root.popup-adding-tag = false;
+                                                }
+                                            }
+                                        }
+                                        if root.popup-new-tag-name == "": Text {
+                                            x: 8px;
+                                            height: parent.height;
+                                            text: "New tag + Enter";
+                                            font-family: Theme.font-sans;
+                                            font-size: 11px;
+                                            color: Theme.ink-faint;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                     for r in Math.ceil(root.active-task-tag-rows.length / 4.0): HorizontalLayout {
                                         spacing: 5px;
@@ -1185,11 +1355,11 @@ export component MainWindow inherits Window {
                                                 height: 100%;
                                                 border-radius: 7px;
                                                 background: root.active-task-tag-rows[idx].selected
-                                                    ? Candy.grape.with-alpha(Theme.dark ? 0.34 : 0.18)
+                                                    ? (Theme.dark ? #FFFFFF22 : #17203314)
                                                     : Theme.input-bg;
                                                 border-width: 1px;
                                                 border-color: root.active-task-tag-rows[idx].selected
-                                                    ? Candy.grape
+                                                    ? (Theme.dark ? #FFFFFF44 : #17203335)
                                                     : (Theme.dark ? #FFFFFF14 : #17203314);
                                                 Text {
                                                     text: "#" + root.active-task-tag-rows[idx].name;
@@ -1197,7 +1367,7 @@ export component MainWindow inherits Window {
                                                     font-size: 11px;
                                                     font-weight: root.active-task-tag-rows[idx].selected ? 600 : 400;
                                                     color: root.active-task-tag-rows[idx].selected
-                                                        ? (Theme.dark ? #FFFFFF : Candy.grape)
+                                                        ? Theme.ink
                                                         : Theme.ink-soft;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
@@ -1276,24 +1446,33 @@ export component MainWindow inherits Window {
                                             padding-left: 9px;
                                             padding-right: 4px;
                                             spacing: 8px;
-                                            Rectangle {
-                                                width: 16px;
-                                                height: 16px;
-                                                y: 8px;
-                                                border-radius: 8px;
-                                                background: st.done ? Candy.mint : transparent;
-                                                border-width: st.done ? 0px : 1.5px;
-                                                border-color: Theme.ink-soft;
-                                                if st.done: Icon {
-                                                    data: Icons.check;
-                                                    icon-size: 10px;
-                                                    tint: #FFFFFF;
-                                                    x: 3px;
-                                                    y: 3px;
-                                                }
-                                                TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => { root.subtask-toggle(st.id); }
+                                            // Universal tick (✓) toggle (no hollow circles)
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 18px;
+                                                    height: 18px;
+                                                    border-radius: 5px;
+                                                    background: st.done
+                                                        ? (Theme.dark ? #1FA35855 : #1FA35822)
+                                                        : (pst-touch.has-hover
+                                                            ? (Theme.dark ? #FFFFFF1E : #17203314)
+                                                            : (Theme.dark ? #FFFFFF10 : #1720330A));
+                                                    animate background { duration: 100ms; }
+                                                    Icon {
+                                                        data: Icons.check;
+                                                        icon-size: 11.5px;
+                                                        stroke-width: 2.3px;
+                                                        tint: st.done
+                                                            ? (Theme.dark ? #5FE097 : #178044)
+                                                            : (pst-touch.has-hover ? Theme.ink-soft : Theme.ink-faint.with-alpha(0.65));
+                                                        x: 3.25px;
+                                                        y: 3.25px;
+                                                    }
+                                                    pst-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.subtask-toggle(st.id); }
+                                                    }
                                                 }
                                             }
                                             Text {
@@ -1322,38 +1501,30 @@ export component MainWindow inherits Window {
 
                         Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
 
-                        // Footer: Delete + Complete/Restore + Save
+                        // Footer: Delete (left) and Save (right) — crystal-clear roles
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
 
                             VerticalLayout {
                                 alignment: center;
-                                IconBtn {
-                                    btn-size: 32px;
-                                    icon: Icons.trash;
-                                    danger: true;
-                                    icon-tint: Candy.tomato;
-                                    clicked => { root.task-delete(); }
-                                }
-                            }
-
-                            if !root.active-task-archived && !root.active-task-done: VerticalLayout {
-                                alignment: center;
-                                IconBtn {
-                                    btn-size: 32px;
-                                    icon: Icons.check;
-                                    icon-tint: Candy.lime;
-                                    clicked => { root.task-archive(); }
-                                }
-                            }
-                            if root.active-task-archived || root.active-task-done: VerticalLayout {
-                                alignment: center;
-                                IconBtn {
-                                    btn-size: 32px;
-                                    icon: Icons.restore;
-                                    icon-tint: Candy.sky;
-                                    clicked => { root.task-restore(); }
+                                Rectangle {
+                                    width: 32px;
+                                    height: 32px;
+                                    border-radius: 16px;
+                                    background: tk-del-touch.has-hover ? Candy.tomato : transparent;
+                                    animate background { duration: 110ms; }
+                                    Icon {
+                                        data: Icons.trash;
+                                        icon-size: 16px;
+                                        tint: tk-del-touch.has-hover ? #FFFFFF : Theme.ink-soft;
+                                        x: 8px;
+                                        y: 8px;
+                                    }
+                                    tk-del-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.task-delete(); }
+                                    }
                                 }
                             }
 
@@ -1367,6 +1538,8 @@ export component MainWindow inherits Window {
                                     icon: Icons.save;
                                     tint: root.active-note-dirty ? Candy.sky : Candy.mint;
                                     clicked => {
+                                        root.popup-adding-list = false;
+                                        root.popup-adding-tag = false;
                                         root.task-save(root.active-note-title, root.active-note-body, root.active-task-list-id, root.active-task-due);
                                     }
                                 }

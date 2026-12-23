@@ -1,4 +1,4 @@
-// Desk Notes & Lists — unified multi-column task grid & pastel Sticky Wall.
+// Desk Notes & Lists — calm unified multi-column task grid & pastel Sticky Wall.
 // Clicking any task or sticky card opens a centered elevated popup editor in app.slint.
 
 import { Theme, Candy } from "theme.slint";
@@ -49,10 +49,12 @@ export struct TaskRow {
     list-id: string,
     list-name: string,
     list-color-idx: int,
-    due-label: string,
+    due-label: string,       // "", "Today", "Tomorrow", "Overdue"
+    due-date-short: string,  // e.g. "Dec 23", "Dec 24", "Dec 30"
     due-overdue: bool,
     due-today: bool,
     tags: [string],
+    subtasks: [SubTaskRow],
     subtask-done: int,
     subtask-total: int,
 }
@@ -133,9 +135,11 @@ component OrgRow inherits Rectangle {
 
     height: 32px;
     border-radius: 9px;
-    background: active ? (Theme.dark ? accent.with-alpha(0.24) : accent.with-alpha(0.14)) : (touch.has-hover ? Theme.glass-hover : transparent);
+    background: active
+        ? (Theme.dark ? #FFFFFF18 : #1720330D)
+        : (touch.has-hover ? Theme.glass-hover : transparent);
     border-width: active ? 1px : 0px;
-    border-color: accent.with-alpha(0.35);
+    border-color: Theme.dark ? #FFFFFF20 : #17203314;
     animate background { duration: 120ms; }
 
     touch := TouchArea {
@@ -147,7 +151,7 @@ component OrgRow inherits Rectangle {
         HorizontalLayout {
             padding-left: 9px;
             padding-right: removable ? 4px : 9px;
-            spacing: 8px;
+            spacing: 7px;
             alignment: start;
 
             if icon != "": VerticalLayout {
@@ -155,7 +159,7 @@ component OrgRow inherits Rectangle {
                 Icon {
                     data: root.icon;
                     icon-size: 14px;
-                    tint: root.active ? root.accent : Theme.ink-soft;
+                    tint: root.active ? Theme.ink : Theme.ink-soft;
                 }
             }
 
@@ -180,22 +184,37 @@ component OrgRow inherits Rectangle {
                 horizontal-stretch: 1;
             }
 
-            if count >= 0 && !(removable && touch.has-hover): Text {
+            if count >= 0: Text {
                 text: root.count;
                 font-family: Theme.font-mono;
                 font-size: 10.5px;
-                color: root.active ? root.accent : Theme.ink-faint;
+                color: root.active ? Theme.ink-soft : Theme.ink-faint;
                 vertical-alignment: center;
             }
 
-            if removable && touch.has-hover: VerticalLayout {
+            if removable: VerticalLayout {
                 alignment: center;
-                IconBtn {
-                    btn-size: 20px;
-                    icon: Icons.x;
-                    danger: true;
-                    icon-tint: Candy.tomato;
-                    clicked => { root.removed(); }
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: trash-touch.has-hover ? Candy.tomato : transparent;
+                    animate background { duration: 110ms; }
+
+                    Icon {
+                        data: Icons.trash;
+                        icon-size: 12.5px;
+                        tint: trash-touch.has-hover
+                            ? #FFFFFF
+                            : (touch.has-hover ? Theme.ink-soft : Theme.ink-faint.with-alpha(0.65));
+                        x: 4.75px;
+                        y: 4.75px;
+                    }
+
+                    trash-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.removed(); }
+                    }
                 }
             }
         }
@@ -212,7 +231,7 @@ component StickyCard inherits Rectangle {
     border-radius: 18px;
     background: @linear-gradient(165deg, WorkspacePalette.tone-top(note.tone) 0%, WorkspacePalette.tone-bot(note.tone) 100%);
     border-width: selected ? 2px : 1px;
-    border-color: selected ? Candy.sky : (card-hover.has-hover ? Candy.sky.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99));
+    border-color: selected ? Candy.sky : (card-hover.has-hover ? (Theme.dark ? #FFFFFF44 : #17203330) : (Theme.dark ? #FFFFFF22 : #FFFFFF99));
     animate border-color { duration: 130ms; }
     clip: true;
 
@@ -295,22 +314,18 @@ component TaskCard inherits Rectangle {
     in property <bool> is-completed-view: false;
     in property <bool> selected: false;
     callback select();
-    callback primary-action(); // Complete on active view, Restore on completed view
+    callback primary-action(); // Complete (✓) on active views, Restore (↺) on completed view
     callback delete-clicked();
+    callback subtask-toggle(string);
 
-    property <color> accent: WorkspacePalette.list-color(task.list-color-idx);
-
-    height: 158px;
+    height: 184px;
     border-radius: 18px;
-    background: Theme.dark
-        ? (card-touch.has-hover ? #232A40 : #1B2133)
-        : (card-touch.has-hover ? #FFFFFF : #FFFFFFE6);
+    background: @linear-gradient(165deg, Theme.paper-top 0%, Theme.paper-bot 100%);
     border-width: selected ? 2px : 1px;
     border-color: selected
-        ? Candy.sky
-        : (card-touch.has-hover ? root.accent.with-alpha(0.55) : (Theme.dark ? #FFFFFF18 : #17203314));
-    animate background { duration: 120ms; }
-    animate border-color { duration: 120ms; }
+        ? (Theme.dark ? #FFFFFF55 : #17203344)
+        : (card-touch.has-hover ? (Theme.dark ? #FFFFFF36 : #17203326) : (Theme.dark ? #FFFFFF18 : #FFFFFFAA));
+    animate border-color { duration: 130ms; }
     clip: true;
 
     card-touch := TouchArea {
@@ -319,26 +334,16 @@ component TaskCard inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.select(); }
 
-        // Subtle left-top accent bar
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: 3.5px;
-            background: task.done || task.archived
-                ? Candy.mint.with-alpha(0.55)
-                : root.accent.with-alpha(0.85);
-        }
-
         VerticalLayout {
-            padding-left: 15px;
-            padding-right: 13px;
+            padding-left: 16px;
+            padding-right: 14px;
             padding-top: 15px;
             padding-bottom: 13px;
             spacing: 7px;
 
             // Top row: Title + crisp right-side Complete/Restore & Delete actions
             HorizontalLayout {
+                height: 24px;
                 spacing: 6px;
 
                 Text {
@@ -355,8 +360,7 @@ component TaskCard inherits Rectangle {
                 // Right-side card actions (steady hover via ancestor TouchArea)
                 HorizontalLayout {
                     spacing: 4px;
-                    opacity: card-touch.has-hover || root.is-completed-view ? 1.0 : 0.65;
-                    animate opacity { duration: 120ms; }
+                    alignment: end;
 
                     // Complete (✓) on active tasks OR Restore (↺) on completed/done tasks
                     VerticalLayout {
@@ -366,16 +370,16 @@ component TaskCard inherits Rectangle {
                             height: 24px;
                             border-radius: 12px;
                             background: act-touch.has-hover
-                                ? (root.is-completed-view || task.done ? Candy.sky : Candy.lime)
-                                : (Theme.dark ? #FFFFFF14 : #1720330D);
+                                ? (root.is-completed-view || task.done ? (Theme.dark ? #FFFFFF28 : #1720331A) : #1FA358)
+                                : (Theme.dark ? #FFFFFF12 : #1720330A);
                             animate background { duration: 110ms; }
 
                             Icon {
                                 data: (root.is-completed-view || task.done) ? Icons.restore : Icons.check;
                                 icon-size: 13px;
                                 tint: act-touch.has-hover
-                                    ? #FFFFFF
-                                    : ((root.is-completed-view || task.done) ? Candy.sky : Candy.lime);
+                                    ? ((root.is-completed-view || task.done) ? Theme.ink : #FFFFFF)
+                                    : (card-touch.has-hover ? Theme.ink-soft : Theme.ink-faint);
                                 x: 5.5px;
                                 y: 5.5px;
                             }
@@ -387,7 +391,7 @@ component TaskCard inherits Rectangle {
                         }
                     }
 
-                    // 1-click Delete (🗑)
+                    // 1-click Delete (🗑) — subtle neutral at rest, red on hover
                     if card-touch.has-hover || root.is-completed-view: VerticalLayout {
                         alignment: center;
                         Rectangle {
@@ -396,7 +400,7 @@ component TaskCard inherits Rectangle {
                             border-radius: 12px;
                             background: del-touch.has-hover
                                 ? Candy.tomato
-                                : (Theme.dark ? #FFFFFF14 : #1720330D);
+                                : (Theme.dark ? #FFFFFF12 : #1720330A);
                             animate background { duration: 110ms; }
 
                             Icon {
@@ -416,9 +420,77 @@ component TaskCard inherits Rectangle {
                 }
             }
 
-            // Description preview
-            Text {
-                text: task.description != "" ? task.description : (task.subtask-total > 0 ? "Click to view subtasks..." : "Click to add notes...");
+            // Middle content: interactive subtasks directly on front of card, or description preview
+            if task.subtasks.length > 0: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                alignment: start;
+
+                for st[sidx] in task.subtasks: Rectangle {
+                    if sidx < 3: Rectangle {
+                        height: 20px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            // Universal tick (✓) toggle (no hollow radio circles)
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 17px;
+                                    height: 17px;
+                                    border-radius: 5px;
+                                    background: st.done
+                                        ? (Theme.dark ? #1FA35855 : #1FA35822)
+                                        : (st-touch.has-hover
+                                            ? (Theme.dark ? #FFFFFF1A : #17203312)
+                                            : (Theme.dark ? #FFFFFF0C : #17203308));
+                                    animate background { duration: 100ms; }
+
+                                    Icon {
+                                        data: Icons.check;
+                                        icon-size: 11px;
+                                        stroke-width: 2.3px;
+                                        tint: st.done
+                                            ? (Theme.dark ? #5FE097 : #178044)
+                                            : (st-touch.has-hover ? Theme.ink-soft : Theme.ink-faint.with-alpha(0.65));
+                                        x: 3px;
+                                        y: 3px;
+                                    }
+
+                                    st-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.subtask-toggle(st.id); }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: st.text;
+                                font-family: Theme.font-sans;
+                                font-size: 12px;
+                                color: st.done ? Theme.ink-faint : Theme.ink-soft;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                if task.subtasks.length > 3: Text {
+                    text: "+" + (task.subtasks.length - 3) + " more";
+                    font-family: Theme.font-sans;
+                    font-size: 10.5px;
+                    color: Theme.ink-faint;
+                    horizontal-alignment: left;
+                }
+            }
+
+            if task.subtasks.length == 0: Text {
+                text: task.description != "" ? task.description : "Click to add notes...";
                 font-family: Theme.font-sans;
                 font-size: 12.2px;
                 color: task.description != "" ? Theme.ink-soft : Theme.ink-faint;
@@ -427,80 +499,51 @@ component TaskCard inherits Rectangle {
                 overflow: elide;
             }
 
-            // Compact meta row: due badge, subtask progress, list dot, tag pills
-            HorizontalLayout {
-                spacing: 6px;
+            // Calm neutral tag pills (only when present, properly sized so no "..." clipping)
+            if task.tags.length > 0: HorizontalLayout {
+                height: 19px;
+                spacing: 4px;
                 alignment: start;
 
-                if task.due-label != "": Rectangle {
-                    height: 20px;
-                    border-radius: 6px;
-                    background: task.due-overdue && !task.done && !root.is-completed-view
-                        ? Candy.tomato.with-alpha(0.18)
-                        : (task.due-today && !task.done && !root.is-completed-view
-                            ? Candy.tangerine.with-alpha(0.18)
-                            : (Theme.dark ? #FFFFFF12 : #1720330D));
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        spacing: 4px;
-                        alignment: center;
-                        VerticalLayout {
+                for tg[tidx] in task.tags: Rectangle {
+                    if tidx < 2: Rectangle {
+                        height: 19px;
+                        border-radius: 6px;
+                        background: Theme.dark ? #FFFFFF10 : #17203308;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
                             alignment: center;
-                            Icon {
-                                data: Icons.calendar;
-                                icon-size: 10px;
-                                tint: task.due-overdue && !task.done && !root.is-completed-view
-                                    ? Candy.tomato
-                                    : (task.due-today && !task.done && !root.is-completed-view
-                                        ? Candy.tangerine
-                                        : Theme.ink-soft);
+                            Text {
+                                text: "#" + tg;
+                                font-family: Theme.font-sans;
+                                font-size: 10.5px;
+                                font-weight: 500;
+                                color: Theme.ink-soft;
+                                vertical-alignment: center;
+                                overflow: elide;
                             }
-                        }
-                        Text {
-                            text: task.due-label;
-                            font-family: Theme.font-sans;
-                            font-size: 10.5px;
-                            font-weight: 600;
-                            color: task.due-overdue && !task.done && !root.is-completed-view
-                                ? Candy.tomato
-                                : (task.due-today && !task.done && !root.is-completed-view
-                                    ? Candy.tangerine
-                                    : Theme.ink-soft);
-                            vertical-alignment: center;
                         }
                     }
                 }
 
-                if task.subtask-total > 0: Rectangle {
-                    height: 20px;
-                    border-radius: 6px;
-                    background: Theme.dark ? #FFFFFF12 : #1720330D;
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        spacing: 3px;
-                        alignment: center;
-                        VerticalLayout {
-                            alignment: center;
-                            Icon {
-                                data: Icons.checklist;
-                                icon-size: 10px;
-                                tint: task.subtask-done == task.subtask-total ? Candy.mint : Theme.ink-soft;
-                            }
-                        }
-                        Text {
-                            text: task.subtask-done + "/" + task.subtask-total;
-                            font-family: Theme.font-mono;
-                            font-size: 10px;
-                            font-weight: 600;
-                            color: task.subtask-done == task.subtask-total ? Candy.mint : Theme.ink-soft;
-                            vertical-alignment: center;
-                        }
-                    }
+                if task.tags.length > 2: Text {
+                    text: "+" + (task.tags.length - 2);
+                    font-family: Theme.font-sans;
+                    font-size: 10.5px;
+                    color: Theme.ink-faint;
+                    vertical-alignment: center;
                 }
+            }
 
-                Rectangle { horizontal-stretch: 1; }
+            // Subtle hairline above footer
+            Rectangle { height: 1px; background: Theme.dark ? #FFFFFF10 : #1720330C; }
+
+            // Footer row: List dot + name + subtle relative label on left; actual date (e.g. Dec 23) on bottom-right
+            HorizontalLayout {
+                height: 19px;
+                spacing: 7px;
+                alignment: start;
 
                 if task.list-name != "": HorizontalLayout {
                     spacing: 4px;
@@ -508,10 +551,10 @@ component TaskCard inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 3.5px;
-                            background: root.accent;
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: WorkspacePalette.list-color(task.list-color-idx).with-alpha(0.8);
                         }
                     }
                     Text {
@@ -524,31 +567,42 @@ component TaskCard inherits Rectangle {
                         overflow: elide;
                     }
                 }
-            }
 
-            if task.tags.length > 0: HorizontalLayout {
-                spacing: 4px;
-                alignment: start;
-                for tg[tidx] in task.tags: Rectangle {
-                    if tidx < 3: Rectangle {
-                        height: 18px;
-                        border-radius: 6px;
-                        background: Candy.grape.with-alpha(Theme.dark ? 0.22 : 0.11);
-                        HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            alignment: center;
-                            Text {
-                                text: "#" + tg;
-                                font-family: Theme.font-sans;
-                                font-size: 10px;
-                                font-weight: 500;
-                                color: Theme.dark ? #C6C4FF : Candy.grape;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
+                if task.due-label != "": Rectangle {
+                    height: 18px;
+                    border-radius: 5px;
+                    background: task.due-overdue && !task.done && !root.is-completed-view
+                        ? Candy.tomato.with-alpha(0.14)
+                        : (Theme.dark ? #FFFFFF0F : #17203308);
+                    HorizontalLayout {
+                        padding-left: 5px;
+                        padding-right: 5px;
+                        alignment: center;
+                        Text {
+                            text: task.due-label;
+                            font-family: Theme.font-sans;
+                            font-size: 10px;
+                            font-weight: 600;
+                            color: task.due-overdue && !task.done && !root.is-completed-view
+                                ? Candy.tomato
+                                : Theme.ink-soft;
+                            vertical-alignment: center;
                         }
                     }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if task.due-date-short != "": Text {
+                    text: task.due-date-short;
+                    font-family: Theme.font-sans;
+                    font-size: 10.5px;
+                    font-weight: 500;
+                    color: task.due-overdue && !task.done && !root.is-completed-view
+                        ? Candy.tomato
+                        : Theme.ink-faint;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
                 }
             }
         }
@@ -605,6 +659,7 @@ export component NotesView inherits HorizontalLayout {
     callback select-task(string);
     callback toggle-task-done(string);
     callback restore-task-by-id(string);
+    callback card-subtask-toggle(string, string);
     callback clear-archive();
     callback delete-task-by-id(string);
 
@@ -618,7 +673,7 @@ export component NotesView inherits HorizontalLayout {
 
     // ==================== PANE 1: Left Organizer Column ====================
     GlassPanel {
-        width: Math.max(180px, Math.min(220px, root.width * 0.21));
+        width: Math.max(188px, Math.min(228px, root.width * 0.22));
         horizontal-stretch: 0;
 
         Flickable {
@@ -651,7 +706,6 @@ export component NotesView inherits HorizontalLayout {
                     label: "All Tasks";
                     count: root.count-all;
                     active: root.view-mode == 0;
-                    accent: Candy.sky;
                     clicked => { root.select-view(0); }
                 }
                 OrgRow {
@@ -659,7 +713,6 @@ export component NotesView inherits HorizontalLayout {
                     label: "Today";
                     count: root.count-today;
                     active: root.view-mode == 1;
-                    accent: Candy.tangerine;
                     clicked => { root.select-view(1); }
                 }
                 OrgRow {
@@ -667,7 +720,6 @@ export component NotesView inherits HorizontalLayout {
                     label: "Upcoming";
                     count: root.count-upcoming;
                     active: root.view-mode == 2;
-                    accent: Candy.grape;
                     clicked => { root.select-view(2); }
                 }
                 OrgRow {
@@ -675,7 +727,6 @@ export component NotesView inherits HorizontalLayout {
                     label: "Sticky Wall";
                     count: root.count-stickies;
                     active: root.view-mode == 3;
-                    accent: Candy.lemon;
                     clicked => { root.select-view(3); }
                 }
                 OrgRow {
@@ -683,7 +734,6 @@ export component NotesView inherits HorizontalLayout {
                     label: "Completed";
                     count: root.count-completed;
                     active: root.view-mode == 5;
-                    accent: Candy.lime;
                     clicked => { root.select-view(5); }
                 }
 
@@ -719,7 +769,6 @@ export component NotesView inherits HorizontalLayout {
                     label: lst.name;
                     count: lst.count;
                     active: root.view-mode == 6 && root.active-list-id == lst.id;
-                    accent: WorkspacePalette.list-color(lst.color-idx);
                     removable: root.task-lists.length > 1;
                     clicked => { root.select-list(lst.id); }
                     removed => { root.remove-list(lst.id); }
@@ -730,7 +779,7 @@ export component NotesView inherits HorizontalLayout {
                     border-radius: 8px;
                     background: Theme.input-bg;
                     border-width: 1px;
-                    border-color: Candy.sky.with-alpha(0.55);
+                    border-color: Theme.dark ? #FFFFFF33 : #1720332A;
                     clip: true;
 
                     TouchArea {
@@ -800,7 +849,6 @@ export component NotesView inherits HorizontalLayout {
                     label: tg.name;
                     count: tg.count;
                     active: root.view-mode == 7 && root.active-tag == tg.name;
-                    accent: Candy.grape;
                     removable: true;
                     clicked => { root.select-tag(tg.name); }
                     removed => { root.remove-tag(tg.name); }
@@ -811,7 +859,7 @@ export component NotesView inherits HorizontalLayout {
                     border-radius: 8px;
                     background: Theme.input-bg;
                     border-width: 1px;
-                    border-color: Candy.grape.with-alpha(0.55);
+                    border-color: Theme.dark ? #FFFFFF33 : #1720332A;
                     clip: true;
 
                     TouchArea {
@@ -932,7 +980,7 @@ export component NotesView inherits HorizontalLayout {
                             Icon {
                                 data: root.view-mode == 5 ? Icons.archive : Icons.calendar;
                                 icon-size: 26px;
-                                tint: root.view-mode == 5 ? Candy.lime : Candy.grape;
+                                tint: Theme.ink-soft;
                                 x: 15px;
                                 y: 15px;
                             }
@@ -966,7 +1014,7 @@ export component NotesView inherits HorizontalLayout {
                             pill-height: 30px;
                             label: "Go to Today";
                             icon: Icons.calendar;
-                            tint: Candy.tangerine;
+                            filled: false;
                             clicked => { root.select-view(1); }
                         }
                         CandyPill {
@@ -983,7 +1031,7 @@ export component NotesView inherits HorizontalLayout {
             if root.view-mode != 3 && !((root.view-mode == 2 || root.view-mode == 5) && root.tasks.length == 0): task-flick := Flickable {
                 vertical-stretch: 1;
                 content-width: self.width;
-                content-height: self.task-rows * 170px + 12px;
+                content-height: self.task-rows * 196px + 12px;
 
                 property <int> task-items: root.tasks.length + (root.show-add-task-card ? 1 : 0);
                 property <int> task-rows: Math.ceil(self.task-items / root.grid-cols);
@@ -992,9 +1040,9 @@ export component NotesView inherits HorizontalLayout {
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: task-flick.task-rows * 170px;
+                    height: task-flick.task-rows * 196px;
                     property <length> gap: 12px;
-                    property <length> card-h: 158px;
+                    property <length> card-h: 184px;
                     property <length> card-w: (self.width - (root.grid-cols - 1) * self.gap) / root.grid-cols;
 
                     for t[idx] in root.tasks: TaskCard {
@@ -1016,6 +1064,7 @@ export component NotesView inherits HorizontalLayout {
                             }
                         }
                         delete-clicked => { root.delete-task-by-id(t.id); }
+                        subtask-toggle(sid) => { root.card-subtask-toggle(t.id, sid); }
                     }
 
                     // Dashed "+ New Task" card (shown on All Tasks, Today, Lists, and Tags — NOT Upcoming or Completed)
@@ -1030,7 +1079,7 @@ export component NotesView inherits HorizontalLayout {
                         border-radius: 18px;
                         background: add-task-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
                         border-width: 1.5px;
-                        border-color: add-task-touch.has-hover ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF22 : #1720331A);
+                        border-color: add-task-touch.has-hover ? (Theme.dark ? #FFFFFF44 : #17203330) : (Theme.dark ? #FFFFFF22 : #1720331A);
                         animate background { duration: 130ms; }
                         animate border-color { duration: 130ms; }
 
@@ -1042,7 +1091,7 @@ export component NotesView inherits HorizontalLayout {
                                 Icon {
                                     data: Icons.plus;
                                     icon-size: 28px;
-                                    tint: add-task-touch.has-hover ? Candy.sky : Theme.ink-soft;
+                                    tint: add-task-touch.has-hover ? Theme.ink : Theme.ink-soft;
                                 }
                             }
                             Text {
@@ -1106,7 +1155,7 @@ export component NotesView inherits HorizontalLayout {
                         border-radius: 18px;
                         background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
                         border-width: 1.5px;
-                        border-color: add-sticky-touch.has-hover ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF22 : #1720331A);
+                        border-color: add-sticky-touch.has-hover ? (Theme.dark ? #FFFFFF44 : #17203330) : (Theme.dark ? #FFFFFF22 : #1720331A);
                         animate background { duration: 130ms; }
                         animate border-color { duration: 130ms; }
 
@@ -1118,7 +1167,7 @@ export component NotesView inherits HorizontalLayout {
                                 Icon {
                                     data: Icons.plus;
                                     icon-size: 28px;
-                                    tint: add-sticky-touch.has-hover ? Candy.sky : Theme.ink-soft;
+                                    tint: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
                                 }
                             }
                             Text {
