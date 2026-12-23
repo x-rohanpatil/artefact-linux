@@ -10,13 +10,13 @@ import "../../assets/fonts/SourceSerif4-Semibold.ttf";
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill, IconBtn } from "components.slint";
-import { Sidebar, WorkspaceRow } from "sidebar.slint";
+import { Sidebar, WorkspaceRow, OpenDocTabRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem } from "viewer.slint";
 import { NotesView, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow, WorkspacePalette } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
+export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -102,6 +102,14 @@ export component MainWindow inherits Window {
     // Keyboard shortcuts modal
     in-out property <bool> shortcuts-modal-open: false;
 
+    // Multi-page delete / page manager modal
+    in-out property <bool> page-manager-open: false;
+    in property <[PageManagerItem]> page-manager-items;
+    in property <int> page-manager-selected-count: 0;
+
+    // Open document tabs
+    in property <[OpenDocTabRow]> open-docs;
+
     // Dashboard
     in-out property <int> desk-filter: 0;
     in-out property <string> desk-search: "";
@@ -141,6 +149,7 @@ export component MainWindow inherits Window {
     in property <[OutlineRow]> outline;
     in property <[CommentRow]> comments;
     in property <[SearchHitRow]> search-hits;
+    in property <int> active-hit-idx: -1;
     in-out property <string> search-query: "";
     in-out property <string> new-comment-text: "";
     in-out property <string> word-insert-text: "";
@@ -204,6 +213,8 @@ export component MainWindow inherits Window {
     callback open-file-dialog();
     callback open-workspace-folder(string);
     callback open-file-path(string);
+    callback select-open-doc(int);
+    callback close-open-doc(int);
     callback pin-workspace-dialog();
     callback remove-workspace(string);
     callback toggle-sidebar();
@@ -285,7 +296,11 @@ export component MainWindow inherits Window {
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
-    callback viewer-delete-page();
+    callback viewer-open-page-manager();
+    callback page-manager-toggle(int);
+    callback page-manager-select-all();
+    callback page-manager-clear();
+    callback page-manager-delete-selected();
     callback viewer-undo();
     callback viewer-redo();
     callback viewer-save();
@@ -295,6 +310,7 @@ export component MainWindow inherits Window {
     callback viewer-export-pdf();
     callback viewer-copy-text();
     callback viewer-search(string);
+    callback viewer-select-search-hit(int);
     callback viewer-highlight-hit(int, float, float, float, float);
     callback viewer-add-comment(string);
     callback viewer-delete-comment(int, int);
@@ -397,6 +413,10 @@ export component MainWindow inherits Window {
                     root.cancel-password();
                     return accept;
                 }
+                if root.page-manager-open {
+                    root.page-manager-open = false;
+                    return accept;
+                }
                 if root.shortcuts-modal-open {
                     root.shortcuts-modal-open = false;
                     return accept;
@@ -492,8 +512,11 @@ export component MainWindow inherits Window {
                     has-doc: root.doc-open;
                     doc-name: root.doc-name;
                     collapsed: root.sidebar-collapsed;
+                    open-docs: root.open-docs;
                     workspaces: root.workspaces;
                     select-tab(t) => { root.active-tab = t; }
+                    select-open-doc(idx) => { root.select-open-doc(idx); }
+                    close-open-doc(idx) => { root.close-open-doc(idx); }
                     toggle-collapse => { root.toggle-sidebar(); }
                     open-file => { root.open-file-dialog(); }
                     new-note => { root.new-note(); }
@@ -530,6 +553,7 @@ export component MainWindow inherits Window {
                     if root.active-tab == 1: ViewerView {
                         width: parent.width;
                         height: parent.height;
+                        open-docs: root.open-docs;
                         doc-open: root.doc-open;
                         doc-name: root.doc-name;
                         doc-kind: root.doc-kind;
@@ -563,6 +587,7 @@ export component MainWindow inherits Window {
                         outline: root.outline;
                         comments: root.comments;
                         search-hits: root.search-hits;
+                        active-hit-idx: root.active-hit-idx;
                         search-query <=> root.search-query;
                         new-comment-text <=> root.new-comment-text;
                         word-insert-text <=> root.word-insert-text;
@@ -575,6 +600,8 @@ export component MainWindow inherits Window {
                         formula-text <=> root.formula-text;
                         selected-cell-ref: root.selected-cell-ref;
                         back-to-desk => { root.active-tab = 0; }
+                        select-open-doc(idx) => { root.select-open-doc(idx); }
+                        close-open-doc(idx) => { root.close-open-doc(idx); }
                         toggle-fullscreen => { root.toggle-fullscreen(); }
                         prev-page => { root.viewer-prev-page(); }
                         next-page => { root.viewer-next-page(); }
@@ -598,7 +625,7 @@ export component MainWindow inherits Window {
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }
-                        delete-page => { root.viewer-delete-page(); }
+                        open-page-manager => { root.viewer-open-page-manager(); }
                         undo => { root.viewer-undo(); }
                         redo => { root.viewer-redo(); }
                         save => { root.viewer-save(); }
@@ -608,6 +635,7 @@ export component MainWindow inherits Window {
                         export-pdf => { root.viewer-export-pdf(); }
                         copy-page-text => { root.viewer-copy-text(); }
                         run-search(q) => { root.viewer-search(q); }
+                        select-search-hit(idx) => { root.viewer-select-search-hit(idx); }
                         highlight-hit(p, x0, y0, x1, y1) => { root.viewer-highlight-hit(p, x0, y0, x1, y1); }
                         add-comment(t) => { root.viewer-add-comment(t); }
                         delete-comment(p, i) => { root.viewer-delete-comment(p, i); }
@@ -769,12 +797,10 @@ export component MainWindow inherits Window {
                                         letter-spacing: 1.1px;
                                         color: Candy.sky;
                                     }
-                                    ShortcutRow { label: "Scroll up / down"; keys: "↑ / ↓"; }
-                                    ShortcutRow { label: "Previous / next page (or pan horizontally)"; keys: "← / →"; }
-                                    ShortcutRow { label: "Scroll or step page"; keys: "PageUp / PageDown"; }
-                                    ShortcutRow { label: "Scroll down / up"; keys: "Space / Shift+Space"; }
-                                    ShortcutRow { label: "Jump to first / last page"; keys: "Home / End"; }
-                                    ShortcutRow { label: "Toggle Vertical / Horizontal mode"; keys: "Ctrl+M"; }
+                                    ShortcutRow { label: "Scroll or step between pages"; keys: "↑ ↓ ← →"; }
+                                    ShortcutRow { label: "Jump one viewport / page"; keys: "PgUp / PgDn / Space"; }
+                                    ShortcutRow { label: "First / last page"; keys: "Home / End"; }
+                                    ShortcutRow { label: "Toggle Vertical / Horizontal layout"; keys: "Ctrl+M"; }
                                 }
 
                                 Rectangle { height: 1px; background: Theme.line; }
@@ -789,12 +815,12 @@ export component MainWindow inherits Window {
                                         letter-spacing: 1.1px;
                                         color: Candy.grape;
                                     }
-                                    ShortcutRow { label: "Zoom centered on cursor (40%–500%)"; keys: "Ctrl+Scroll"; }
-                                    ShortcutRow { label: "Zoom in / out / reset"; keys: "Ctrl+= / Ctrl+- / Ctrl+0"; }
-                                    ShortcutRow { label: "Toggle fullscreen reading mode"; keys: "F11"; }
-                                    ShortcutRow { label: "Toggle collapsible sidebar"; keys: "Ctrl+B"; }
+                                    ShortcutRow { label: "Zoom at cursor (40%–500%)"; keys: "Ctrl+Scroll"; }
+                                    ShortcutRow { label: "Zoom in / out / reset"; keys: "Ctrl+= / - / 0"; }
+                                    ShortcutRow { label: "Fullscreen reading mode"; keys: "F11"; }
+                                    ShortcutRow { label: "Toggle sidebar"; keys: "Ctrl+B"; }
                                     ShortcutRow { label: "Close modal / exit fullscreen"; keys: "Esc"; }
-                                    ShortcutRow { label: "Show this shortcuts reference"; keys: "? / Ctrl+/"; }
+                                    ShortcutRow { label: "Shortcuts reference"; keys: "? / Ctrl+/"; }
                                 }
 
                                 Rectangle { height: 1px; background: Theme.line; }
@@ -809,12 +835,228 @@ export component MainWindow inherits Window {
                                         letter-spacing: 1.1px;
                                         color: Candy.mint;
                                     }
-                                    ShortcutRow { label: "Open document"; keys: "Ctrl+O"; }
-                                    ShortcutRow { label: "Save document"; keys: "Ctrl+S"; }
+                                    ShortcutRow { label: "Open / save"; keys: "Ctrl+O / Ctrl+S"; }
                                     ShortcutRow { label: "Find in document"; keys: "Ctrl+F"; }
                                     ShortcutRow { label: "Undo / redo"; keys: "Ctrl+Z / Ctrl+Shift+Z"; }
-                                    ShortcutRow { label: "New note"; keys: "Ctrl+N"; }
+                                    ShortcutRow { label: "New sticky note"; keys: "Ctrl+N"; }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Multi-Page Delete / Page Manager Modal
+            if root.page-manager-open: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #0B0E1899;
+
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { root.page-manager-open = false; }
+                }
+
+                Rectangle {
+                    width: Math.min(680px, parent.width - 64px);
+                    height: Math.min(540px, parent.height - 84px);
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 24px;
+                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    border-width: 1px;
+                    border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #00000070;
+                    drop-shadow-offset-y: 12px;
+                    clip: true;
+
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                    }
+
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 12px;
+
+                        // Header
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: "Manage / Delete Pages";
+                                    font-family: Theme.font-sans;
+                                    font-size: 18px;
+                                    font-weight: 700;
+                                    color: Theme.ink;
+                                }
+                                Text {
+                                    text: root.page-manager-selected-count + " of " + root.page-count + " page(s) selected · keep at least 1 page";
+                                    font-family: Theme.font-sans;
+                                    font-size: 12px;
+                                    color: Theme.ink-soft;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                CandyPill {
+                                    pill-height: 28px;
+                                    label: "Select All";
+                                    filled: false;
+                                    clicked => { root.page-manager-select-all(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                CandyPill {
+                                    pill-height: 28px;
+                                    label: "Clear";
+                                    filled: false;
+                                    clicked => { root.page-manager-clear(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 30px;
+                                    icon: Icons.x;
+                                    icon-tint: Theme.ink-soft;
+                                    clicked => { root.page-manager-open = false; }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        // Scrollable page grid with tick (✓) checkboxes
+                        pm-flick := Flickable {
+                            vertical-stretch: 1;
+                            content-width: self.width;
+                            content-height: self.pm-rows * 124px + 12px;
+
+                            property <int> pm-cols: 4;
+                            property <int> pm-rows: Math.ceil(root.page-manager-items.length / self.pm-cols);
+
+                            pm-grid := Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: pm-flick.pm-rows * 124px;
+                                property <length> gap: 10px;
+                                property <length> card-h: 114px;
+                                property <length> card-w: (self.width - (pm-flick.pm-cols - 1) * self.gap) / pm-flick.pm-cols;
+
+                                for pg[idx] in root.page-manager-items: Rectangle {
+                                    property <int> grid-row: Math.floor(idx / pm-flick.pm-cols);
+                                    property <int> grid-col: Math.mod(idx, pm-flick.pm-cols);
+                                    x: self.grid-col * (pm-grid.card-w + pm-grid.gap);
+                                    y: self.grid-row * (pm-grid.card-h + pm-grid.gap);
+                                    width: pm-grid.card-w;
+                                    height: pm-grid.card-h;
+                                    border-radius: 12px;
+                                    background: pg.selected
+                                        ? Candy.tomato.with-alpha(Theme.dark ? 0.24 : 0.12)
+                                        : (pm-card-t.has-hover ? Theme.glass-hover : Theme.input-bg);
+                                    border-width: pg.selected ? 1.5px : 1px;
+                                    border-color: pg.selected ? Candy.tomato : Theme.rim;
+                                    clip: true;
+
+                                    if pg.has-thumb: Image {
+                                        x: 8px;
+                                        y: 8px;
+                                        width: parent.width - 16px;
+                                        height: parent.height - 34px;
+                                        source: pg.thumb;
+                                        image-fit: contain;
+                                    }
+
+                                    if !pg.has-thumb: Rectangle {
+                                        x: (parent.width - 48px) / 2;
+                                        y: 16px;
+                                        width: 48px;
+                                        height: 60px;
+                                        border-radius: 6px;
+                                        background: Theme.dark ? #FFFFFF14 : #FFFFFF;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+                                        Text {
+                                            text: pg.label;
+                                            font-family: Theme.font-mono;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: Theme.ink-soft;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    // Universal tick (✓) checkbox in top-right corner
+                                    Rectangle {
+                                        x: parent.width - 26px;
+                                        y: 6px;
+                                        width: 20px;
+                                        height: 20px;
+                                        border-radius: 6px;
+                                        background: pg.selected ? Candy.tomato : (Theme.dark ? #FFFFFF18 : #17203312);
+                                        border-width: 1px;
+                                        border-color: pg.selected ? Candy.tomato : (Theme.dark ? #FFFFFF33 : #17203324);
+                                        Icon {
+                                            data: Icons.check;
+                                            icon-size: 12px;
+                                            stroke-width: 2.3px;
+                                            tint: pg.selected ? #FFFFFF : Theme.ink-faint.with-alpha(0.6);
+                                            x: 4px;
+                                            y: 4px;
+                                        }
+                                    }
+
+                                    Text {
+                                        y: parent.height - 24px;
+                                        width: parent.width;
+                                        height: 20px;
+                                        text: "Page " + pg.label;
+                                        font-family: Theme.font-sans;
+                                        font-size: 11.5px;
+                                        font-weight: pg.selected ? 700 : 500;
+                                        color: pg.selected ? Candy.tomato : Theme.ink-soft;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+
+                                    pm-card-t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.page-manager-toggle(pg.index); }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        // Footer
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+
+                            CandyPill {
+                                pill-height: 32px;
+                                label: "Cancel";
+                                filled: false;
+                                clicked => { root.page-manager-open = false; }
+                            }
+                            CandyPill {
+                                pill-height: 32px;
+                                label: root.page-manager-selected-count > 0
+                                    ? ("Delete " + root.page-manager-selected-count + " Page(s)")
+                                    : "Delete Selected";
+                                icon: Icons.trash;
+                                tint: Candy.tomato;
+                                disabled: root.page-manager-selected-count == 0 || root.page-manager-selected-count >= root.page-count;
+                                clicked => { root.page-manager-delete-selected(); }
                             }
                         }
                     }

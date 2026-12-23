@@ -64,6 +64,8 @@ pub enum WorkerJob {
     PickSaveDocument {
         title: String,
         suggested_name: String,
+        preferred_folder: Option<PathBuf>,
+        extension: Option<String>,
         doc_id: u64,
         kind: DocumentKind,
         export_format: Option<String>,
@@ -186,6 +188,8 @@ impl WorkerPool {
                         WorkerJob::PickSaveDocument {
                             title,
                             suggested_name,
+                            preferred_folder,
+                            extension,
                             doc_id,
                             kind,
                             export_format,
@@ -193,7 +197,12 @@ impl WorkerPool {
                             let cb = on_event.clone();
                             let eng = engine.clone();
                             thread::spawn(move || {
-                                if let Some(path) = portal::save_file_dialog(&title, &suggested_name) {
+                                if let Some(path) = portal::save_file_dialog(
+                                    &title,
+                                    &suggested_name,
+                                    preferred_folder,
+                                    extension.as_deref(),
+                                ) {
                                     let p = path.to_string_lossy().into_owned();
                                     match export_format {
                                         Some(fmt) => run_export(&eng, doc_id, kind, &fmt, &p, &cb),
@@ -395,6 +404,19 @@ impl WorkerPool {
     }
 }
 
+fn format_fs_error(path: &str, err: &str) -> String {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("permission denied") || lower.contains("os error 13") || lower.contains("read-only") {
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| path.to_string());
+        format!("Cannot write to {dir} (read-only or permission denied). Choose another folder via Save As.")
+    } else {
+        err.to_string()
+    }
+}
+
 fn run_save(
     engine: &Arc<EngineBridge>,
     doc_id: u64,
@@ -417,7 +439,7 @@ fn run_save(
             message: format!("Saved {}", file_name(path)),
         }),
         Err(e) => on_event(WorkerEvent::Error {
-            message: format!("Save failed: {e}"),
+            message: format!("Save failed: {}", format_fs_error(path, &e.to_string())),
         }),
     }
 }
@@ -430,14 +452,27 @@ fn run_export(
     out_path: &str,
     on_event: &Arc<impl Fn(WorkerEvent) + Send + Sync + 'static>,
 ) {
+    let write_text_file = |content: String| -> Result<(), MobileError> {
+        let p = std::path::Path::new(out_path);
+        if p.is_dir() {
+            return Err(MobileError::Command("Selected path is a folder, not a file".into()));
+        }
+        if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(p, content).map_err(|e| MobileError::Command(e.to_string()))
+    };
+
     let res = match kind {
         DocumentKind::Pdf => match format {
-            "md" | "markdown" => engine
-                .export_highlights(doc_id, true, true)
-                .and_then(|s| std::fs::write(out_path, s).map_err(|e| MobileError::Command(e.to_string()))),
-            "txt" => engine
-                .export_pdf_text(doc_id, None)
-                .and_then(|s| std::fs::write(out_path, s).map_err(|e| MobileError::Command(e.to_string()))),
+            "md" | "markdown" => engine.export_highlights(doc_id, true, true).and_then(|s| {
+                if s.trim().is_empty() {
+                    write_text_file("# Highlights & Notes\n\nNo highlights or annotations yet.\n".into())
+                } else {
+                    write_text_file(s)
+                }
+            }),
+            "txt" => engine.export_pdf_text(doc_id, None).and_then(write_text_file),
             _ => engine.save_pdf(doc_id, Some(out_path)).map(|_| ()),
         },
         _ => engine.export_office(doc_id, format, out_path),
@@ -448,7 +483,7 @@ fn run_export(
             message: format!("Exported {}", file_name(out_path)),
         }),
         Err(e) => on_event(WorkerEvent::Error {
-            message: format!("Export failed: {e}"),
+            message: format!("Export failed: {}", format_fs_error(out_path, &e.to_string())),
         }),
     }
 }

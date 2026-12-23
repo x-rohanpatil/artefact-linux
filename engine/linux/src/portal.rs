@@ -106,18 +106,98 @@ pub fn open_folder_dialog() -> Option<PathBuf> {
     })
 }
 
-/// Open a native save-file dialog with a suggested filename.
-pub fn save_file_dialog(title: &str, suggested_name: &str) -> Option<PathBuf> {
+/// Pick a writable default folder for Save/Export dialogs.
+fn default_save_folder(preferred: Option<&std::path::Path>) -> Option<PathBuf> {
+    if let Some(dir) = preferred.filter(|p| p.is_dir()) {
+        if is_dir_writable(dir) {
+            return Some(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
+        }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let docs = home.join("Documents");
+    if docs.is_dir() && is_dir_writable(&docs) {
+        return Some(docs);
+    }
+    if home.is_dir() && is_dir_writable(&home) {
+        return Some(home);
+    }
+    None
+}
+
+fn is_dir_writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(format!(".artefact-write-probe-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Ensure a saved filename carries the requested extension when the user omits one.
+pub fn ensure_extension(mut path: PathBuf, required_ext: Option<&str>) -> PathBuf {
+    let Some(ext) = required_ext.map(|e| e.trim_start_matches('.')).filter(|e| !e.is_empty()) else {
+        return path;
+    };
+    let has_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| !e.is_empty());
+    if !has_ext {
+        let mut name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        name.push(".");
+        name.push(ext);
+        path.set_file_name(name);
+    }
+    path
+}
+
+/// Open a native save-file dialog with a suggested filename, writable default folder, and filter.
+pub fn save_file_dialog(
+    title: &str,
+    suggested_name: &str,
+    preferred_folder: Option<PathBuf>,
+    extension: Option<&str>,
+) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
-        let req = SaveFileRequest::default()
-            .title(title)
-            .accept_label("Save")
-            .current_name(suggested_name)
-            .send()
-            .await
-            .ok()?;
+        let make_req = || {
+            let mut req = SaveFileRequest::default()
+                .title(title)
+                .accept_label("Save")
+                .current_name(suggested_name);
+            if let Some(ext) = extension.map(|e| e.trim_start_matches('.')).filter(|e| !e.is_empty()) {
+                let label = match ext {
+                    "md" => "Markdown (*.md)",
+                    "txt" => "Plain Text (*.txt)",
+                    "pdf" => "PDF Document (*.pdf)",
+                    "docx" => "Word Document (*.docx)",
+                    "xlsx" => "Spreadsheet (*.xlsx)",
+                    _ => "Document",
+                };
+                req = req
+                    .filter(FileFilter::new(label).glob(&format!("*.{ext}")))
+                    .filter(FileFilter::new("All Files").glob("*"));
+            }
+            req
+        };
+
+        let builder = match default_save_folder(preferred_folder.as_deref()) {
+            Some(folder) => make_req().current_folder(folder).unwrap_or_else(|_| make_req()),
+            None => make_req(),
+        };
+
+        let req = builder.send().await.ok()?;
         let response = req.response().ok()?;
         let uri = response.uris().first()?;
-        file_uri_to_path(uri)
+        let raw_path = file_uri_to_path(uri)?;
+        Some(ensure_extension(raw_path, extension))
     })
 }

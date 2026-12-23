@@ -157,8 +157,8 @@ impl EngineBridge {
         )
     }
 
-    pub fn delete_page(&self, doc: u64, page_1based: u32) -> Result<String, MobileError> {
-        self.execute("page_delete", json!({ "doc": doc, "pages": [page_1based] }))
+    pub fn delete_pages(&self, doc: u64, pages_1based: &[u32]) -> Result<String, MobileError> {
+        self.execute("page_delete", json!({ "doc": doc, "pages": pages_1based }))
     }
 
     pub fn duplicate_page(&self, doc: u64, page_1based: u32) -> Result<String, MobileError> {
@@ -224,7 +224,29 @@ impl EngineBridge {
         if let Some(p) = page_1based {
             args["pages"] = json!([p]);
         }
-        self.execute("text_extract", args)
+        let raw = self.execute("text_extract", args)?;
+        // Parse structured JSON output from `text_extract` into clean readable plain text
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(pages) = val.get("pages").and_then(|p| p.as_array()) {
+                let mut out = String::new();
+                for (i, entry) in pages.iter().enumerate() {
+                    let page_num = entry
+                        .get("page")
+                        .and_then(|n| n.as_u64())
+                        .unwrap_or((i + 1) as u64);
+                    let txt = entry.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                    if pages.len() > 1 {
+                        if !out.is_empty() {
+                            out.push_str("\n\n");
+                        }
+                        out.push_str(&format!("--- Page {page_num} ---\n"));
+                    }
+                    out.push_str(txt.trim_end());
+                }
+                return Ok(out);
+            }
+        }
+        Ok(raw)
     }
 
     pub fn set_metadata(&self, doc: u64, key: &str, value: &str) -> Result<String, MobileError> {

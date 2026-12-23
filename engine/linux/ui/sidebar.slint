@@ -10,6 +10,93 @@ export struct WorkspaceRow {
     path: string,
 }
 
+export struct OpenDocTabRow {
+    index: int,
+    name: string,
+    kind: string,
+    dirty: bool,
+    active: bool,
+}
+
+component OpenDocItem inherits Rectangle {
+    in property <OpenDocTabRow> doc;
+    in property <bool> collapsed: false;
+    callback select(int);
+    callback close(int);
+
+    height: 36px;
+    border-radius: Theme.radius-md;
+    background: doc.active
+        ? (Theme.dark ? Candy.sky.with-alpha(0.24) : #FFFFFFCC)
+        : (row-touch.has-hover ? Theme.glass-hover : transparent);
+    border-width: doc.active ? 1px : 0px;
+    border-color: doc.active ? (Theme.dark ? Candy.sky.with-alpha(0.45) : Theme.rim) : transparent;
+    animate background { duration: 120ms; }
+
+    row-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.select(root.doc.index); }
+
+        HorizontalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: collapsed ? 0px : 11px;
+            padding-right: collapsed ? 0px : 4px;
+            spacing: 8px;
+            alignment: collapsed ? center : start;
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    data: Icons.file-text;
+                    icon-size: 16px;
+                    tint: root.doc.active ? Candy.tomato : Theme.ink-soft;
+                }
+            }
+
+            if !collapsed: Text {
+                text: root.doc.name + (root.doc.dirty ? " •" : "");
+                font-family: Theme.font-sans;
+                font-size: 12.8px;
+                font-weight: root.doc.active ? 600 : 500;
+                color: root.doc.active ? Theme.ink : Theme.ink-soft;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+
+            if !collapsed: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: close-touch.has-hover ? Candy.tomato : transparent;
+                    animate background { duration: 110ms; }
+
+                    Icon {
+                        data: Icons.x;
+                        icon-size: 12px;
+                        tint: close-touch.has-hover
+                            ? #FFFFFF
+                            : ((root.doc.active || row-touch.has-hover) ? Theme.ink-soft : Theme.ink-faint);
+                        x: 5px;
+                        y: 5px;
+                    }
+
+                    close-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.close(root.doc.index); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component NavItem inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -121,9 +208,12 @@ export component Sidebar inherits Rectangle {
     in property <bool> has-doc: false;
     in property <string> doc-name: "";
     in property <bool> collapsed: false;
+    in property <[OpenDocTabRow]> open-docs;
     in property <[WorkspaceRow]> workspaces;
 
     callback select-tab(int);
+    callback select-open-doc(int);
+    callback close-open-doc(int);
     callback toggle-collapse();
     callback open-file();
     callback new-note();
@@ -260,15 +350,6 @@ export component Sidebar inherits Rectangle {
             clicked => { root.select-tab(0); }
         }
 
-        if root.has-doc: NavItem {
-            icon: Icons.file-text;
-            label: root.doc-name;
-            active: root.active-tab == 1;
-            collapsed: root.collapsed;
-            accent: Candy.tomato;
-            clicked => { root.select-tab(1); }
-        }
-
         NavItem {
             icon: Icons.notebook;
             label: "Notes & Lists";
@@ -285,6 +366,30 @@ export component Sidebar inherits Rectangle {
             collapsed: root.collapsed;
             accent: Candy.tangerine;
             clicked => { root.select-tab(3); }
+        }
+
+        // Open Documents list (multiple docs stay open at once with explicit Close button)
+        if root.open-docs.length > 0: VerticalLayout {
+            padding-top: 12px;
+            spacing: 3px;
+
+            if !collapsed: Text {
+                text: "OPEN (" + root.open-docs.length + ")";
+                font-family: Theme.font-sans;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 1.1px;
+                color: Theme.ink-faint;
+            }
+
+            if !collapsed: Rectangle { height: 2px; }
+
+            for d in root.open-docs: OpenDocItem {
+                doc: d;
+                collapsed: root.collapsed;
+                select(idx) => { root.select-open-doc(idx); }
+                close(idx) => { root.close-open-doc(idx); }
+            }
         }
 
         // Quick Create section

@@ -3,6 +3,23 @@
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill, IconBtn, KindBadge, SearchBox, DeskChip } from "components.slint";
+import { OpenDocTabRow } from "sidebar.slint";
+
+export struct HighlightRect {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    is-active: bool,
+}
+
+export struct PageManagerItem {
+    index: int,
+    label: string,
+    selected: bool,
+    has-thumb: bool,
+    thumb: image,
+}
 
 export struct OutlineRow {
     title: string,
@@ -59,9 +76,13 @@ export struct PageSliceData {
     has-image: bool,
     image: image,
     label: string,
+    highlights: [HighlightRect],
 }
 
 export component ViewerView inherits VerticalLayout {
+    // Open document tabs
+    in property <[OpenDocTabRow]> open-docs;
+
     // Doc metadata
     in property <bool> doc-open: false;
     in property <string> doc-name: "";
@@ -102,6 +123,7 @@ export component ViewerView inherits VerticalLayout {
     in property <[OutlineRow]> outline;
     in property <[CommentRow]> comments;
     in property <[SearchHitRow]> search-hits;
+    in property <int> active-hit-idx: -1;
     in-out property <string> search-query: "";
     in-out property <string> new-comment-text: "";
     in-out property <string> word-insert-text: "";
@@ -118,6 +140,8 @@ export component ViewerView inherits VerticalLayout {
 
     // Callbacks
     callback back-to-desk();
+    callback select-open-doc(int);
+    callback close-open-doc(int);
     callback toggle-fullscreen();
     callback prev-page();
     callback next-page();
@@ -141,7 +165,7 @@ export component ViewerView inherits VerticalLayout {
     callback rotate-cw();
     callback rotate-ccw();
     callback duplicate-page();
-    callback delete-page();
+    callback open-page-manager();
     callback undo();
     callback redo();
     callback save();
@@ -151,6 +175,7 @@ export component ViewerView inherits VerticalLayout {
     callback export-pdf();
     callback copy-page-text();
     callback run-search(string);
+    callback select-search-hit(int);
     callback highlight-hit(int, float, float, float, float);
     callback add-comment(string);
     callback delete-comment(int, int);
@@ -245,7 +270,7 @@ export component ViewerView inherits VerticalLayout {
                 }
                 VerticalLayout {
                     alignment: center;
-                    IconBtn { icon: Icons.trash; danger: true; disabled: root.page-count <= 1; clicked => { root.delete-page(); } }
+                    IconBtn { icon: Icons.trash; danger: true; disabled: root.page-count <= 1; clicked => { root.open-page-manager(); } }
                 }
             }
 
@@ -325,6 +350,89 @@ export component ViewerView inherits VerticalLayout {
                     icon: root.is-fullscreen ? Icons.minimize : Icons.maximize;
                     active: root.is-fullscreen;
                     clicked => { root.toggle-fullscreen(); }
+                }
+            }
+        }
+    }
+
+    // Compact Multi-Document Tab Strip (shown when 2+ documents are open)
+    if root.open-docs.length > 1 && !root.is-fullscreen: Rectangle {
+        height: 36px;
+        background: Theme.glass-strong;
+        Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-width: tabs-row.preferred-width + 16px;
+            content-height: parent.height;
+
+            tabs-row := HorizontalLayout {
+                x: 0px;
+                y: 0px;
+                height: parent.height;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: start;
+
+                for dt in root.open-docs: Rectangle {
+                    height: 26px;
+                    y: 5px;
+                    border-radius: 8px;
+                    background: dt.active
+                        ? (Theme.dark ? #FFFFFF1F : #FFFFFF)
+                        : (tab-touch.has-hover ? Theme.glass-hover : transparent);
+                    border-width: 1px;
+                    border-color: dt.active
+                        ? (Theme.dark ? #FFFFFF33 : #1720331A)
+                        : transparent;
+                    animate background { duration: 110ms; }
+
+                    tab-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => { root.select-open-doc(dt.index); }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            Text {
+                                text: dt.name + (dt.dirty ? " •" : "");
+                                font-family: Theme.font-sans;
+                                font-size: 12px;
+                                font-weight: dt.active ? 600 : 500;
+                                color: dt.active ? Theme.ink : Theme.ink-soft;
+                                vertical-alignment: center;
+                                max-width: 210px;
+                                overflow: elide;
+                            }
+
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                y: 4px;
+                                border-radius: 9px;
+                                background: tclose.has-hover ? Candy.tomato : transparent;
+                                animate background { duration: 100ms; }
+                                Icon {
+                                    data: Icons.x;
+                                    icon-size: 10.5px;
+                                    tint: tclose.has-hover ? #FFFFFF : Theme.ink-faint;
+                                    x: 3.75px;
+                                    y: 3.75px;
+                                }
+                                tclose := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.close-open-doc(dt.index); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -457,9 +565,34 @@ export component ViewerView inherits VerticalLayout {
 
                 HorizontalLayout {
                     spacing: 4px;
-                    DeskChip { label: "Outline"; selected: root.left-tab == 0; clicked => { root.left-tab = 0; } }
-                    DeskChip { label: "Notes"; selected: root.left-tab == 1; clicked => { root.left-tab = 1; } }
-                    DeskChip { label: "Find"; selected: root.left-tab == 2; clicked => { root.left-tab = 2; } }
+                    for tab-def in [
+                        { label: "Outline", id: 0 },
+                        { label: "Notes", id: 1 },
+                        { label: "Find", id: 2 },
+                    ]: Rectangle {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        border-radius: Theme.radius-pill;
+                        background: root.left-tab == tab-def.id
+                            ? Theme.pill-active-bg
+                            : (lt-touch.has-hover ? Theme.glass-hover : Theme.glass);
+                        border-width: 1px;
+                        border-color: root.left-tab == tab-def.id ? Theme.pill-active-border : Theme.rim;
+                        animate background { duration: 120ms; }
+                        Text {
+                            text: tab-def.label;
+                            font-family: Theme.font-sans;
+                            font-size: 12px;
+                            font-weight: root.left-tab == tab-def.id ? 600 : 500;
+                            color: root.left-tab == tab-def.id ? Theme.pill-active-ink : Theme.ink-soft;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        lt-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.left-tab = tab-def.id; }
+                        }
+                    }
                 }
 
                 Rectangle { height: 1px; background: Theme.line; }
@@ -467,17 +600,38 @@ export component ViewerView inherits VerticalLayout {
                 // Outline tab
                 if root.left-tab == 0: Flickable {
                     vertical-stretch: 1;
-                    content-height: ol.preferred-height + 16px;
+                    content-width: self.width;
+                    content-height: Math.max(self.height, ol.preferred-height + 16px);
                     ol := VerticalLayout {
+                        x: 0px;
+                        y: 0px;
                         width: parent.width;
                         spacing: 3px;
 
-                        if root.outline.length == 0: Text {
-                            text: "No bookmarks in this document.";
-                            font-family: Theme.font-sans;
-                            font-size: 12.5px;
-                            color: Theme.ink-faint;
-                            wrap: word-wrap;
+                        if root.outline.length == 0: VerticalLayout {
+                            padding-top: 40px;
+                            spacing: 8px;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                Icon { data: Icons.bookmark; icon-size: 24px; tint: Theme.ink-faint; }
+                            }
+                            Text {
+                                text: "No outline embedded";
+                                font-family: Theme.font-sans;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.ink-soft;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "This document has no table of contents or bookmarks.";
+                                font-family: Theme.font-sans;
+                                font-size: 11.5px;
+                                color: Theme.ink-faint;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
                         }
 
                         for entry in root.outline: Rectangle {
@@ -592,16 +746,38 @@ export component ViewerView inherits VerticalLayout {
 
                     Flickable {
                         vertical-stretch: 1;
-                        content-height: clist.preferred-height + 16px;
+                        content-width: self.width;
+                        content-height: Math.max(self.height, clist.preferred-height + 16px);
                         clist := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
                             width: parent.width;
                             spacing: 8px;
 
-                            if root.comments.length == 0: Text {
-                                text: "No annotations yet.";
-                                font-family: Theme.font-sans;
-                                font-size: 12.5px;
-                                color: Theme.ink-faint;
+                            if root.comments.length == 0: VerticalLayout {
+                                padding-top: 32px;
+                                spacing: 8px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Icon { data: Icons.comment; icon-size: 24px; tint: Theme.ink-faint; }
+                                }
+                                Text {
+                                    text: "No notes or annotations";
+                                    font-family: Theme.font-sans;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "Add a sticky note above or highlight text from Find.";
+                                    font-family: Theme.font-sans;
+                                    font-size: 11.5px;
+                                    color: Theme.ink-faint;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
                             }
 
                             for cm in root.comments: Rectangle {
@@ -673,16 +849,40 @@ export component ViewerView inherits VerticalLayout {
 
                     Flickable {
                         vertical-stretch: 1;
-                        content-height: sres.preferred-height + 16px;
+                        content-width: self.width;
+                        content-height: Math.max(self.height, sres.preferred-height + 16px);
                         sres := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
                             width: parent.width;
                             spacing: 6px;
 
-                            for hit in root.search-hits: Rectangle {
+                            if root.search-hits.length == 0: VerticalLayout {
+                                padding-top: 32px;
+                                spacing: 8px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Icon { data: Icons.search; icon-size: 22px; tint: Theme.ink-faint; }
+                                }
+                                Text {
+                                    text: root.search-query == "" ? "Search this document" : "No matches found";
+                                    font-family: Theme.font-sans;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    color: Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                }
+                            }
+
+                            for hit[hidx] in root.search-hits: Rectangle {
+                                property <bool> is-active: hidx == root.active-hit-idx;
                                 border-radius: 10px;
-                                background: st.has-hover ? Theme.glass-hover : Theme.input-bg;
+                                background: is-active
+                                    ? Candy.lemon.with-alpha(Theme.dark ? 0.24 : 0.28)
+                                    : (st.has-hover ? Theme.glass-hover : Theme.input-bg);
                                 border-width: 1px;
-                                border-color: Theme.rim;
+                                border-color: is-active ? Candy.tangerine : Theme.rim;
 
                                 VerticalLayout {
                                     padding: 9px;
@@ -693,7 +893,7 @@ export component ViewerView inherits VerticalLayout {
                                             font-family: Theme.font-sans;
                                             font-size: 11px;
                                             font-weight: 700;
-                                            color: Candy.sky;
+                                            color: is-active ? (Theme.dark ? Candy.lemon : #9A5B00) : Candy.sky;
                                             horizontal-stretch: 1;
                                         }
                                         if root.doc-kind-id == 0: IconBtn {
@@ -716,7 +916,7 @@ export component ViewerView inherits VerticalLayout {
                                     y: 26px;
                                     height: parent.height - 26px;
                                     mouse-cursor: pointer;
-                                    clicked => { root.goto-page(hit.page); }
+                                    clicked => { root.select-search-hit(hidx); }
                                 }
                             }
                         }
@@ -776,6 +976,18 @@ export component ViewerView inherits VerticalLayout {
                             source: p.image;
                             image-fit: fill;
                             image-rendering: smooth;
+                        }
+
+                        // Live search match highlight overlays
+                        for hl in p.highlights: Rectangle {
+                            x: hl.x;
+                            y: hl.y;
+                            width: hl.width;
+                            height: hl.height;
+                            border-radius: 3px;
+                            background: hl.is-active ? #FF9F0A70 : #FFE04A60;
+                            border-width: hl.is-active ? 1.5px : 0px;
+                            border-color: #D97706;
                         }
 
                         if !p.has-image: Text {
@@ -1124,7 +1336,7 @@ export component ViewerView inherits VerticalLayout {
                                     danger: true;
                                     disabled: root.page-count <= 1;
                                     icon-tint: Candy.tomato;
-                                    clicked => { root.delete-page(); root.reveal-pill(); }
+                                    clicked => { root.open-page-manager(); root.reveal-pill(); }
                                 }
                             }
                         }
@@ -1483,10 +1695,11 @@ export component ViewerView inherits VerticalLayout {
             }
         }
 
-        // Right collapsible Inspector panel (Metadata, Export, Extracted Page Text)
+        // Right collapsible Inspector panel (Metadata, Export, Extracted Page Text + Copy)
         if root.right-panel-open && !root.is-fullscreen: Rectangle {
-            width: 280px;
+            width: 284px;
             background: Theme.frost;
+            clip: true;
 
             Rectangle {
                 x: 0;
@@ -1496,19 +1709,37 @@ export component ViewerView inherits VerticalLayout {
             }
 
             Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
                 content-height: insp.preferred-height + 24px;
+
                 insp := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
                     width: parent.width;
                     padding: 16px;
                     spacing: 14px;
 
-                    Text {
-                        text: "DOCUMENT INFO";
-                        font-family: Theme.font-sans;
-                        font-size: 10.5px;
-                        font-weight: 700;
-                        letter-spacing: 1.1px;
-                        color: Theme.ink-faint;
+                    HorizontalLayout {
+                        Text {
+                            text: "DOCUMENT INFO";
+                            font-family: Theme.font-sans;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            letter-spacing: 1.1px;
+                            color: Theme.ink-faint;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        IconBtn {
+                            btn-size: 24px;
+                            icon: Icons.x;
+                            icon-tint: Theme.ink-soft;
+                            clicked => { root.right-panel-open = false; }
+                        }
                     }
 
                     VerticalLayout {
@@ -1543,13 +1774,51 @@ export component ViewerView inherits VerticalLayout {
                     if root.doc-kind-id != 3: VerticalLayout {
                         spacing: 6px;
                         Rectangle { height: 1px; background: Theme.line; }
-                        Text {
-                            text: "PAGE TEXT";
-                            font-family: Theme.font-sans;
-                            font-size: 10.5px;
-                            font-weight: 700;
-                            letter-spacing: 1.1px;
-                            color: Theme.ink-faint;
+                        HorizontalLayout {
+                            Text {
+                                text: "PAGE TEXT";
+                                font-family: Theme.font-sans;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                letter-spacing: 1.1px;
+                                color: Theme.ink-faint;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 7px;
+                                background: copy-pt.has-hover ? Theme.glass-hover : Theme.input-bg;
+                                border-width: 1px;
+                                border-color: Theme.rim;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 8px;
+                                    spacing: 4px;
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon {
+                                            data: Icons.copy;
+                                            icon-size: 12px;
+                                            tint: root.page-text != "" ? Theme.ink-soft : Theme.ink-faint;
+                                        }
+                                    }
+                                    Text {
+                                        text: "Copy";
+                                        font-family: Theme.font-sans;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        color: root.page-text != "" ? Theme.ink-soft : Theme.ink-faint;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                copy-pt := TouchArea {
+                                    enabled: root.page-text != "";
+                                    mouse-cursor: root.page-text != "" ? pointer : default;
+                                    clicked => { root.copy-page-text(); }
+                                }
+                            }
                         }
                         Rectangle {
                             border-radius: 10px;

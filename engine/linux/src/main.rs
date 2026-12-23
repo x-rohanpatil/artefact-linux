@@ -13,14 +13,14 @@ mod storage;
 mod worker;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use artefact::{DocumentInfo, DocumentKind, PageInfo, SheetInfo};
+use artefact::{DocumentInfo, DocumentKind, OutlineEntry, CommentInfo, PageInfo, SearchHit, SheetInfo};
 use chrono::Datelike;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
@@ -52,15 +52,48 @@ use crate::worker::{WorkerEvent, WorkerJob, WorkerPool};
 
 slint::include_modules!();
 
+/// Independent open-document session state so multiple files stay open with their own
+/// scroll position, zoom, page, view mode, search hits, and sheet selection.
+struct OpenDocTab {
+    info: DocumentInfo,
+    path: String,
+    pages: Vec<PageInfo>,
+    outline: Vec<OutlineEntry>,
+    comments: Vec<CommentInfo>,
+    sheets: Vec<SheetInfo>,
+    active_sheet: u32,
+    selected_row: u32,
+    selected_col: u32,
+    current_page: u32,
+    zoom_pct: i32,
+    zoom_f: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+    view_mode: i32,
+    search_query: String,
+    search_hits: Vec<SearchHit>,
+    active_hit_idx: i32,
+    last_page_text: String,
+    last_slide_notes: String,
+}
+
 struct AppState {
     paths: AppPaths,
     settings: AppSettings,
     library: LibraryData,
     thumbs: HashMap<String, Image>,
+    open_docs: Vec<OpenDocTab>,
+    active_doc_idx: Option<usize>,
     active_doc: Option<DocumentInfo>,
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
     doc_pages: Vec<PageInfo>,
+    doc_outline: Vec<OutlineEntry>,
+    doc_comments: Vec<CommentInfo>,
+    search_query: String,
+    search_hits: Vec<SearchHit>,
+    active_hit_idx: i32,
+    page_manager_selected: HashSet<u32>,
     layout: DocLayout,
     page_cache: PageCache,
     view_mode: i32, // 0=Vertical Continuous, 1=Horizontal Strip
@@ -562,6 +595,206 @@ fn sync_inspector(ui: &MainWindow, state: &AppState) {
     }
 }
 
+fn sync_open_docs(ui: &MainWindow, state: &AppState) {
+    let rows: Vec<OpenDocTabRow> = state
+        .open_docs
+        .iter()
+        .enumerate()
+        .map(|(i, tab)| OpenDocTabRow {
+            index: i as i32,
+            name: tab.info.name.clone().into(),
+            kind: file_kind_badge(&tab.info.name).into(),
+            dirty: tab.info.dirty,
+            active: state.active_doc_idx == Some(i),
+        })
+        .collect();
+    ui.set_open_docs(ModelRc::new(VecModel::from(rows)));
+}
+
+fn save_active_doc_snapshot(ui: &MainWindow, state: &mut AppState) {
+    let Some(idx) = state.active_doc_idx else {
+        return;
+    };
+    let Some(tab) = state.open_docs.get_mut(idx) else {
+        return;
+    };
+    if let Some(info) = state.active_doc.clone() {
+        tab.info = info;
+    }
+    if let Some(path) = state.active_doc_path.clone() {
+        tab.path = path;
+    }
+    tab.pages = state.doc_pages.clone();
+    tab.outline = state.doc_outline.clone();
+    tab.comments = state.doc_comments.clone();
+    tab.sheets = state.sheets.clone();
+    tab.active_sheet = state.active_sheet;
+    tab.selected_row = state.selected_row;
+    tab.selected_col = state.selected_col;
+    tab.current_page = state.current_page;
+    tab.zoom_pct = state.zoom_pct;
+    tab.zoom_f = state.zoom_f;
+    tab.scroll_x = ui.get_doc_content_x();
+    tab.scroll_y = ui.get_doc_content_y();
+    tab.view_mode = state.view_mode;
+    tab.search_query = state.search_query.clone();
+    tab.search_hits = state.search_hits.clone();
+    tab.active_hit_idx = state.active_hit_idx;
+    tab.last_page_text = state.last_page_text.clone();
+    tab.last_slide_notes = ui.get_slide_notes().to_string();
+}
+
+fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
+    hits.iter()
+        .map(|h| {
+            let r = &h.rects;
+            SearchHitRow {
+                page: h.range.page as i32,
+                context: h.context.clone().into(),
+                x0: r.first().copied().unwrap_or(0.0),
+                y0: r.get(1).copied().unwrap_or(0.0),
+                x1: r.get(2).copied().unwrap_or(0.0),
+                y1: r.get(3).copied().unwrap_or(0.0),
+            }
+        })
+        .collect()
+}
+
+fn activate_doc_tab(
+    ui: &MainWindow,
+    state: &mut AppState,
+    idx: usize,
+    worker: &WorkerPool,
+    req_counter: &AtomicU64,
+) {
+    if idx >= state.open_docs.len() {
+        return;
+    }
+    state.settle_render_timer.stop();
+    state.scroll_active = false;
+    state.scroll_timer.stop();
+    state.active_doc_idx = Some(idx);
+    state.last_visible_key = None;
+
+    let tab_info = state.open_docs[idx].info.clone();
+    let tab_path = state.open_docs[idx].path.clone();
+    let tab_pages = state.open_docs[idx].pages.clone();
+    let tab_outline = state.open_docs[idx].outline.clone();
+    let tab_comments = state.open_docs[idx].comments.clone();
+    let tab_sheets = state.open_docs[idx].sheets.clone();
+    let tab_active_sheet = state.open_docs[idx].active_sheet;
+    let tab_sel_row = state.open_docs[idx].selected_row;
+    let tab_sel_col = state.open_docs[idx].selected_col;
+    let tab_page = state.open_docs[idx].current_page;
+    let tab_zoom_pct = state.open_docs[idx].zoom_pct;
+    let tab_zoom_f = state.open_docs[idx].zoom_f;
+    let tab_sx = state.open_docs[idx].scroll_x;
+    let tab_sy = state.open_docs[idx].scroll_y;
+    let tab_vm = state.open_docs[idx].view_mode;
+    let tab_sq = state.open_docs[idx].search_query.clone();
+    let tab_hits = state.open_docs[idx].search_hits.clone();
+    let tab_active_hit = state.open_docs[idx].active_hit_idx;
+    let tab_text = state.open_docs[idx].last_page_text.clone();
+    let tab_notes = state.open_docs[idx].last_slide_notes.clone();
+
+    state.active_doc = Some(tab_info.clone());
+    state.active_doc_path = Some(tab_path);
+    state.doc_pages = tab_pages;
+    state.doc_outline = tab_outline.clone();
+    state.doc_comments = tab_comments.clone();
+    state.sheets = tab_sheets.clone();
+    state.active_sheet = tab_active_sheet;
+    state.selected_row = tab_sel_row;
+    state.selected_col = tab_sel_col;
+    state.current_page = tab_page;
+    state.zoom_pct = tab_zoom_pct;
+    state.zoom_f = tab_zoom_f;
+    state.view_mode = tab_vm;
+    state.search_query = tab_sq.clone();
+    state.search_hits = tab_hits.clone();
+    state.active_hit_idx = tab_active_hit;
+    state.last_page_text = tab_text.clone();
+
+    sync_doc_meta(ui, &tab_info);
+    sync_outline_and_comments(ui, &tab_outline, &tab_comments);
+    sync_open_docs(ui, state);
+
+    ui.set_view_mode(tab_vm);
+    ui.set_zoom_pct(tab_zoom_pct);
+    ui.set_current_page(tab_page as i32);
+    ui.set_search_query(tab_sq.into());
+    ui.set_search_hits(ModelRc::new(VecModel::from(search_hit_rows(&tab_hits))));
+    ui.set_active_hit_idx(tab_active_hit);
+    ui.set_page_text(tab_text.into());
+    ui.set_slide_notes(tab_notes.into());
+    ui.set_active_tab(1);
+
+    let sheet_tabs: Vec<SheetTabRow> = tab_sheets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| SheetTabRow {
+            index: i as i32,
+            name: s.name.clone().into(),
+        })
+        .collect();
+    ui.set_sheet_tabs(ModelRc::new(VecModel::from(sheet_tabs)));
+    ui.set_active_sheet(tab_active_sheet as i32);
+
+    recompute_layout(ui, state);
+    set_scroll_instant(ui, state, tab_sx, tab_sy);
+    sync_visible_slices(ui, state, true);
+    reveal_pill(ui, state);
+    dispatch_visible_renders(ui, state, worker, req_counter);
+}
+
+fn sync_page_manager(ui: &MainWindow, state: &mut AppState) {
+    let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) else {
+        ui.set_page_manager_items(ModelRc::new(VecModel::from(Vec::<PageManagerItem>::new())));
+        ui.set_page_manager_selected_count(0);
+        return;
+    };
+    let mut selected_count = 0i32;
+    let items: Vec<PageManagerItem> = state
+        .doc_pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let idx = i as u32;
+            let selected = state.page_manager_selected.contains(&idx);
+            if selected {
+                selected_count += 1;
+            }
+            let thumb = state.page_cache.best_image(doc_id, idx, 100);
+            PageManagerItem {
+                index: i as i32,
+                label: p.label.clone().into(),
+                selected,
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+            }
+        })
+        .collect();
+    ui.set_page_manager_items(ModelRc::new(VecModel::from(items)));
+    ui.set_page_manager_selected_count(selected_count);
+}
+
+fn doc_preferred_folder(state: &AppState) -> Option<PathBuf> {
+    state
+        .active_doc_path
+        .as_deref()
+        .and_then(|p| std::path::Path::new(p).parent())
+        .filter(|d| d.is_dir())
+        .map(|d| d.to_path_buf())
+}
+
+fn doc_stem(name: &str) -> String {
+    std::path::Path::new(name)
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| name.to_string())
+}
+
 fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
     ui.set_doc_open(true);
     ui.set_doc_name(info.name.clone().into());
@@ -697,12 +930,35 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
         .iter()
         .filter_map(|&idx| {
             let r = state.layout.pages.get(idx as usize)?;
+            let page_info = state.doc_pages.get(idx as usize);
             let img = state.page_cache.best_image(doc_id, idx, target_bucket);
-            let label = state
-                .doc_pages
-                .get(idx as usize)
+            let label = page_info
                 .map(|p| p.label.clone())
                 .unwrap_or_else(|| (idx + 1).to_string());
+            // Compute pixel-accurate canvas highlight rectangles for search hits on this page
+            let pw = page_info.map(|p| p.width.max(1.0)).unwrap_or(612.0);
+            let ph = page_info.map(|p| p.height.max(1.0)).unwrap_or(792.0);
+            let sx = r.w / pw;
+            let sy = r.h / ph;
+            let mut highlights = Vec::new();
+            for (hidx, hit) in state.search_hits.iter().enumerate() {
+                if hit.range.page != idx {
+                    continue;
+                }
+                let is_active = hidx as i32 == state.active_hit_idx;
+                for chunk in hit.rects.chunks_exact(4) {
+                    let (x0, y0, x1, y1) = (chunk[0], chunk[1], chunk[2], chunk[3]);
+                    if x1 > x0 && y1 > y0 {
+                        highlights.push(HighlightRect {
+                            x: x0 * sx,
+                            y: y0 * sy,
+                            width: ((x1 - x0) * sx).max(3.0),
+                            height: ((y1 - y0) * sy).max(3.0),
+                            is_active,
+                        });
+                    }
+                }
+            }
             Some(PageSliceData {
                 index: idx as i32,
                 x: r.x,
@@ -712,6 +968,7 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                 has_image: img.is_some(),
                 image: img.unwrap_or_default(),
                 label: label.into(),
+                highlights: ModelRc::new(VecModel::from(highlights)),
             })
         })
         .collect();
@@ -988,7 +1245,12 @@ fn handle_worker_event(
         WorkerEvent::DialogPickedFile(path) => {
             if let Ok(abs) = std::fs::canonicalize(&path).or_else(|_| Ok::<PathBuf, ()>(path)) {
                 let p = abs.to_string_lossy().into_owned();
-                worker.send(WorkerJob::OpenFile { path: p, password: None });
+                if let Some(existing_idx) = st.open_docs.iter().position(|t| t.path == p) {
+                    save_active_doc_snapshot(&ui, &mut st);
+                    activate_doc_tab(&ui, &mut st, existing_idx, worker, req_counter);
+                } else {
+                    worker.send(WorkerJob::OpenFile { path: p, password: None });
+                }
             }
         }
         WorkerEvent::DialogPickedFolder(path) => {
@@ -1037,51 +1299,40 @@ fn handle_worker_event(
                     max_side: 320,
                 });
             }
-            st.active_doc_path = Some(path);
-            st.doc_pages = info.pages.clone();
-            st.current_page = 0;
-            st.zoom_pct = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
-            st.zoom_f = st.zoom_pct as f32;
-            st.settle_render_timer.stop();
-            st.scroll_active = false;
-            st.scroll_timer.stop();
-            st.scroll_target_x = 0.0;
-            st.scroll_target_y = 0.0;
-            st.scroll_last_x = 0.0;
-            st.scroll_last_y = 0.0;
-            st.last_visible_key = None;
-            st.active_sheet = 0;
-            st.sheets = sheets.clone();
-            st.active_doc = Some(info.clone());
-
-            sync_doc_meta(&ui, &info);
-            sync_outline_and_comments(&ui, &outline, &comments);
+            // Snapshot currently active document before switching to the new tab
+            save_active_doc_snapshot(&ui, &mut st);
             sync_dashboard(&ui, &st);
-            ui.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
-            ui.set_search_query("".into());
-            ui.set_active_tab(1);
-            ui.set_zoom_pct(st.zoom_pct);
-            ui.set_current_page(0);
-            ui.set_page_text("".into());
-            ui.set_slide_notes("".into());
-            st.last_page_text.clear();
 
-            let sheet_tabs: Vec<SheetTabRow> = sheets
-                .iter()
-                .enumerate()
-                .map(|(i, s)| SheetTabRow {
-                    index: i as i32,
-                    name: s.name.clone().into(),
-                })
-                .collect();
-            ui.set_sheet_tabs(ModelRc::new(VecModel::from(sheet_tabs)));
-            ui.set_active_sheet(0);
-
-            recompute_layout(&ui, &mut st);
-            set_scroll_instant(&ui, &mut st, 0.0, 0.0);
-            sync_visible_slices(&ui, &mut st, true);
-            reveal_pill(&ui, &mut st);
-            dispatch_visible_renders(&ui, &mut st, worker, req_counter);
+            let default_zoom = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
+            let default_vm = if st.settings.reader_horizontal { 1 } else { 0 };
+            let new_idx = if let Some(pos) = st.open_docs.iter().position(|t| !path.is_empty() && t.path == path) {
+                pos
+            } else {
+                st.open_docs.push(OpenDocTab {
+                    info: info.clone(),
+                    path,
+                    pages: info.pages.clone(),
+                    outline,
+                    comments,
+                    sheets,
+                    active_sheet: 0,
+                    selected_row: 0,
+                    selected_col: 0,
+                    current_page: 0,
+                    zoom_pct: default_zoom,
+                    zoom_f: default_zoom as f32,
+                    scroll_x: 0.0,
+                    scroll_y: 0.0,
+                    view_mode: default_vm,
+                    search_query: String::new(),
+                    search_hits: Vec::new(),
+                    active_hit_idx: -1,
+                    last_page_text: String::new(),
+                    last_slide_notes: String::new(),
+                });
+                st.open_docs.len() - 1
+            };
+            activate_doc_tab(&ui, &mut st, new_idx, worker, req_counter);
         }
         WorkerEvent::PageRendered {
             doc_id,
@@ -1189,40 +1440,51 @@ fn handle_worker_event(
                 ui.set_formula_text(val.into());
             }
         }
-        WorkerEvent::SearchFinished { doc_id, query: _, hits } => {
+        WorkerEvent::SearchFinished { doc_id, query, hits } => {
+            if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                tab.search_query = query;
+                tab.search_hits = hits.clone();
+                tab.active_hit_idx = if hits.is_empty() { -1 } else { 0 };
+            }
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
-            let rows: Vec<SearchHitRow> = hits
-                .into_iter()
-                .map(|h| {
-                    let r = h.rects;
-                    SearchHitRow {
-                        page: h.range.page as i32,
-                        context: h.context.into(),
-                        x0: r.first().copied().unwrap_or(0.0),
-                        y0: r.get(1).copied().unwrap_or(0.0),
-                        x1: r.get(2).copied().unwrap_or(0.0),
-                        y1: r.get(3).copied().unwrap_or(0.0),
-                    }
-                })
-                .collect();
-            ui.set_search_hits(ModelRc::new(VecModel::from(rows)));
+            let active_idx = if hits.is_empty() { -1 } else { 0 };
+            st.search_hits = hits.clone();
+            st.active_hit_idx = active_idx;
+            ui.set_search_hits(ModelRc::new(VecModel::from(search_hit_rows(&hits))));
+            ui.set_active_hit_idx(active_idx);
+            sync_visible_slices(&ui, &mut st, true);
+            if let Some(first) = hits.first() {
+                if let Some((tx, ty)) = target_scroll_for_page(&st, first.range.page) {
+                    set_scroll_instant(&ui, &mut st, tx, ty);
+                    dispatch_visible_renders(&ui, &mut st, worker, req_counter);
+                }
+            }
         }
         WorkerEvent::DocRefreshed {
             info,
             outline,
             comments,
         } => {
+            if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == info.id) {
+                tab.info = info.clone();
+                tab.pages = info.pages.clone();
+                tab.outline = outline.clone();
+                tab.comments = comments.clone();
+            }
             if st.active_doc.as_ref().map(|d| d.id) == Some(info.id) {
                 st.page_cache.clear_doc(info.id);
                 st.doc_pages = info.pages.clone();
+                st.doc_outline = outline.clone();
+                st.doc_comments = comments.clone();
                 if !st.doc_pages.is_empty() && st.current_page >= st.doc_pages.len() as u32 {
                     st.current_page = st.doc_pages.len() as u32 - 1;
                 }
                 sync_doc_meta(&ui, &info);
                 sync_outline_and_comments(&ui, &outline, &comments);
                 st.active_doc = Some(info);
+                sync_open_docs(&ui, &st);
                 recompute_layout(&ui, &mut st);
                 sync_visible_slices(&ui, &mut st, true);
                 dispatch_visible_renders(&ui, &mut st, worker, req_counter);
@@ -1235,9 +1497,16 @@ fn handle_worker_event(
         } => {
             show_toast(&ui, &mut st, message, false);
             if let Ok(info) = engine.document(doc_id) {
-                sync_doc_meta(&ui, &info);
-                st.active_doc = Some(info);
-                st.active_doc_path = Some(path);
+                if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                    tab.info = info.clone();
+                    tab.path = path.clone();
+                }
+                if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
+                    sync_doc_meta(&ui, &info);
+                    st.active_doc = Some(info);
+                    st.active_doc_path = Some(path);
+                }
+                sync_open_docs(&ui, &st);
             }
         }
         WorkerEvent::Exported { message, .. } => {
@@ -1285,10 +1554,18 @@ fn main() -> Result<(), slint::PlatformError> {
         settings,
         library,
         thumbs: HashMap::new(),
+        open_docs: Vec::new(),
+        active_doc_idx: None,
         active_doc: None,
         active_doc_path: None,
         pending_password_path: None,
         doc_pages: Vec::new(),
+        doc_outline: Vec::new(),
+        doc_comments: Vec::new(),
+        search_query: String::new(),
+        search_hits: Vec::new(),
+        active_hit_idx: -1,
+        page_manager_selected: HashSet::new(),
         layout: DocLayout::default(),
         page_cache: PageCache::default(),
         view_mode: initial_view_mode,
@@ -1409,12 +1686,103 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
+        let st = state.clone();
         let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
         ui.on_open_file_path(move |p| {
-            w.send(WorkerJob::OpenFile {
-                path: p.to_string(),
-                password: None,
-            });
+            let target = p.to_string();
+            let existing = st.borrow().open_docs.iter().position(|t| t.path == target);
+            if let Some(idx) = existing {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    save_active_doc_snapshot(&u, &mut s);
+                    activate_doc_tab(&u, &mut s, idx, &w, &rc);
+                }
+            } else {
+                w.send(WorkerJob::OpenFile {
+                    path: target,
+                    password: None,
+                });
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_select_open_doc(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let i = idx.max(0) as usize;
+            let mut s = st.borrow_mut();
+            if i >= s.open_docs.len() {
+                return;
+            }
+            if s.active_doc_idx != Some(i) {
+                save_active_doc_snapshot(&u, &mut s);
+                activate_doc_tab(&u, &mut s, i, &w, &rc);
+            } else {
+                u.set_active_tab(1);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_close_open_doc(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let i = idx.max(0) as usize;
+            let mut s = st.borrow_mut();
+            if i >= s.open_docs.len() {
+                return;
+            }
+            let closed = s.open_docs.remove(i);
+            let _ = eng.close(closed.info.id, true);
+            s.page_cache.clear_doc(closed.info.id);
+            u.set_page_manager_open(false);
+
+            if s.open_docs.is_empty() {
+                s.active_doc_idx = None;
+                s.active_doc = None;
+                s.active_doc_path = None;
+                s.doc_pages.clear();
+                s.doc_outline.clear();
+                s.doc_comments.clear();
+                s.search_hits.clear();
+                s.search_query.clear();
+                s.active_hit_idx = -1;
+                s.last_visible_key = None;
+                u.set_doc_open(false);
+                u.set_doc_name("".into());
+                u.set_visible_pages(ModelRc::new(VecModel::from(Vec::<PageSliceData>::new())));
+                u.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
+                u.set_outline(ModelRc::new(VecModel::from(Vec::<OutlineRow>::new())));
+                u.set_comments(ModelRc::new(VecModel::from(Vec::<CommentRow>::new())));
+                sync_open_docs(&u, &s);
+                if u.get_active_tab() == 1 {
+                    u.set_active_tab(0);
+                }
+            } else {
+                let prev_active = s.active_doc_idx.unwrap_or(0);
+                let next_active = if i == prev_active {
+                    i.min(s.open_docs.len() - 1)
+                } else if i < prev_active {
+                    prev_active - 1
+                } else {
+                    prev_active
+                };
+                s.active_doc_idx = Some(next_active);
+                if i == prev_active {
+                    activate_doc_tab(&u, &mut s, next_active, &w, &rc);
+                } else {
+                    sync_open_docs(&u, &s);
+                }
+            }
+            show_toast(&u, &mut s, format!("Closed {}", closed.info.name), false);
         });
     }
     {
@@ -3050,34 +3418,92 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_open_page_manager(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.doc_pages.len() <= 1 {
+                show_toast(&u, &mut s, "Cannot delete the only page", true);
+                return;
+            }
+            s.page_manager_selected.clear();
+            sync_page_manager(&u, &mut s);
+            u.set_page_manager_open(true);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_toggle(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            if idx < 0 {
+                return;
+            }
+            let p = idx as u32;
+            let mut s = st.borrow_mut();
+            if !s.page_manager_selected.remove(&p) {
+                s.page_manager_selected.insert(p);
+            }
+            sync_page_manager(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_select_all(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.page_manager_selected = (0..s.doc_pages.len() as u32).collect();
+            sync_page_manager(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_clear(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.page_manager_selected.clear();
+            sync_page_manager(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
-        ui.on_viewer_delete_page(move || {
-            let (doc_id, p) = {
+        ui.on_page_manager_delete_selected(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let (doc_id, pages_1based, count) = {
                 let mut s = st.borrow_mut();
-                let Some((doc_id, page_count)) =
-                    s.active_doc.as_ref().map(|d| (d.id, d.pages.len() as u32))
-                else {
+                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let total = s.doc_pages.len();
+                let sel_count = s.page_manager_selected.len();
+                if sel_count == 0 {
                     return;
-                };
-                let p = s.current_page + 1;
-                if s.current_page > 0 && s.current_page + 1 >= page_count {
-                    s.current_page -= 1;
                 }
-                (doc_id, p)
+                if sel_count >= total {
+                    show_toast(&u, &mut s, "Keep at least 1 page in the document", true);
+                    return;
+                }
+                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
+                pages.sort_unstable();
+                s.page_manager_selected.clear();
+                (doc_id, pages, sel_count)
             };
-            match eng.delete_page(doc_id, p) {
+            match eng.delete_pages(doc_id, &pages_1based) {
                 Ok(_) => {
+                    u.set_page_manager_open(false);
                     rf();
-                    if let Some(u) = ui_w.upgrade() {
-                        show_toast(&u, &mut st.borrow_mut(), "Page deleted", false);
-                    }
+                    show_toast(
+                        &u,
+                        &mut st.borrow_mut(),
+                        format!("Deleted {count} page(s)"),
+                        false,
+                    );
                 }
                 Err(e) => {
-                    if let Some(u) = ui_w.upgrade() {
-                        show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
-                    }
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
                 }
             }
         });
@@ -3118,9 +3544,15 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(d) = s.active_doc.as_ref() else { return };
             let path = s.active_doc_path.clone().unwrap_or_default();
             if path.is_empty() {
+                let ext = std::path::Path::new(&d.name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_string());
                 w.send(WorkerJob::PickSaveDocument {
                     title: "Save Document".into(),
                     suggested_name: d.name.clone(),
+                    preferred_folder: doc_preferred_folder(&s),
+                    extension: ext,
                     doc_id: d.id,
                     kind: d.kind,
                     export_format: None,
@@ -3141,9 +3573,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_save_as(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
+            let ext = std::path::Path::new(&d.name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_string());
             w.send(WorkerJob::PickSaveDocument {
                 title: "Save Copy As".into(),
                 suggested_name: d.name.clone(),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: ext,
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: None,
@@ -3156,9 +3594,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_export_highlights(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
+            let stem = doc_stem(&d.name);
             w.send(WorkerJob::PickSaveDocument {
                 title: "Export Highlights as Markdown".into(),
-                suggested_name: format!("{}-highlights.md", d.name),
+                suggested_name: format!("{stem}_highlights.md"),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: Some("md".into()),
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: Some("md".into()),
@@ -3171,9 +3612,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_export_text(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
+            let stem = doc_stem(&d.name);
             w.send(WorkerJob::PickSaveDocument {
                 title: "Export Extracted Text".into(),
-                suggested_name: format!("{}.txt", d.name),
+                suggested_name: format!("{stem}.txt"),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: Some("txt".into()),
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: Some("txt".into()),
@@ -3186,13 +3630,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_export_pdf(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
-            let stem = std::path::Path::new(&d.name)
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| d.name.clone());
+            let stem = doc_stem(&d.name);
             w.send(WorkerJob::PickSaveDocument {
                 title: "Export as PDF".into(),
                 suggested_name: format!("{stem}.pdf"),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: Some("pdf".into()),
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: Some("pdf".into()),
@@ -3222,11 +3665,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_search(move |q| {
-            let s = st.borrow();
-            let Some(d) = s.active_doc.as_ref() else { return };
+            let mut s = st.borrow_mut();
+            let Some(d) = s.active_doc.clone() else { return };
+            s.search_query = q.to_string();
             if q.trim().is_empty() {
+                s.search_hits.clear();
+                s.active_hit_idx = -1;
+                if let Some(idx) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(idx) {
+                        tab.search_query.clear();
+                        tab.search_hits.clear();
+                        tab.active_hit_idx = -1;
+                    }
+                }
                 if let Some(u) = ui_w.upgrade() {
                     u.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
+                    u.set_active_hit_idx(-1);
+                    sync_visible_slices(&u, &mut s, true);
                 }
                 return;
             }
@@ -3236,6 +3691,31 @@ fn main() -> Result<(), slint::PlatformError> {
                 query: q.to_string(),
                 case_sensitive: false,
             });
+        });
+    }
+    {
+        let st = state.clone();
+        let go = smooth_goto_page.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_select_search_hit(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target_page = {
+                let mut s = st.borrow_mut();
+                if idx < 0 || idx as usize >= s.search_hits.len() {
+                    return;
+                }
+                s.active_hit_idx = idx;
+                if let Some(ti) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(ti) {
+                        tab.active_hit_idx = idx;
+                    }
+                }
+                let p = s.search_hits[idx as usize].range.page;
+                u.set_active_hit_idx(idx);
+                sync_visible_slices(&u, &mut s, true);
+                p
+            };
+            go(target_page);
         });
     }
     {
