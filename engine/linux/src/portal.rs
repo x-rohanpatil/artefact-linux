@@ -26,53 +26,63 @@ fn file_uri_to_path(uri: &ashpd::Uri) -> Option<PathBuf> {
     String::from_utf8(out).ok().map(PathBuf::from)
 }
 
-/// Open a native file picker for documents (PDF, Office, Markdown, Images).
-pub fn open_document_dialog() -> Option<PathBuf> {
+/// Open a native file picker for documents (PDF, Office, Markdown, Images),
+/// optionally starting inside `current_folder`.
+pub fn open_document_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
-        let doc_filter = FileFilter::new("Documents (PDF, Office, Markdown)")
-            .glob("*.pdf")
-            .glob("*.docx")
-            .glob("*.doc")
-            .glob("*.odt")
-            .glob("*.rtf")
-            .glob("*.pptx")
-            .glob("*.ppt")
-            .glob("*.xlsx")
-            .glob("*.xlsb")
-            .glob("*.xls")
-            .glob("*.ods")
-            .glob("*.csv")
-            .glob("*.tsv")
-            .glob("*.md")
-            .glob("*.txt");
-        let pdf_filter = FileFilter::new("PDF Documents").glob("*.pdf");
-        let office_filter = FileFilter::new("Office Documents")
-            .glob("*.docx")
-            .glob("*.pptx")
-            .glob("*.xlsx")
-            .glob("*.odt")
-            .glob("*.ods")
-            .glob("*.csv");
-        let img_filter = FileFilter::new("Images")
-            .glob("*.png")
-            .glob("*.jpg")
-            .glob("*.jpeg")
-            .glob("*.webp")
-            .glob("*.tiff");
-        let all_filter = FileFilter::new("All Files").glob("*");
+        let make_req = || {
+            let doc_filter = FileFilter::new("Documents (PDF, Office, Markdown)")
+                .glob("*.pdf")
+                .glob("*.docx")
+                .glob("*.doc")
+                .glob("*.odt")
+                .glob("*.rtf")
+                .glob("*.pptx")
+                .glob("*.ppt")
+                .glob("*.xlsx")
+                .glob("*.xlsb")
+                .glob("*.xls")
+                .glob("*.ods")
+                .glob("*.csv")
+                .glob("*.tsv")
+                .glob("*.md")
+                .glob("*.txt");
+            let pdf_filter = FileFilter::new("PDF Documents").glob("*.pdf");
+            let office_filter = FileFilter::new("Office Documents")
+                .glob("*.docx")
+                .glob("*.pptx")
+                .glob("*.xlsx")
+                .glob("*.odt")
+                .glob("*.ods")
+                .glob("*.csv");
+            let img_filter = FileFilter::new("Images")
+                .glob("*.png")
+                .glob("*.jpg")
+                .glob("*.jpeg")
+                .glob("*.webp")
+                .glob("*.tiff");
+            let all_filter = FileFilter::new("All Files").glob("*");
 
-        let req = OpenFileRequest::default()
-            .title("Open Document")
-            .accept_label("Open")
-            .multiple(false)
-            .filter(doc_filter)
-            .filter(pdf_filter)
-            .filter(office_filter)
-            .filter(img_filter)
-            .filter(all_filter)
-            .send()
-            .await
-            .ok()?;
+            OpenFileRequest::default()
+                .title("Open Document")
+                .accept_label("Open")
+                .multiple(false)
+                .filter(doc_filter)
+                .filter(pdf_filter)
+                .filter(office_filter)
+                .filter(img_filter)
+                .filter(all_filter)
+        };
+
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+
+        let req = builder.send().await.ok()?;
 
         let response = req.response().ok()?;
         let uri = response.uris().first()?;

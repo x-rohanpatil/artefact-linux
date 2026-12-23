@@ -2,7 +2,7 @@
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, CandyPill, DeskChip, KindBadge, SearchBox, IconBtn } from "components.slint";
+import { GlassPanel, DeskChip, KindBadge, SearchBox, IconBtn } from "components.slint";
 
 export struct RecentCardData {
     path: string,
@@ -271,13 +271,10 @@ export component DashboardView inherits Flickable {
 
     callback filter-changed(int);
     callback search-changed(string);
-    callback open-file-dialog();
     callback open-recent(string);
     callback toggle-pin-recent(string);
     callback remove-recent(string);
     callback open-note(string);
-    callback new-note();
-    callback new-checklist();
     callback pin-workspace();
     callback open-tools();
 
@@ -285,16 +282,17 @@ export component DashboardView inherits Flickable {
 
     content := VerticalLayout {
         width: root.width;
-        padding: 32px;
-        spacing: 24px;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 24px;
+        padding-bottom: 32px;
+        spacing: 18px;
 
         // Hero Header
-        HorizontalLayout {
-            spacing: 16px;
-            alignment: start;
+        VerticalLayout {
+            spacing: 10px;
 
             VerticalLayout {
-                horizontal-stretch: 1;
                 spacing: 4px;
 
                 Text {
@@ -310,17 +308,19 @@ export component DashboardView inherits Flickable {
                 }
 
                 Text {
-                    text: "Your local documents, notes, and checklists — zero cloud, pure Rust core.";
+                    text: "Your local documents, notes, and checklists";
                     font-family: Theme.font-sans;
                     font-size: 13.5px;
                     color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
                 }
             }
 
-            VerticalLayout {
+            HorizontalLayout {
                 alignment: center;
+                padding-top: 2px;
                 SearchBox {
-                    width: 260px;
+                    width: Math.min(content.width - 64px, 500px);
+                    height: 40px;
                     placeholder: "Search files & notes...";
                     text <=> root.search-query;
                     edited(q) => { root.search-changed(q); }
@@ -328,21 +328,16 @@ export component DashboardView inherits Flickable {
             }
         }
 
-        // Category filter chips + Quick actions
+        // Category filter chips
         HorizontalLayout {
             spacing: 8px;
+            alignment: start;
 
             DeskChip { label: "All"; selected: root.filter-index == 0; clicked => { root.filter-index = 0; root.filter-changed(0); } }
             DeskChip { label: "PDFs"; selected: root.filter-index == 1; clicked => { root.filter-index = 1; root.filter-changed(1); } }
             DeskChip { label: "Office"; selected: root.filter-index == 2; clicked => { root.filter-index = 2; root.filter-changed(2); } }
             DeskChip { label: "Notes"; selected: root.filter-index == 3; clicked => { root.filter-index = 3; root.filter-changed(3); } }
             DeskChip { label: "Checklists"; selected: root.filter-index == 4; clicked => { root.filter-index = 4; root.filter-changed(4); } }
-
-            Rectangle { horizontal-stretch: 1; }
-
-            CandyPill { label: "Open"; icon: Icons.folder-open; tint: Candy.sky; clicked => { root.open-file-dialog(); } }
-            CandyPill { label: "Note"; icon: Icons.notebook; filled: false; clicked => { root.new-note(); } }
-            CandyPill { label: "List"; icon: Icons.checklist; filled: false; clicked => { root.new-checklist(); } }
         }
 
         // Recent Documents section
@@ -495,7 +490,7 @@ export component ToolsView inherits Flickable {
                 color: Theme.hero;
             }
             Text {
-                text: root.tool-count + " PDF, Office, annotation, signing, and OCR tools built directly into the Rust core.";
+                text: "Edit, annotate, organize, and manage your PDFs, Office files, notes, and checklists.";
                 font-family: Theme.font-sans;
                 font-size: 13.5px;
                 color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
@@ -508,7 +503,7 @@ export component ToolsView inherits Flickable {
             ToolBentoTile {
                 horizontal-stretch: 1;
                 title: "Edit PDF";
-                subtitle: "Rotate, duplicate, reorder, delete pages, and edit content directly.";
+                subtitle: "Rotate, duplicate, reorder, and delete pages, or edit document content.";
                 icon: Icons.edit;
                 top-color: Theme.blush-top;
                 bot-color: Theme.blush-bot;
@@ -519,7 +514,7 @@ export component ToolsView inherits Flickable {
             ToolBentoTile {
                 horizontal-stretch: 1;
                 title: "Annotate";
-                subtitle: "Add sticky comments, highlights, and export your notes to Markdown.";
+                subtitle: "Add sticky comments, highlight search hits, and export notes to Markdown.";
                 icon: Icons.highlighter;
                 top-color: Theme.butter-top;
                 bot-color: Theme.butter-bot;
@@ -530,7 +525,7 @@ export component ToolsView inherits Flickable {
             ToolBentoTile {
                 horizontal-stretch: 1;
                 title: "Office Suite";
-                subtitle: "View & edit Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) natively.";
+                subtitle: "Open, view, and edit Word, Excel, and PowerPoint files.";
                 icon: Icons.table;
                 top-color: Theme.sky-top;
                 bot-color: Theme.sky-bot;
@@ -545,8 +540,8 @@ export component ToolsView inherits Flickable {
             spacing: 14px;
             ToolBentoTile {
                 horizontal-stretch: 1;
-                title: "Protect & Sign";
-                subtitle: "Unlock password PDFs, inspect digital IDs, and manage permissions.";
+                title: "Protect & Unlock";
+                subtitle: "Unlock password-protected PDFs and inspect document permissions.";
                 icon: Icons.lock;
                 top-color: Theme.lavender-top;
                 bot-color: Theme.lavender-bot;
@@ -557,7 +552,7 @@ export component ToolsView inherits Flickable {
             ToolBentoTile {
                 horizontal-stretch: 1;
                 title: "Desk Notes";
-                subtitle: "Write clean Markdown notes with live block preview via pulldown-cmark.";
+                subtitle: "Write clean, distraction-free notes and save them locally.";
                 icon: Icons.notebook;
                 top-color: Theme.sage-top;
                 bot-color: Theme.sage-bot;
@@ -568,7 +563,7 @@ export component ToolsView inherits Flickable {
             ToolBentoTile {
                 horizontal-stretch: 1;
                 title: "Pin Workspace";
-                subtitle: "Keep your project folders one click away in the sidebar.";
+                subtitle: "Keep your favorite project folders one click away in the sidebar.";
                 icon: Icons.folder-plus;
                 top-color: Theme.peach-top;
                 bot-color: Theme.peach-bot;
@@ -584,7 +579,7 @@ export component ToolsView inherits Flickable {
             ToolBentoTile {
                 horizontal-stretch: 1;
                 title: "Export";
-                subtitle: "Convert Office files to PDF, or extract PDF text & highlights.";
+                subtitle: "Export Office files to PDF, or extract PDF text and highlights.";
                 icon: Icons.download;
                 top-color: Theme.orchid-top;
                 bot-color: Theme.orchid-bot;
@@ -595,7 +590,7 @@ export component ToolsView inherits Flickable {
             ToolBentoTile {
                 horizontal-stretch: 1;
                 title: "Checklists";
-                subtitle: "Fast task lists with archive-completed and persistent XDG storage.";
+                subtitle: "Track tasks, mark items complete, and archive finished lists.";
                 icon: Icons.checklist;
                 top-color: Theme.sage-top;
                 bot-color: Theme.sage-bot;

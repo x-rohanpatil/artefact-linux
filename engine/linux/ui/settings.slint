@@ -251,11 +251,18 @@ export component SettingsView inherits Flickable {
                         height: 34px;
                         border-radius: 10px;
                         background: Theme.input-bg;
-                        border-width: 1px;
-                        border-color: Theme.rim;
+                        border-width: author-in.has-focus ? 1.5px : 1px;
+                        border-color: author-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
                         y: 4px;
 
-                        TextInput {
+                        TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: MouseCursor.text;
+                            clicked => { author-in.focus(); }
+                        }
+
+                        author-in := TextInput {
                             x: 10px;
                             width: parent.width - 20px;
                             height: parent.height;

@@ -57,6 +57,64 @@ component NavItem inherits Rectangle {
     }
 }
 
+component WorkspaceItem inherits Rectangle {
+    in property <WorkspaceRow> ws;
+    callback open(string);
+    callback remove(string);
+
+    height: 36px;
+    border-radius: Theme.radius-md;
+    background: row-touch.has-hover ? Theme.glass-hover : transparent;
+    animate background { duration: 130ms; }
+
+    row-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.open(root.ws.path); }
+
+        HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 4px;
+            spacing: 10px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    data: Icons.pin;
+                    icon-size: 16px;
+                    tint: Theme.ink-soft;
+                }
+            }
+
+            Text {
+                text: root.ws.name;
+                font-family: Theme.font-sans;
+                font-size: 13px;
+                font-weight: 500;
+                color: Theme.ink-soft;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    btn-size: 24px;
+                    icon: Icons.x;
+                    danger: true;
+                    icon-tint: row-touch.has-hover ? Candy.tomato : Theme.ink-faint;
+                    opacity: row-touch.has-hover ? 1.0 : 0.45;
+                    animate opacity { duration: 120ms; }
+                    clicked => { root.remove(root.ws.id); }
+                }
+            }
+        }
+    }
+}
+
 export component Sidebar inherits Rectangle {
     // 0=Desk, 1=Viewer, 2=Notes, 3=Tools, 4=Settings
     in property <int> active-tab: 0;
@@ -72,6 +130,7 @@ export component Sidebar inherits Rectangle {
     callback new-checklist();
     callback pin-workspace();
     callback open-workspace(string);
+    callback remove-workspace(string);
     callback toggle-theme();
 
     width: collapsed ? 64px : 232px;
@@ -274,12 +333,10 @@ export component Sidebar inherits Rectangle {
                 }
             }
 
-            for ws in root.workspaces: NavItem {
-                icon: Icons.pin;
-                label: ws.name;
-                collapsed: false;
-                accent: Candy.grape;
-                clicked => { root.open-workspace(ws.path); }
+            for ws in root.workspaces: WorkspaceItem {
+                ws: ws;
+                open(p) => { root.open-workspace(p); }
+                remove(id) => { root.remove-workspace(id); }
             }
         }
 

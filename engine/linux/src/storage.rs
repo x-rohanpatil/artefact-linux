@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::models::{AppSettings, CheckItem, LibraryData, Note};
+use crate::models::{AppSettings, LibraryData, Note, SubTask, TaskItem, TaskList};
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -53,10 +53,12 @@ impl AppPaths {
     }
 
     pub fn load_library(&self) -> LibraryData {
-        match read_json::<LibraryData>(&self.library_file) {
+        let mut lib = match read_json::<LibraryData>(&self.library_file) {
             Some(lib) => lib,
             None => seed_welcome_library(),
-        }
+        };
+        ensure_default_lists(&mut lib);
+        lib
     }
 
     pub fn save_library(&self, library: &LibraryData) -> Result<(), String> {
@@ -88,25 +90,71 @@ fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), 
     })
 }
 
-/// First-run welcome cards mirroring the Android desk's initial warmth.
+fn ensure_default_lists(lib: &mut LibraryData) {
+    if lib.task_lists.is_empty() {
+        lib.task_lists = vec![
+            TaskList::new("Personal", 0), // Sky
+            TaskList::new("Work", 4),     // Grape
+            TaskList::new("Study", 3),    // Mint
+        ];
+    }
+    if lib.tags.is_empty() {
+        lib.tags = vec!["Priority".into(), "Reading".into(), "Ideas".into()];
+    }
+}
+
+/// First-run welcome notes, sticky wall cards, lists, and tasks.
 fn seed_welcome_library() -> LibraryData {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let tomorrow = (chrono::Local::now() + chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let personal = TaskList::new("Personal", 0);
+    let work = TaskList::new("Work", 4);
+    let study = TaskList::new("Study", 3);
+
+    let mut t1 = TaskItem::new("Open a PDF and try Ctrl+scroll zoom", personal.id.clone(), today.clone());
+    t1.description = "Zoom smoothly up to 500% anchored right under the cursor.".into();
+    t1.tags = vec!["Reading".into()];
+    t1.subtasks = vec![
+        SubTask::new("Try Vertical Continuous mode"),
+        SubTask::new("Switch to Horizontal with Ctrl+M"),
+    ];
+
+    let mut t2 = TaskItem::new("Pin your Downloads or project folder", work.id.clone(), today);
+    t2.tags = vec!["Priority".into()];
+
+    let mut t3 = TaskItem::new("Summarize key highlights into a note", study.id.clone(), tomorrow);
+    t3.description = "Press Ctrl+F inside a document to find and highlight passages.".into();
+    t3.tags = vec!["Reading".into(), "Ideas".into()];
+
     let welcome = Note::new_text(
         "Welcome to Artefact",
-        "# Your quiet desktop desk\n\nOpen **PDF**, **Word** (.docx/.doc/.odt/.rtf), **PowerPoint** (.pptx/.ppt), **Excel** (.xlsx/.xlsb/.ods/.csv), or **Markdown** files directly with the native Rust core.\n\n- Press `Ctrl+O` to open a document\n- Press `Ctrl+F` to search inside any page\n- Press `Ctrl+S` to save edits\n- Press `Ctrl+Z` / `Ctrl+Shift+Z` to undo/redo\n\n> Everything runs locally on your machine with zero cloud or FFI overhead.",
+        "Keep your reading notes, meeting outlines, and quick thoughts together in one local workspace.\n\nShortcuts to remember:\n- Ctrl+O to open a document\n- Ctrl+F to find inside any page\n- Ctrl+S to save your notes or edits\n- Ctrl+M to switch vertical and horizontal reading modes\n- F11 for fullscreen reading",
     );
-    let checklist = Note::new_list(
-        "Quick start",
-        vec![
-            CheckItem::new("Open a PDF with Ctrl+O"),
-            CheckItem::new("Try highlighting or adding a comment"),
-            CheckItem::new("Explore Office files (.docx, .xlsx, .pptx)"),
-            CheckItem::new("Switch Light / Dark Aurora in Settings"),
-        ],
+    let s1 = Note::new_sticky(
+        "Reading list",
+        "Finish chapter 3 and highlight key quotes for weekend review.",
+        1, // Butter
+    );
+    let s2 = Note::new_sticky(
+        "Ideas",
+        "Organize lecture PDFs by semester in pinned sidebar folders.",
+        4, // Sky
+    );
+    let s3 = Note::new_sticky(
+        "Reminders",
+        "Switch between Light and Dark themes in Settings whenever the room dims.",
+        3, // Sage
     );
     LibraryData {
         recents: Vec::new(),
         workspaces: Vec::new(),
-        notes: vec![welcome, checklist],
+        notes: vec![welcome, s1, s2, s3],
         folders: Vec::new(),
+        tasks: vec![t1, t2, t3],
+        task_lists: vec![personal, work, study],
+        tags: vec!["Priority".into(), "Reading".into(), "Ideas".into()],
     }
 }

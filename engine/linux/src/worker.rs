@@ -57,7 +57,9 @@ pub enum WorkerJob {
         format: String,
         out_path: String,
     },
-    PickOpenDocument,
+    PickOpenDocument {
+        current_folder: Option<PathBuf>,
+    },
     PickFolder,
     PickSaveDocument {
         title: String,
@@ -165,10 +167,10 @@ impl WorkerPool {
                 while let Ok(job) = rx.recv() {
                     match job {
                         WorkerJob::Shutdown => break,
-                        WorkerJob::PickOpenDocument => {
+                        WorkerJob::PickOpenDocument { current_folder } => {
                             let cb = on_event.clone();
                             thread::spawn(move || {
-                                if let Some(path) = portal::open_document_dialog() {
+                                if let Some(path) = portal::open_document_dialog(current_folder) {
                                     cb(WorkerEvent::DialogPickedFile(path));
                                 }
                             });
