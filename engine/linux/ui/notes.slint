@@ -781,7 +781,6 @@ export component NotesView inherits HorizontalLayout {
             // Center Header
             HorizontalLayout {
                 spacing: 10px;
-                alignment: start;
 
                 Text {
                     text: root.view-title;
@@ -986,68 +985,72 @@ export component NotesView inherits HorizontalLayout {
             if root.view-mode == 3: wall-flick := Flickable {
                 vertical-stretch: 1;
                 content-width: self.width;
-                content-height: wall-col.preferred-height + 16px;
+                content-height: Math.max(self.height, self.wall-rows * 184px + 12px);
 
                 property <length> approx-wall-w: root.width - 260px - (root.inspector-kind != 0 ? 320px : 0px);
                 property <int> wall-cols: Math.max(1, Math.min(4, Math.floor((self.approx-wall-w + 12px) / 215px)));
                 property <int> wall-items: root.sticky-notes.length + 1;
                 property <int> wall-rows: Math.ceil(self.wall-items / self.wall-cols);
 
-                wall-col := VerticalLayout {
+                wall-col := Rectangle {
                     width: parent.width;
-                    spacing: 12px;
+                    height: wall-flick.wall-rows * 184px;
+                    property <length> gap: 12px;
+                    property <length> card-h: 172px;
+                    property <length> card-w: (self.width - (wall-flick.wall-cols - 1) * self.gap) / wall-flick.wall-cols;
 
-                    for r in wall-flick.wall-rows: HorizontalLayout {
-                        spacing: 12px;
+                    for note[idx] in root.sticky-notes: StickyCard {
+                        property <int> grid-row: Math.floor(idx / wall-flick.wall-cols);
+                        property <int> grid-col: Math.mod(idx, wall-flick.wall-cols);
+                        x: self.grid-col * (wall-col.card-w + wall-col.gap);
+                        y: self.grid-row * (wall-col.card-h + wall-col.gap);
+                        width: wall-col.card-w;
+                        height: wall-col.card-h;
+                        note: note;
+                        selected: root.inspector-kind == 2 && root.active-id == note.id;
+                        clicked => { root.select-note(note.id); }
+                    }
 
-                        for c in wall-flick.wall-cols: Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            property <int> idx: r * wall-flick.wall-cols + c;
+                    // "+ New Sticky" card placed right after the last sticky note
+                    Rectangle {
+                        property <int> idx: root.sticky-notes.length;
+                        property <int> grid-row: Math.floor(self.idx / wall-flick.wall-cols);
+                        property <int> grid-col: Math.mod(self.idx, wall-flick.wall-cols);
+                        x: self.grid-col * (wall-col.card-w + wall-col.gap);
+                        y: self.grid-row * (wall-col.card-h + wall-col.gap);
+                        width: wall-col.card-w;
+                        height: wall-col.card-h;
+                        border-radius: 18px;
+                        background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
+                        border-width: 1.5px;
+                        border-color: add-sticky-touch.has-hover ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF22 : #1720331A);
+                        animate background { duration: 130ms; }
+                        animate border-color { duration: 130ms; }
 
-                            if idx < root.sticky-notes.length: StickyCard {
-                                width: 100%;
-                                note: root.sticky-notes[idx];
-                                selected: root.inspector-kind == 2 && root.active-id == root.sticky-notes[idx].id;
-                                clicked => { root.select-note(root.sticky-notes[idx].id); }
-                            }
-
-                            if idx == root.sticky-notes.length: Rectangle {
-                                width: 100%;
-                                height: 172px;
-                                border-radius: 18px;
-                                background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
-                                border-width: 1.5px;
-                                border-color: add-sticky-touch.has-hover ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF22 : #1720331A);
-                                animate background { duration: 130ms; }
-                                animate border-color { duration: 130ms; }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    spacing: 8px;
-                                    HorizontalLayout {
-                                        alignment: center;
-                                        Icon {
-                                            data: Icons.plus;
-                                            icon-size: 28px;
-                                            tint: add-sticky-touch.has-hover ? Candy.sky : Theme.ink-soft;
-                                        }
-                                    }
-                                    Text {
-                                        text: "New Sticky";
-                                        font-family: Theme.font-sans;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        color: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
-                                        horizontal-alignment: center;
-                                    }
-                                }
-
-                                add-sticky-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.new-sticky(); }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Icon {
+                                    data: Icons.plus;
+                                    icon-size: 28px;
+                                    tint: add-sticky-touch.has-hover ? Candy.sky : Theme.ink-soft;
                                 }
                             }
+                            Text {
+                                text: "New Sticky";
+                                font-family: Theme.font-sans;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        add-sticky-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.new-sticky(); }
                         }
                     }
                 }
