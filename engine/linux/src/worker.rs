@@ -60,6 +60,24 @@ pub enum WorkerJob {
     PickOpenDocument {
         current_folder: Option<PathBuf>,
     },
+    PickMergeDocuments {
+        current_folder: Option<PathBuf>,
+    },
+    PickSignatureImage {
+        doc_id: u64,
+        page_1based: u32,
+        rect: [f32; 4],
+    },
+    PickSplitFolder {
+        doc_id: u64,
+        every: u32,
+    },
+    PickExtractDestination {
+        doc_id: u64,
+        pages_1based: Vec<u32>,
+        suggested_name: String,
+        preferred_folder: Option<PathBuf>,
+    },
     PickFolder,
     PickSaveDocument {
         title: String,
@@ -147,6 +165,16 @@ pub enum WorkerEvent {
     },
     DialogPickedFile(PathBuf),
     DialogPickedFolder(PathBuf),
+    MergeCompleted {
+        out_path: String,
+    },
+    SplitCompleted {
+        out_dir: String,
+    },
+    ExtractCompleted {
+        out_path: String,
+    },
+    SignatureAdded,
 }
 
 pub struct WorkerPool {
@@ -174,6 +202,105 @@ impl WorkerPool {
                             thread::spawn(move || {
                                 if let Some(path) = portal::open_document_dialog(current_folder) {
                                     cb(WorkerEvent::DialogPickedFile(path));
+                                }
+                            });
+                        }
+                        WorkerJob::PickMergeDocuments { current_folder } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let picked = portal::open_multiple_pdfs_dialog(current_folder.clone());
+                                if picked.len() < 2 {
+                                    if !picked.is_empty() {
+                                        cb(WorkerEvent::Error {
+                                            message: "Select at least 2 files to merge".into(),
+                                        });
+                                    }
+                                    return;
+                                }
+                                let Some(out) = portal::save_file_dialog(
+                                    "Save Merged PDF",
+                                    "merged.pdf",
+                                    current_folder,
+                                    Some("pdf"),
+                                ) else {
+                                    return;
+                                };
+                                let paths: Vec<String> = picked
+                                    .into_iter()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .collect();
+                                let out_s = out.to_string_lossy().into_owned();
+                                match eng.combine_pdfs(&paths, &out_s) {
+                                    Ok(_) => cb(WorkerEvent::MergeCompleted { out_path: out_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Merge failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickSignatureImage {
+                            doc_id,
+                            page_1based,
+                            rect,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(path) = portal::open_signature_image_dialog() else {
+                                    return;
+                                };
+                                let p = path.to_string_lossy().into_owned();
+                                match eng.add_image_signature(doc_id, page_1based, &p, rect) {
+                                    Ok(_) => cb(WorkerEvent::SignatureAdded),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Signature failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickSplitFolder { doc_id, every } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(dir) = portal::open_folder_dialog_titled(
+                                    "Choose Output Folder for Split PDFs",
+                                    "Split Here",
+                                ) else {
+                                    return;
+                                };
+                                let dir_s = dir.to_string_lossy().into_owned();
+                                match eng.split_pdf(doc_id, every, &dir_s) {
+                                    Ok(_) => cb(WorkerEvent::SplitCompleted { out_dir: dir_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Split failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickExtractDestination {
+                            doc_id,
+                            pages_1based,
+                            suggested_name,
+                            preferred_folder,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(out) = portal::save_file_dialog(
+                                    "Extract Selected Pages",
+                                    &suggested_name,
+                                    preferred_folder,
+                                    Some("pdf"),
+                                ) else {
+                                    return;
+                                };
+                                let out_s = out.to_string_lossy().into_owned();
+                                match eng.extract_pages(doc_id, &pages_1based, &out_s) {
+                                    Ok(_) => cb(WorkerEvent::ExtractCompleted { out_path: out_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Extract failed: {e}"),
+                                    }),
                                 }
                             });
                         }

@@ -90,12 +90,71 @@ pub fn open_document_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> 
     })
 }
 
-/// Open a native folder picker for pinning a workspace directory.
-pub fn open_folder_dialog() -> Option<PathBuf> {
+/// Open a native multi-file picker for merging PDFs / documents.
+pub fn open_multiple_pdfs_dialog(current_folder: Option<PathBuf>) -> Vec<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            let pdf_filter = FileFilter::new("PDF & Office Documents")
+                .glob("*.pdf")
+                .glob("*.docx")
+                .glob("*.pptx")
+                .glob("*.xlsx")
+                .glob("*.png")
+                .glob("*.jpg")
+                .glob("*.jpeg");
+            let all_filter = FileFilter::new("All Files").glob("*");
+            OpenFileRequest::default()
+                .title("Select PDFs to Merge")
+                .accept_label("Select")
+                .multiple(true)
+                .filter(pdf_filter)
+                .filter(all_filter)
+        };
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+        let Ok(req) = builder.send().await else {
+            return Vec::new();
+        };
+        let Ok(response) = req.response() else {
+            return Vec::new();
+        };
+        response.uris().iter().filter_map(file_uri_to_path).collect()
+    })
+}
+
+/// Open a native image picker for importing a signature picture (PNG/JPEG/PDF).
+pub fn open_signature_image_dialog() -> Option<PathBuf> {
+    futures_lite::future::block_on(async {
+        let img_filter = FileFilter::new("Signature Images (PNG, JPEG, PDF)")
+            .glob("*.png")
+            .glob("*.jpg")
+            .glob("*.jpeg")
+            .glob("*.pdf");
+        let req = OpenFileRequest::default()
+            .title("Select Signature Image")
+            .accept_label("Use Signature")
+            .multiple(false)
+            .filter(img_filter)
+            .send()
+            .await
+            .ok()?;
+        let response = req.response().ok()?;
+        let uri = response.uris().first()?;
+        file_uri_to_path(uri)
+    })
+}
+
+/// Open a native folder picker for pinning a workspace directory or choosing split output folder.
+pub fn open_folder_dialog_titled(title: &str, accept: &str) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
         let req = OpenFileRequest::default()
-            .title("Pin Workspace Folder")
-            .accept_label("Pin Folder")
+            .title(title)
+            .accept_label(accept)
             .directory(true)
             .send()
             .await
@@ -104,6 +163,11 @@ pub fn open_folder_dialog() -> Option<PathBuf> {
         let uri = response.uris().first()?;
         file_uri_to_path(uri)
     })
+}
+
+/// Open a native folder picker for pinning a workspace directory.
+pub fn open_folder_dialog() -> Option<PathBuf> {
+    open_folder_dialog_titled("Pin Workspace Folder", "Pin Folder")
 }
 
 /// Pick a writable default folder for Save/Export dialogs.

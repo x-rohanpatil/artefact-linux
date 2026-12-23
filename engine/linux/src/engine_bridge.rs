@@ -7,7 +7,7 @@ use std::sync::Arc;
 use artefact::{
     CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, MobileSession,
     OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, TextRange, ToolInfo,
-    WordCaret, WordParagraph,
+    WidgetInfo, WordCaret, WordParagraph,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
@@ -106,6 +106,22 @@ impl EngineBridge {
         self.session.text_of(doc, range)
     }
 
+    pub fn nearest_glyph(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<u32>, MobileError> {
+        self.session.nearest_glyph(doc, page, x, y)
+    }
+
+    pub fn text_rects(&self, doc: u64, range: TextRange) -> Result<Vec<f32>, MobileError> {
+        self.session.text_rects(doc, range)
+    }
+
+    pub fn widgets(&self, doc: u64) -> Result<Vec<WidgetInfo>, MobileError> {
+        self.session.widgets(doc)
+    }
+
+    pub fn fill_form(&self, doc: u64, values: Value) -> Result<String, MobileError> {
+        self.execute("form_fill", json!({ "doc": doc, "values": values }))
+    }
+
     pub fn execute(&self, name: &str, args: Value) -> Result<String, MobileError> {
         self.session.execute(name.to_string(), args.to_string())
     }
@@ -150,10 +166,42 @@ impl EngineBridge {
         }
     }
 
-    pub fn rotate_page(&self, doc: u64, page_1based: u32, degrees: i32) -> Result<String, MobileError> {
+    pub fn rotate_pages(&self, doc: u64, pages_1based: &[u32], degrees: i32) -> Result<String, MobileError> {
         self.execute(
             "page_rotate",
-            json!({ "doc": doc, "pages": [page_1based], "degrees": degrees }),
+            json!({ "doc": doc, "pages": pages_1based, "degrees": degrees }),
+        )
+    }
+
+    pub fn rotate_page(&self, doc: u64, page_1based: u32, degrees: i32) -> Result<String, MobileError> {
+        self.rotate_pages(doc, &[page_1based], degrees)
+    }
+
+    pub fn move_pages(&self, doc: u64, pages_1based: &[u32], to_1based: u32) -> Result<String, MobileError> {
+        self.execute(
+            "page_move",
+            json!({ "doc": doc, "pages": pages_1based, "to": to_1based }),
+        )
+    }
+
+    pub fn extract_pages(&self, doc: u64, pages_1based: &[u32], out_path: &str) -> Result<String, MobileError> {
+        self.execute(
+            "page_extract",
+            json!({ "doc": doc, "pages": pages_1based, "out": out_path, "open": false }),
+        )
+    }
+
+    pub fn combine_pdfs(&self, paths: &[String], out_path: &str) -> Result<String, MobileError> {
+        self.execute(
+            "doc_combine",
+            json!({ "paths": paths, "out": out_path, "open": false }),
+        )
+    }
+
+    pub fn split_pdf(&self, doc: u64, every: u32, out_dir: &str) -> Result<String, MobileError> {
+        self.execute(
+            "doc_split",
+            json!({ "doc": doc, "every": every.max(1), "out_dir": out_dir }),
         )
     }
 
@@ -189,6 +237,30 @@ impl EngineBridge {
         )
     }
 
+    pub fn add_markup_quads(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        markup_type: &str, // "highlight" | "underline" | "strikeout"
+        rects: &[[f32; 4]],
+        color: &str,
+    ) -> Result<String, MobileError> {
+        let quads: Vec<[f32; 8]> = rects
+            .iter()
+            .map(|&[x0, y0, x1, y1]| [x0, y0, x1, y0, x0, y1, x1, y1])
+            .collect();
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "type": markup_type,
+                "color": color,
+                "quads": quads
+            }),
+        )
+    }
+
     pub fn add_highlight_on_search(
         &self,
         doc: u64,
@@ -196,15 +268,64 @@ impl EngineBridge {
         rect: [f32; 4],
         color: &str,
     ) -> Result<String, MobileError> {
-        let [x0, y0, x1, y1] = rect;
+        self.add_markup_quads(doc, page_1based, "highlight", &[rect], color)
+    }
+
+    pub fn add_ink_signature(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        strokes: Vec<Vec<[f32; 2]>>,
+        color: &str,
+    ) -> Result<String, MobileError> {
         self.execute(
             "comment_add",
             json!({
                 "doc": doc,
                 "page": page_1based,
-                "type": "highlight",
+                "type": "ink",
                 "color": color,
-                "quads": [[x0, y0, x1, y0, x0, y1, x1, y1]]
+                "strokes": strokes
+            }),
+        )
+    }
+
+    pub fn add_text_signature(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        text: &str,
+        rect: [f32; 4],
+        font_size: f32,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "type": "textbox",
+                "contents": text,
+                "rect": rect,
+                "font_size": font_size,
+                "color": "#172033"
+            }),
+        )
+    }
+
+    pub fn add_image_signature(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        image_path: &str,
+        rect: [f32; 4],
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "stamp_custom",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "path": image_path,
+                "rect": rect
             }),
         )
     }
