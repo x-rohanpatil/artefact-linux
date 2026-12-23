@@ -186,6 +186,9 @@ export component MainWindow inherits Window {
     in-out property <int> active-note-tone: 0;
 
     // Notes & Lists modal input state
+    in property <string> today-iso: "";
+    in property <string> tomorrow-iso: "";
+    in property <string> week-iso: "";
     in-out property <string> new-subtask-text: "";
     in-out property <string> popup-new-list-name: "";
     in-out property <string> popup-new-tag-name: "";
@@ -827,12 +830,16 @@ export component MainWindow inherits Window {
                 TouchArea {
                     width: parent.width;
                     height: parent.height;
-                    clicked => { root.notes-close-inspector(); }
+                    clicked => {
+                        root.popup-adding-list = false;
+                        root.popup-adding-tag = false;
+                        root.notes-close-inspector();
+                    }
                 }
 
                 Rectangle {
-                    width: Math.min(580px, parent.width - 64px);
-                    height: Math.min(610px, parent.height - 72px);
+                    width: Math.min(540px, parent.width - 64px);
+                    height: Math.min(480px, parent.height - 84px);
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 24px;
@@ -854,7 +861,7 @@ export component MainWindow inherits Window {
                         padding: 24px;
                         spacing: 14px;
 
-                        // Header: Editable Title + Pencil + Complete/Restore action + Close
+                        // Header: Editable Title + Pencil + Close
                         HorizontalLayout {
                             spacing: 8px;
 
@@ -906,6 +913,8 @@ export component MainWindow inherits Window {
                                         }
                                         edited => { root.active-note-dirty = true; }
                                         accepted => {
+                                            root.popup-adding-list = false;
+                                            root.popup-adding-tag = false;
                                             root.task-save(root.active-note-title, root.active-note-body, root.active-task-list-id, root.active-task-due);
                                         }
                                     }
@@ -917,87 +926,6 @@ export component MainWindow inherits Window {
                                             icon-size: 15px;
                                             tint: tk-title-in.has-focus ? Theme.ink-soft : Theme.ink-faint;
                                         }
-                                    }
-                                }
-                            }
-
-                            // Mark Complete (✓) or Restore (↺) sits clearly in the header, separate from Save
-                            if !root.active-task-archived && !root.active-task-done: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 30px;
-                                    border-radius: 15px;
-                                    background: tk-done-touch.has-hover
-                                        ? #1FA358
-                                        : (Theme.dark ? #FFFFFF14 : #1720330A);
-                                    border-width: 1px;
-                                    border-color: tk-done-touch.has-hover ? #1FA358 : (Theme.dark ? #FFFFFF1E : #17203314);
-                                    animate background { duration: 120ms; }
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 11px;
-                                        spacing: 5px;
-                                        alignment: center;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Icon {
-                                                data: Icons.check;
-                                                icon-size: 13px;
-                                                tint: tk-done-touch.has-hover ? #FFFFFF : Theme.ink-soft;
-                                            }
-                                        }
-                                        Text {
-                                            text: "Complete";
-                                            font-family: Theme.font-sans;
-                                            font-size: 11.5px;
-                                            font-weight: 600;
-                                            color: tk-done-touch.has-hover ? #FFFFFF : Theme.ink-soft;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    tk-done-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.task-archive(); }
-                                    }
-                                }
-                            }
-
-                            if root.active-task-archived || root.active-task-done: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 30px;
-                                    border-radius: 15px;
-                                    background: tk-rest-touch.has-hover
-                                        ? (Theme.dark ? #FFFFFF28 : #1720331A)
-                                        : (Theme.dark ? #1FA35833 : #1FA35818);
-                                    border-width: 1px;
-                                    border-color: tk-rest-touch.has-hover ? (Theme.dark ? #FFFFFF33 : #17203324) : #1FA35855;
-                                    animate background { duration: 120ms; }
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 11px;
-                                        spacing: 5px;
-                                        alignment: center;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Icon {
-                                                data: tk-rest-touch.has-hover ? Icons.restore : Icons.check;
-                                                icon-size: 13px;
-                                                tint: tk-rest-touch.has-hover ? Theme.ink : (Theme.dark ? #5FE097 : #178044);
-                                            }
-                                        }
-                                        Text {
-                                            text: tk-rest-touch.has-hover ? "Restore" : "Completed";
-                                            font-family: Theme.font-sans;
-                                            font-size: 11.5px;
-                                            font-weight: 600;
-                                            color: tk-rest-touch.has-hover ? Theme.ink : (Theme.dark ? #5FE097 : #178044);
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    tk-rest-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.task-restore(); }
                                     }
                                 }
                             }
@@ -1017,11 +945,11 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        // Scrollable Body: Notes, List, Due Date, Tags, Subtasks
+                        // Scrollable Body: Notes, List, Due Date, Tags
                         tk-flick := Flickable {
                             vertical-stretch: 1;
                             content-width: self.width;
-                            content-height: tk-body.preferred-height + 12px;
+                            content-height: tk-body.preferred-height + 10px;
 
                             tk-body := VerticalLayout {
                                 x: 0px;
@@ -1156,16 +1084,18 @@ export component MainWindow inherits Window {
                                                 height: 28px;
                                                 property <int> idx: r * 2 + c;
                                                 if idx < root.task-lists.length: Rectangle {
+                                                    property <bool> is-selected: root.active-task-list-id == root.task-lists[idx].id;
                                                     width: 100%;
                                                     height: 100%;
                                                     border-radius: 8px;
-                                                    background: root.active-task-list-id == root.task-lists[idx].id
-                                                        ? (Theme.dark ? #FFFFFF1F : #17203312)
-                                                        : Theme.input-bg;
+                                                    background: is-selected
+                                                        ? (Theme.dark ? #EEF1FF : #1E293B)
+                                                        : (list-pill-touch.has-hover ? Theme.glass-hover : Theme.input-bg);
                                                     border-width: 1px;
-                                                    border-color: root.active-task-list-id == root.task-lists[idx].id
-                                                        ? (Theme.dark ? #FFFFFF44 : #17203333)
-                                                        : (Theme.dark ? #FFFFFF14 : #17203314);
+                                                    border-color: is-selected
+                                                        ? (Theme.dark ? #FFFFFF : #1E293B)
+                                                        : (Theme.dark ? #FFFFFF18 : #1720331A);
+                                                    animate background { duration: 110ms; }
                                                     HorizontalLayout {
                                                         padding-left: 8px;
                                                         padding-right: 8px;
@@ -1177,20 +1107,22 @@ export component MainWindow inherits Window {
                                                                 width: 7px;
                                                                 height: 7px;
                                                                 border-radius: 3.5px;
-                                                                background: WorkspacePalette.list-color(root.task-lists[idx].color-idx).with-alpha(0.85);
+                                                                background: WorkspacePalette.list-color(root.task-lists[idx].color-idx);
                                                             }
                                                         }
                                                         Text {
                                                             text: root.task-lists[idx].name;
                                                             font-family: Theme.font-sans;
                                                             font-size: 11.5px;
-                                                            font-weight: root.active-task-list-id == root.task-lists[idx].id ? 600 : 500;
-                                                            color: root.active-task-list-id == root.task-lists[idx].id ? Theme.ink : Theme.ink-soft;
+                                                            font-weight: is-selected ? 700 : 500;
+                                                            color: is-selected
+                                                                ? (Theme.dark ? #121826 : #FFFFFF)
+                                                                : Theme.ink-soft;
                                                             overflow: elide;
                                                             vertical-alignment: center;
                                                         }
                                                     }
-                                                    TouchArea {
+                                                    list-pill-touch := TouchArea {
                                                         mouse-cursor: pointer;
                                                         clicked => {
                                                             root.active-task-list-id = root.task-lists[idx].id;
@@ -1222,18 +1154,30 @@ export component MainWindow inherits Window {
                                                 { label: "Tmrw", id: 2 },
                                                 { label: "+7d", id: 3 },
                                             ]: Rectangle {
+                                                property <bool> is-selected:
+                                                    (preset.id == 0 && root.active-task-due == "")
+                                                    || (preset.id == 1 && root.active-task-due == root.today-iso && root.today-iso != "")
+                                                    || (preset.id == 2 && root.active-task-due == root.tomorrow-iso && root.tomorrow-iso != "")
+                                                    || (preset.id == 3 && root.active-task-due == root.week-iso && root.week-iso != "");
                                                 horizontal-stretch: 1;
                                                 height: 28px;
                                                 border-radius: 8px;
-                                                background: preset-touch.has-hover ? Theme.glass-hover : Theme.input-bg;
+                                                background: is-selected
+                                                    ? (Theme.dark ? #EEF1FF : #1E293B)
+                                                    : (preset-touch.has-hover ? Theme.glass-hover : Theme.input-bg);
                                                 border-width: 1px;
-                                                border-color: Theme.dark ? #FFFFFF14 : #17203314;
+                                                border-color: is-selected
+                                                    ? (Theme.dark ? #FFFFFF : #1E293B)
+                                                    : (Theme.dark ? #FFFFFF18 : #1720331A);
+                                                animate background { duration: 110ms; }
                                                 Text {
                                                     text: preset.label;
                                                     font-family: Theme.font-sans;
                                                     font-size: 11px;
-                                                    font-weight: 500;
-                                                    color: Theme.ink-soft;
+                                                    font-weight: is-selected ? 700 : 500;
+                                                    color: is-selected
+                                                        ? (Theme.dark ? #121826 : #FFFFFF)
+                                                        : Theme.ink-soft;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                 }
@@ -1351,146 +1295,33 @@ export component MainWindow inherits Window {
                                             height: 26px;
                                             property <int> idx: r * 4 + c;
                                             if idx < root.active-task-tag-rows.length: Rectangle {
+                                                property <bool> is-selected: root.active-task-tag-rows[idx].selected;
                                                 width: 100%;
                                                 height: 100%;
                                                 border-radius: 7px;
-                                                background: root.active-task-tag-rows[idx].selected
-                                                    ? (Theme.dark ? #FFFFFF22 : #17203314)
-                                                    : Theme.input-bg;
+                                                background: is-selected
+                                                    ? (Theme.dark ? #EEF1FF : #1E293B)
+                                                    : (tag-pill-touch.has-hover ? Theme.glass-hover : Theme.input-bg);
                                                 border-width: 1px;
-                                                border-color: root.active-task-tag-rows[idx].selected
-                                                    ? (Theme.dark ? #FFFFFF44 : #17203335)
-                                                    : (Theme.dark ? #FFFFFF14 : #17203314);
+                                                border-color: is-selected
+                                                    ? (Theme.dark ? #FFFFFF : #1E293B)
+                                                    : (Theme.dark ? #FFFFFF18 : #1720331A);
+                                                animate background { duration: 110ms; }
                                                 Text {
                                                     text: "#" + root.active-task-tag-rows[idx].name;
                                                     font-family: Theme.font-sans;
                                                     font-size: 11px;
-                                                    font-weight: root.active-task-tag-rows[idx].selected ? 600 : 400;
-                                                    color: root.active-task-tag-rows[idx].selected
-                                                        ? Theme.ink
+                                                    font-weight: is-selected ? 700 : 500;
+                                                    color: is-selected
+                                                        ? (Theme.dark ? #121826 : #FFFFFF)
                                                         : Theme.ink-soft;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                     overflow: elide;
                                                 }
-                                                TouchArea {
+                                                tag-pill-touch := TouchArea {
                                                     mouse-cursor: pointer;
                                                     clicked => { root.task-toggle-tag(root.active-task-tag-rows[idx].name); }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
-
-                                // Subtasks checklist
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    Text {
-                                        text: "SUBTASKS";
-                                        font-family: Theme.font-sans;
-                                        font-size: 10px;
-                                        font-weight: 700;
-                                        letter-spacing: 1.0px;
-                                        color: Theme.ink-faint;
-                                    }
-
-                                    Rectangle {
-                                        height: 34px;
-                                        border-radius: 9px;
-                                        background: Theme.input-bg;
-                                        border-width: tk-sub-in.has-focus ? 1.5px : 1px;
-                                        border-color: tk-sub-in.has-focus ? Candy.mint.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203314);
-                                        clip: true;
-
-                                        TouchArea {
-                                            width: 100%;
-                                            height: 100%;
-                                            mouse-cursor: MouseCursor.text;
-                                            clicked => { tk-sub-in.focus(); }
-                                        }
-                                        if root.new-subtask-text == "": Text {
-                                            x: 11px;
-                                            height: parent.height;
-                                            text: "+ Add subtask and press Enter";
-                                            font-family: Theme.font-sans;
-                                            font-size: 12px;
-                                            color: Theme.ink-faint;
-                                            vertical-alignment: center;
-                                        }
-                                        tk-sub-in := TextInput {
-                                            x: 11px;
-                                            width: parent.width - 22px;
-                                            height: parent.height;
-                                            text <=> root.new-subtask-text;
-                                            font-family: Theme.font-sans;
-                                            font-size: 12.5px;
-                                            color: Theme.ink;
-                                            vertical-alignment: center;
-                                            accepted => {
-                                                if root.new-subtask-text != "" {
-                                                    root.subtask-add(root.new-subtask-text);
-                                                    root.new-subtask-text = "";
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    for st in root.active-subtasks: Rectangle {
-                                        height: 32px;
-                                        border-radius: 8px;
-                                        background: Theme.dark ? #FFFFFF08 : #17203306;
-
-                                        HorizontalLayout {
-                                            padding-left: 9px;
-                                            padding-right: 4px;
-                                            spacing: 8px;
-                                            // Universal tick (✓) toggle (no hollow circles)
-                                            VerticalLayout {
-                                                alignment: center;
-                                                Rectangle {
-                                                    width: 18px;
-                                                    height: 18px;
-                                                    border-radius: 5px;
-                                                    background: st.done
-                                                        ? (Theme.dark ? #1FA35855 : #1FA35822)
-                                                        : (pst-touch.has-hover
-                                                            ? (Theme.dark ? #FFFFFF1E : #17203314)
-                                                            : (Theme.dark ? #FFFFFF10 : #1720330A));
-                                                    animate background { duration: 100ms; }
-                                                    Icon {
-                                                        data: Icons.check;
-                                                        icon-size: 11.5px;
-                                                        stroke-width: 2.3px;
-                                                        tint: st.done
-                                                            ? (Theme.dark ? #5FE097 : #178044)
-                                                            : (pst-touch.has-hover ? Theme.ink-soft : Theme.ink-faint.with-alpha(0.65));
-                                                        x: 3.25px;
-                                                        y: 3.25px;
-                                                    }
-                                                    pst-touch := TouchArea {
-                                                        mouse-cursor: pointer;
-                                                        clicked => { root.subtask-toggle(st.id); }
-                                                    }
-                                                }
-                                            }
-                                            Text {
-                                                text: st.text;
-                                                font-family: Theme.font-sans;
-                                                font-size: 12.5px;
-                                                color: st.done ? Theme.ink-faint : Theme.ink;
-                                                vertical-alignment: center;
-                                                horizontal-stretch: 1;
-                                                overflow: elide;
-                                            }
-                                            VerticalLayout {
-                                                alignment: center;
-                                                IconBtn {
-                                                    btn-size: 22px;
-                                                    icon: Icons.x;
-                                                    icon-tint: Theme.ink-faint;
-                                                    clicked => { root.subtask-delete(st.id); }
                                                 }
                                             }
                                         }
@@ -1501,34 +1332,9 @@ export component MainWindow inherits Window {
 
                         Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
 
-                        // Footer: Delete (left) and Save (right) — crystal-clear roles
+                        // Footer: Clean single Save button (Complete & Delete live on the card front)
                         HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 32px;
-                                    height: 32px;
-                                    border-radius: 16px;
-                                    background: tk-del-touch.has-hover ? Candy.tomato : transparent;
-                                    animate background { duration: 110ms; }
-                                    Icon {
-                                        data: Icons.trash;
-                                        icon-size: 16px;
-                                        tint: tk-del-touch.has-hover ? #FFFFFF : Theme.ink-soft;
-                                        x: 8px;
-                                        y: 8px;
-                                    }
-                                    tk-del-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.task-delete(); }
-                                    }
-                                }
-                            }
-
-                            Rectangle { horizontal-stretch: 1; }
+                            alignment: end;
 
                             VerticalLayout {
                                 alignment: center;

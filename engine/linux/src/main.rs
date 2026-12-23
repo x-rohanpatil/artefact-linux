@@ -262,6 +262,11 @@ fn format_due_label(due: &str, today: &str, tomorrow: &str) -> (String, bool, bo
 fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
     let today = today_iso();
     let tomorrow = offset_iso(1);
+    let week = offset_iso(7);
+
+    ui.set_today_iso(today.clone().into());
+    ui.set_tomorrow_iso(tomorrow.clone().into());
+    ui.set_week_iso(week.into());
 
     let count_all = state.library.tasks.iter().filter(|t| !t.archived).count() as i32;
     let count_today = state
