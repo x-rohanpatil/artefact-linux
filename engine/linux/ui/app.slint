@@ -1089,11 +1089,11 @@ export component MainWindow inherits Window {
                                                     height: 100%;
                                                     border-radius: 8px;
                                                     background: is-selected
-                                                        ? (Theme.dark ? #EEF1FF : #1E293B)
+                                                        ? Theme.pill-active-bg
                                                         : (list-pill-touch.has-hover ? Theme.glass-hover : Theme.input-bg);
                                                     border-width: 1px;
                                                     border-color: is-selected
-                                                        ? (Theme.dark ? #FFFFFF : #1E293B)
+                                                        ? Theme.pill-active-border
                                                         : (Theme.dark ? #FFFFFF18 : #1720331A);
                                                     animate background { duration: 110ms; }
                                                     HorizontalLayout {
@@ -1115,9 +1115,7 @@ export component MainWindow inherits Window {
                                                             font-family: Theme.font-sans;
                                                             font-size: 11.5px;
                                                             font-weight: is-selected ? 700 : 500;
-                                                            color: is-selected
-                                                                ? (Theme.dark ? #121826 : #FFFFFF)
-                                                                : Theme.ink-soft;
+                                                            color: is-selected ? Theme.pill-active-ink : Theme.ink-soft;
                                                             overflow: elide;
                                                             vertical-alignment: center;
                                                         }
@@ -1163,11 +1161,11 @@ export component MainWindow inherits Window {
                                                 height: 28px;
                                                 border-radius: 8px;
                                                 background: is-selected
-                                                    ? (Theme.dark ? #EEF1FF : #1E293B)
+                                                    ? Theme.pill-active-bg
                                                     : (preset-touch.has-hover ? Theme.glass-hover : Theme.input-bg);
                                                 border-width: 1px;
                                                 border-color: is-selected
-                                                    ? (Theme.dark ? #FFFFFF : #1E293B)
+                                                    ? Theme.pill-active-border
                                                     : (Theme.dark ? #FFFFFF18 : #1720331A);
                                                 animate background { duration: 110ms; }
                                                 Text {
@@ -1175,9 +1173,7 @@ export component MainWindow inherits Window {
                                                     font-family: Theme.font-sans;
                                                     font-size: 11px;
                                                     font-weight: is-selected ? 700 : 500;
-                                                    color: is-selected
-                                                        ? (Theme.dark ? #121826 : #FFFFFF)
-                                                        : Theme.ink-soft;
+                                                    color: is-selected ? Theme.pill-active-ink : Theme.ink-soft;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                 }
@@ -1300,11 +1296,11 @@ export component MainWindow inherits Window {
                                                 height: 100%;
                                                 border-radius: 7px;
                                                 background: is-selected
-                                                    ? (Theme.dark ? #EEF1FF : #1E293B)
+                                                    ? Theme.pill-active-bg
                                                     : (tag-pill-touch.has-hover ? Theme.glass-hover : Theme.input-bg);
                                                 border-width: 1px;
                                                 border-color: is-selected
-                                                    ? (Theme.dark ? #FFFFFF : #1E293B)
+                                                    ? Theme.pill-active-border
                                                     : (Theme.dark ? #FFFFFF18 : #1720331A);
                                                 animate background { duration: 110ms; }
                                                 Text {
@@ -1312,9 +1308,7 @@ export component MainWindow inherits Window {
                                                     font-family: Theme.font-sans;
                                                     font-size: 11px;
                                                     font-weight: is-selected ? 700 : 500;
-                                                    color: is-selected
-                                                        ? (Theme.dark ? #121826 : #FFFFFF)
-                                                        : Theme.ink-soft;
+                                                    color: is-selected ? Theme.pill-active-ink : Theme.ink-soft;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                     overflow: elide;

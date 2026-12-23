@@ -269,26 +269,24 @@ component OrgRow inherits Rectangle {
                 min-width: 18px;
             }
 
-            // Fixed trailing 22px column keeps counts AND trash icons razor-aligned along the right edge
+            // Fixed trailing 22px column keeps counts aligned; trash icon shows only on row hover
             Rectangle {
                 width: 22px;
                 height: 22px;
                 y: (parent.height - self.height) / 2;
                 background: transparent;
 
-                if removable: Rectangle {
+                if removable && touch.has-hover: Rectangle {
                     width: 22px;
                     height: 22px;
                     border-radius: 11px;
-                    background: trash-touch.has-hover ? Candy.tomato : transparent;
+                    background: trash-touch.has-hover ? Candy.tomato : (Theme.dark ? #FFFFFF18 : #17203310);
                     animate background { duration: 110ms; }
 
                     Icon {
                         data: Icons.trash;
                         icon-size: 12.5px;
-                        tint: trash-touch.has-hover
-                            ? #FFFFFF
-                            : (touch.has-hover ? Theme.ink-soft : Theme.ink-faint.with-alpha(0.65));
+                        tint: trash-touch.has-hover ? #FFFFFF : Theme.ink-soft;
                         x: 4.75px;
                         y: 4.75px;
                     }
