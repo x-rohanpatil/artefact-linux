@@ -270,13 +270,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .library
         .notes
         .iter()
-        .filter(|n| n.kind == NoteKind::Text && n.is_sticky)
-        .count() as i32;
-    let count_notes = state
-        .library
-        .notes
-        .iter()
-        .filter(|n| n.kind == NoteKind::Text && !n.is_sticky)
+        .filter(|n| n.kind == NoteKind::Text)
         .count() as i32;
 
     ui.set_notes_view_mode(state.notes_view_mode);
@@ -286,7 +280,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
     ui.set_count_today(count_today);
     ui.set_count_upcoming(count_upcoming);
     ui.set_count_stickies(count_stickies);
-    ui.set_count_notes(count_notes);
+    ui.set_count_notes(0);
     ui.set_count_completed(count_completed);
 
     let list_rows: Vec<TaskListRow> = state
@@ -387,7 +381,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .library
         .notes
         .iter()
-        .filter(|n| n.kind == NoteKind::Text && n.is_sticky)
+        .filter(|n| n.kind == NoteKind::Text)
         .map(|n| NoteListItem {
             id: n.id.clone().into(),
             title: n.title.clone().into(),
@@ -402,32 +396,12 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .collect();
     let stickies_len = stickies.len() as i32;
     ui.set_sticky_notes(ModelRc::new(VecModel::from(stickies)));
-
-    let text_notes: Vec<NoteListItem> = state
-        .library
-        .notes
-        .iter()
-        .filter(|n| n.kind == NoteKind::Text && !n.is_sticky)
-        .map(|n| NoteListItem {
-            id: n.id.clone().into(),
-            title: n.title.clone().into(),
-            summary: n.summary().into(),
-            body: n.body.clone().into(),
-            date_label: format_date_ms(n.updated).into(),
-            is_list: false,
-            is_sticky: false,
-            pinned: n.pinned,
-            tone: n.tone,
-        })
-        .collect();
-    let notes_len = text_notes.len() as i32;
-    ui.set_text_notes(ModelRc::new(VecModel::from(text_notes)));
+    ui.set_text_notes(ModelRc::new(VecModel::from(Vec::<NoteListItem>::new())));
 
     let (title, count) = match state.notes_view_mode {
         1 => ("Today".to_string(), task_count),
         2 => ("Upcoming".to_string(), task_count),
-        3 => ("Sticky Wall".to_string(), stickies_len),
-        4 => ("Notes".to_string(), notes_len),
+        3 | 4 => ("Sticky Wall".to_string(), stickies_len),
         5 => ("Completed".to_string(), task_count),
         6 => {
             let name = state
@@ -1283,7 +1257,7 @@ fn main() -> Result<(), slint::PlatformError> {
         toast_timer: Timer::default(),
     }));
 
-    // Select first task by default so the inspector feels alive right away
+    // Initialize Notes & Lists cleanly with no popup modal open on launch
     {
         let mut st = state.borrow_mut();
         st.notes_active_list_id = st
@@ -1292,10 +1266,8 @@ fn main() -> Result<(), slint::PlatformError> {
             .first()
             .map(|l| l.id.clone())
             .unwrap_or_default();
-        if let Some(first_task) = st.library.tasks.iter().find(|t| !t.archived) {
-            st.active_task_id = Some(first_task.id.clone());
-            st.inspector_kind = 1;
-        }
+        st.inspector_kind = 0;
+        st.active_task_id = None;
         st.zoom_pct = st.settings.default_zoom_pct;
         st.zoom_f = st.zoom_pct as f32;
         sync_workspaces(&ui, &st);
@@ -1608,29 +1580,14 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ---- Notes & Lists 3-Pane Workspace + Sticky Wall Callbacks ----
+    // ---- Notes & Lists Unified Card Grid + Sticky Wall Callbacks ----
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_notes_select_view(move |mode| {
             let mut s = st.borrow_mut();
-            s.notes_view_mode = mode;
-            if mode == 3 {
-                s.inspector_kind = 0;
-            } else if mode == 4 {
-                if let Some(nid) = s
-                    .library
-                    .notes
-                    .iter()
-                    .find(|n| n.kind == NoteKind::Text && !n.is_sticky)
-                    .map(|n| n.id.clone())
-                {
-                    s.active_note_id = Some(nid);
-                    s.inspector_kind = 2;
-                } else {
-                    s.inspector_kind = 0;
-                }
-            }
+            s.notes_view_mode = if mode == 4 { 3 } else { mode };
+            s.inspector_kind = 0;
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
@@ -1789,6 +1746,39 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
+        ui.on_task_new(move || {
+            let mut s = st.borrow_mut();
+            let list_id = if s.notes_view_mode == 6 && !s.notes_active_list_id.is_empty() {
+                s.notes_active_list_id.clone()
+            } else {
+                s.library
+                    .task_lists
+                    .first()
+                    .map(|l| l.id.clone())
+                    .unwrap_or_default()
+            };
+            let due_date = match s.notes_view_mode {
+                1 => today_iso(),
+                _ => String::new(),
+            };
+            let mut task = TaskItem::new("", list_id, due_date);
+            if s.notes_view_mode == 7 && !s.notes_active_tag.is_empty() {
+                task.tags.push(s.notes_active_tag.clone());
+            }
+            let tid = task.id.clone();
+            s.library.tasks.insert(0, task);
+            s.active_task_id = Some(tid);
+            s.inspector_kind = 1;
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
         ui.on_task_select(move |tid| {
             let mut s = st.borrow_mut();
             s.active_task_id = Some(tid.to_string());
@@ -1803,15 +1793,52 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_task_toggle_done(move |tid| {
             let mut s = st.borrow_mut();
+            let mut now_done = false;
+            let mut found = false;
             if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid.as_str()) {
                 t.done = !t.done;
+                t.archived = t.done;
+                now_done = t.done;
+                found = true;
                 t.touch();
             }
-            let _ = s.paths.save_library(&s.library);
-            if let Some(u) = ui_w.upgrade() {
-                sync_notes_workspace(&u, &s);
-                if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
-                    sync_inspector(&u, &s);
+            if found {
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
+                        sync_inspector(&u, &s);
+                    }
+                    show_toast(
+                        &u,
+                        &mut s,
+                        if now_done { "Completed task" } else { "Restored task" },
+                        false,
+                    );
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_restore_by_id(move |tid| {
+            let mut s = st.borrow_mut();
+            let mut found = false;
+            if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid.as_str()) {
+                t.archived = false;
+                t.done = false;
+                t.touch();
+                found = true;
+            }
+            if found {
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
+                        sync_inspector(&u, &s);
+                    }
+                    show_toast(&u, &mut s, "Restored task", false);
                 }
             }
         });
@@ -1829,6 +1856,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     t.due_date = due.trim().to_string();
                     t.touch();
                 }
+                s.inspector_kind = 0;
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
@@ -2070,11 +2098,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_new_note(move || {
             let mut s = st.borrow_mut();
-            let note = Note::new_text("Untitled Note", "");
+            let tone = ((s.library.notes.len() % 7) + 1) as i32;
+            let note = Note::new_sticky("Sticky Note", "", tone);
             let id = note.id.clone();
             s.library.notes.insert(0, note);
             s.active_note_id = Some(id);
-            s.notes_view_mode = 4;
+            s.notes_view_mode = 3;
             s.inspector_kind = 2;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
@@ -2117,7 +2146,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .first()
                 .map(|l| l.id.clone())
                 .unwrap_or_default();
-            let task = TaskItem::new("New task", list_id, today_iso());
+            let task = TaskItem::new("", list_id, today_iso());
             let tid = task.id.clone();
             s.library.tasks.insert(0, task);
             s.active_task_id = Some(tid);
@@ -2136,20 +2165,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_open_note(move |id| {
             let mut s = st.borrow_mut();
-            let is_sticky = s
-                .library
-                .notes
-                .iter()
-                .find(|n| n.id == id.as_str())
-                .map(|n| n.is_sticky)
-                .unwrap_or(false);
             s.active_note_id = Some(id.to_string());
             s.inspector_kind = 2;
-            if is_sticky {
-                s.notes_view_mode = 3;
-            } else {
-                s.notes_view_mode = 4;
-            }
+            s.notes_view_mode = 3;
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
@@ -2162,26 +2180,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_note_save(move |title, body, tone| {
             let mut s = st.borrow_mut();
-            let mut is_sticky = false;
             if let Some(id) = s.active_note_id.clone() {
                 if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
                     n.title = title.to_string();
                     n.body = body.to_string();
                     n.tone = tone.clamp(0, 7);
-                    is_sticky = n.is_sticky;
+                    n.is_sticky = true;
                     n.touch();
                 }
-                if is_sticky {
-                    s.inspector_kind = 0;
-                }
+                s.inspector_kind = 0;
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
                     sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
-                    if is_sticky {
-                        sync_inspector(&u, &s);
-                    }
+                    sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Saved note", false);
                 }
             }
