@@ -1009,8 +1009,8 @@ fn dispatch_visible_renders(
         worker.send(WorkerJob::LoadSheet {
             doc_id: doc.id,
             sheet: state.active_sheet,
-            rows: 60,
-            cols: 20,
+            rows: 0,
+            cols: 0,
         });
         return;
     }
@@ -1393,7 +1393,7 @@ fn handle_worker_event(
         WorkerEvent::SheetLoaded {
             doc_id,
             sheet,
-            info: _,
+            info,
             axes,
             cells,
         } => {
@@ -1435,6 +1435,9 @@ fn handle_worker_event(
             ui.set_grid_cols(ModelRc::new(VecModel::from(cols)));
             ui.set_grid_rows(ModelRc::new(VecModel::from(rows)));
             ui.set_active_sheet(sheet as i32);
+            ui.set_active_sheet_name(info.name.into());
+            ui.set_sheet_row_count(info.rows.max(nrows as u32) as i32);
+            ui.set_sheet_col_count(info.cols.max(ncols as u32) as i32);
             ui.set_selected_cell_ref(format!("{}{}", col_label(st.selected_col), st.selected_row + 1).into());
             if let Ok(val) = engine.sheet_input(doc_id, sheet, st.selected_row, st.selected_col) {
                 ui.set_formula_text(val.into());
@@ -3198,19 +3201,14 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_open_find(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            if u.get_is_fullscreen() {
-                u.window().set_fullscreen(false);
-                u.set_is_fullscreen(false);
-                let mut s = st.borrow_mut();
-                recompute_layout(&u, &mut s);
-                sync_visible_slices(&u, &mut s, true);
+            if u.get_doc_kind_id() == 3 {
+                return;
             }
-            u.set_viewer_left_open(true);
-            u.set_viewer_left_tab(2);
+            u.set_viewer_search_open(true);
+            u.set_viewer_comments_open(false);
         });
     }
     {
@@ -3535,7 +3533,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ---- Save & Export ----
+    // ---- Save & Export (Save = direct in-place save; Save As = native dialog) ----
     {
         let st = state.clone();
         let w = worker.clone();
@@ -3543,19 +3541,25 @@ fn main() -> Result<(), slint::PlatformError> {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
             let path = s.active_doc_path.clone().unwrap_or_default();
-            if path.is_empty() {
+            // Slides export cleanly via Save Copy As dialog; PDF/Word/Sheets save directly in-place
+            if path.is_empty() || d.kind == DocumentKind::Slides {
                 let ext = std::path::Path::new(&d.name)
                     .extension()
                     .and_then(|e| e.to_str())
-                    .map(|e| e.to_string());
+                    .map(|e| e.to_string())
+                    .or_else(|| (d.kind == DocumentKind::Slides).then(|| "pptx".to_string()));
                 w.send(WorkerJob::PickSaveDocument {
-                    title: "Save Document".into(),
+                    title: if d.kind == DocumentKind::Slides {
+                        "Export Presentation".into()
+                    } else {
+                        "Save Document".into()
+                    },
                     suggested_name: d.name.clone(),
                     preferred_folder: doc_preferred_folder(&s),
                     extension: ext,
                     doc_id: d.id,
                     kind: d.kind,
-                    export_format: None,
+                    export_format: (d.kind == DocumentKind::Slides).then(|| "pptx".to_string()),
                 });
             } else {
                 w.send(WorkerJob::RunSave {
@@ -3658,6 +3662,22 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_copy_any(move |text| {
+            let mut s = st.borrow_mut();
+            let ok = copy_to_clipboard(text.as_str());
+            if let Some(u) = ui_w.upgrade() {
+                show_toast(
+                    &u,
+                    &mut s,
+                    if ok { "Copied to clipboard" } else { "Clipboard unavailable" },
+                    !ok,
+                );
+            }
+        });
+    }
 
     // ---- Search, Comments & Highlights ----
     {
@@ -3716,6 +3736,127 @@ fn main() -> Result<(), slint::PlatformError> {
                 p
             };
             go(target_page);
+        });
+    }
+    {
+        let st = state.clone();
+        let go = smooth_goto_page.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_prev_search_hit(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target_page = {
+                let mut s = st.borrow_mut();
+                let len = s.search_hits.len() as i32;
+                if len == 0 {
+                    return;
+                }
+                let next = if s.active_hit_idx <= 0 {
+                    len - 1
+                } else {
+                    s.active_hit_idx - 1
+                };
+                s.active_hit_idx = next;
+                if let Some(ti) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(ti) {
+                        tab.active_hit_idx = next;
+                    }
+                }
+                let p = s.search_hits[next as usize].range.page;
+                u.set_active_hit_idx(next);
+                sync_visible_slices(&u, &mut s, true);
+                p
+            };
+            go(target_page);
+        });
+    }
+    {
+        let st = state.clone();
+        let go = smooth_goto_page.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_next_search_hit(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target_page = {
+                let mut s = st.borrow_mut();
+                let len = s.search_hits.len() as i32;
+                if len == 0 {
+                    return;
+                }
+                let next = if s.active_hit_idx < 0 || s.active_hit_idx + 1 >= len {
+                    0
+                } else {
+                    s.active_hit_idx + 1
+                };
+                s.active_hit_idx = next;
+                if let Some(ti) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(ti) {
+                        tab.active_hit_idx = next;
+                    }
+                }
+                let p = s.search_hits[next as usize].range.page;
+                u.set_active_hit_idx(next);
+                sync_visible_slices(&u, &mut s, true);
+                p
+            };
+            go(target_page);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_highlight_active_hit(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let idx = s.active_hit_idx;
+                if idx < 0 || idx as usize >= s.search_hits.len() {
+                    return;
+                }
+                let h = &s.search_hits[idx as usize];
+                let r = &h.rects;
+                if r.len() < 4 {
+                    return;
+                }
+                (d.id, h.range.page + 1, [r[0], r[1], r[2], r[3]])
+            };
+            match eng.add_highlight_on_search(target.0, target.1, target.2, "yellow") {
+                Ok(_) => {
+                    rf();
+                    show_toast(&u, &mut st.borrow_mut(), "Highlight added", false);
+                }
+                Err(e) => {
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_highlight_text_on_page(move |phrase| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let needle = phrase.trim();
+            if needle.is_empty() {
+                return;
+            }
+            let (doc_id, page) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                (d.id, s.current_page + 1)
+            };
+            match eng.add_highlight_find(doc_id, page, needle, true, "yellow") {
+                Ok(_) => {
+                    rf();
+                    show_toast(&u, &mut st.borrow_mut(), "Highlighted text", false);
+                }
+                Err(e) => {
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                }
+            }
         });
     }
     {
@@ -3833,8 +3974,8 @@ fn main() -> Result<(), slint::PlatformError> {
             w.send(WorkerJob::LoadSheet {
                 doc_id,
                 sheet: s.active_sheet,
-                rows: 60,
-                cols: 20,
+                rows: 0,
+                cols: 0,
             });
         });
     }
@@ -3876,8 +4017,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     w.send(WorkerJob::LoadSheet {
                         doc_id,
                         sheet,
-                        rows: 60,
-                        cols: 20,
+                        rows: 0,
+                        cols: 0,
                     });
                     if let Ok(info) = eng.document(doc_id) {
                         if let Some(u) = ui_w.upgrade() {

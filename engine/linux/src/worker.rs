@@ -301,8 +301,17 @@ impl WorkerPool {
                             let Some(info) = all_sheets.get(sheet as usize).cloned() else {
                                 continue;
                             };
-                            let r = rows.min(info.rows.max(30)).max(1).min(80);
-                            let c = cols.min(info.cols.max(12)).max(1).min(26);
+                            // Load full sheet rows (virtualized in Slint ListView) instead of truncating at 60/80 rows
+                            let r = if rows == 0 {
+                                info.rows.max(40).min(5000)
+                            } else {
+                                rows.max(info.rows.min(5000)).max(1)
+                            };
+                            let c = if cols == 0 {
+                                info.cols.max(12).min(52)
+                            } else {
+                                cols.max(info.cols.min(52)).max(1)
+                            };
                             let axes = engine.sheet_axes(doc_id, sheet, r, c).unwrap_or(SheetAxes {
                                 col_widths: vec![72.0; c as usize],
                                 row_heights: vec![20.0; r as usize],
@@ -430,7 +439,7 @@ fn run_save(
             .save_pdf(doc_id, if save_as { Some(path) } else { None })
             .map(|_| ()),
         DocumentKind::Word | DocumentKind::Sheets => engine.save_office(doc_id, path),
-        DocumentKind::Slides => Err(MobileError::Command("Slides are read-only".into())),
+        DocumentKind::Slides => engine.export_office(doc_id, "pptx", path),
     };
     match res {
         Ok(()) => on_event(WorkerEvent::Saved {

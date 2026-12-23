@@ -143,8 +143,8 @@ export component MainWindow inherits Window {
     in property <bool> pill-visible: true;
     in property <string> page-text: "";
     in property <string> slide-notes: "";
-    in-out property <bool> viewer-left-open: true;
-    in-out property <int> viewer-left-tab: 0;
+    in-out property <bool> viewer-search-open: false;
+    in-out property <bool> viewer-comments-open: false;
     in-out property <bool> viewer-right-open: false;
     in property <[OutlineRow]> outline;
     in property <[CommentRow]> comments;
@@ -152,9 +152,13 @@ export component MainWindow inherits Window {
     in property <int> active-hit-idx: -1;
     in-out property <string> search-query: "";
     in-out property <string> new-comment-text: "";
+    in-out property <string> quick-highlight-text: "";
     in-out property <string> word-insert-text: "";
     in property <[SheetTabRow]> sheet-tabs;
     in property <int> active-sheet: 0;
+    in property <string> active-sheet-name: "";
+    in property <int> sheet-row-count: 0;
+    in property <int> sheet-col-count: 0;
     in property <[GridColHeader]> grid-cols;
     in property <[GridRowData]> grid-rows;
     in property <int> selected-row: 0;
@@ -309,8 +313,13 @@ export component MainWindow inherits Window {
     callback viewer-export-text();
     callback viewer-export-pdf();
     callback viewer-copy-text();
+    callback viewer-copy-any(string);
     callback viewer-search(string);
     callback viewer-select-search-hit(int);
+    callback viewer-prev-search-hit();
+    callback viewer-next-search-hit();
+    callback viewer-highlight-active-hit();
+    callback viewer-highlight-text-on-page(string);
     callback viewer-highlight-hit(int, float, float, float, float);
     callback viewer-add-comment(string);
     callback viewer-delete-comment(int, int);
@@ -358,10 +367,10 @@ export component MainWindow inherits Window {
                     return accept;
                 }
                 if ev.text == "f" || ev.text == "F" {
-                    if root.doc-open {
+                    if root.doc-open && root.doc-kind-id != 3 {
                         root.active-tab = 1;
-                        root.viewer-left-open = true;
-                        root.viewer-left-tab = 2;
+                        root.viewer-search-open = true;
+                        root.viewer-comments-open = false;
                     }
                     return accept;
                 }
@@ -419,6 +428,11 @@ export component MainWindow inherits Window {
                 }
                 if root.shortcuts-modal-open {
                     root.shortcuts-modal-open = false;
+                    return accept;
+                }
+                if root.active-tab == 1 && (root.viewer-search-open || root.viewer-comments-open) {
+                    root.viewer-search-open = false;
+                    root.viewer-comments-open = false;
                     return accept;
                 }
                 if root.active-tab == 2 && (root.inspector-kind == 1 || root.inspector-kind == 2) {
@@ -580,8 +594,8 @@ export component MainWindow inherits Window {
                         pill-visible: root.pill-visible;
                         page-text: root.page-text;
                         slide-notes: root.slide-notes;
-                        left-panel-open <=> root.viewer-left-open;
-                        left-tab <=> root.viewer-left-tab;
+                        search-open <=> root.viewer-search-open;
+                        comments-open <=> root.viewer-comments-open;
                         right-panel-open <=> root.viewer-right-open;
                         is-fullscreen: root.is-fullscreen;
                         outline: root.outline;
@@ -590,9 +604,13 @@ export component MainWindow inherits Window {
                         active-hit-idx: root.active-hit-idx;
                         search-query <=> root.search-query;
                         new-comment-text <=> root.new-comment-text;
+                        quick-highlight-text <=> root.quick-highlight-text;
                         word-insert-text <=> root.word-insert-text;
                         sheet-tabs: root.sheet-tabs;
                         active-sheet: root.active-sheet;
+                        active-sheet-name: root.active-sheet-name;
+                        sheet-row-count: root.sheet-row-count;
+                        sheet-col-count: root.sheet-col-count;
                         grid-cols: root.grid-cols;
                         grid-rows: root.grid-rows;
                         selected-row: root.selected-row;
@@ -634,8 +652,13 @@ export component MainWindow inherits Window {
                         export-text => { root.viewer-export-text(); }
                         export-pdf => { root.viewer-export-pdf(); }
                         copy-page-text => { root.viewer-copy-text(); }
+                        copy-text(t) => { root.viewer-copy-any(t); }
                         run-search(q) => { root.viewer-search(q); }
                         select-search-hit(idx) => { root.viewer-select-search-hit(idx); }
+                        prev-search-hit => { root.viewer-prev-search-hit(); }
+                        next-search-hit => { root.viewer-next-search-hit(); }
+                        highlight-active-hit => { root.viewer-highlight-active-hit(); }
+                        highlight-text-on-page(t) => { root.viewer-highlight-text-on-page(t); }
                         highlight-hit(p, x0, y0, x1, y1) => { root.viewer-highlight-hit(p, x0, y0, x1, y1); }
                         add-comment(t) => { root.viewer-add-comment(t); }
                         delete-comment(p, i) => { root.viewer-delete-comment(p, i); }

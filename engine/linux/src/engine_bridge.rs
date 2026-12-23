@@ -180,11 +180,11 @@ impl EngineBridge {
             json!({
                 "doc": doc,
                 "page": page_1based,
-                "kind": "note",
+                "type": "note",
                 "contents": text,
                 "author": author,
                 "color": color,
-                "rect": [x, y, x + 28.0, y + 28.0]
+                "at": [x, y]
             }),
         )
     }
@@ -196,14 +196,36 @@ impl EngineBridge {
         rect: [f32; 4],
         color: &str,
     ) -> Result<String, MobileError> {
+        let [x0, y0, x1, y1] = rect;
         self.execute(
             "comment_add",
             json!({
                 "doc": doc,
                 "page": page_1based,
-                "kind": "highlight",
+                "type": "highlight",
                 "color": color,
-                "rect": [rect[0], rect[1], rect[2], rect[3]]
+                "quads": [[x0, y0, x1, y0, x0, y1, x1, y1]]
+            }),
+        )
+    }
+
+    pub fn add_highlight_find(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        needle: &str,
+        all: bool,
+        color: &str,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "type": "highlight",
+                "find": needle,
+                "all": all,
+                "color": color
             }),
         )
     }
