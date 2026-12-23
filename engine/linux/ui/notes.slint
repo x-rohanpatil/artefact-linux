@@ -1,4 +1,4 @@
-// Desk Notes & Checklists view — clean full-width writing canvas with explicit Save + checklists.
+// Desk Notes & Lists — responsive 3-pane desktop task/note workspace + pastel Sticky Wall.
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -8,9 +8,52 @@ export struct NoteListItem {
     id: string,
     title: string,
     summary: string,
+    body: string,
     date-label: string,
     is-list: bool,
+    is-sticky: bool,
     pinned: bool,
+    tone: int, // 0=Paper, 1=Butter, 2=Peach, 3=Sage, 4=Sky, 5=Lavender, 6=Blush, 7=Orchid
+}
+
+export struct TaskListRow {
+    id: string,
+    name: string,
+    color-idx: int,
+    count: int,
+}
+
+export struct TagRow {
+    name: string,
+    count: int,
+}
+
+export struct TagChipRow {
+    name: string,
+    selected: bool,
+}
+
+export struct SubTaskRow {
+    id: string,
+    text: string,
+    done: bool,
+}
+
+export struct TaskRow {
+    id: string,
+    title: string,
+    description: string,
+    done: bool,
+    archived: bool,
+    list-id: string,
+    list-name: string,
+    list-color-idx: int,
+    due-label: string,
+    due-overdue: bool,
+    due-today: bool,
+    tags: [string],
+    subtask-done: int,
+    subtask-total: int,
 }
 
 export struct CheckItemRow {
@@ -19,107 +62,358 @@ export struct CheckItemRow {
     done: bool,
 }
 
-export component NotesView inherits HorizontalLayout {
-    in property <[NoteListItem]> notes;
-    in property <string> active-id: "";
-    in-out property <string> active-title: "";
-    in-out property <string> active-body: "";
-    in-out property <bool> active-dirty: false;
-    in property <bool> active-is-list: false;
-    in property <bool> active-pinned: false;
-    in property <[CheckItemRow]> check-items;
-    in property <int> archived-count: 0;
-    in-out property <string> new-task-text: "";
+global WorkspacePalette {
+    public pure function list-color(idx: int) -> color {
+        idx == 1 ? Candy.tomato
+        : idx == 2 ? Candy.tangerine
+        : idx == 3 ? Candy.mint
+        : idx == 4 ? Candy.grape
+        : idx == 5 ? Candy.bubblegum
+        : idx == 6 ? Candy.lime
+        : Candy.sky
+    }
 
-    property <bool> note-body-has-focus: false;
-    changed active-id => { self.note-body-has-focus = false; }
-    changed active-is-list => { self.note-body-has-focus = false; }
+    public pure function tone-top(tone: int) -> color {
+        tone == 1 ? Theme.butter-top
+        : tone == 2 ? Theme.peach-top
+        : tone == 3 ? Theme.sage-top
+        : tone == 4 ? Theme.sky-top
+        : tone == 5 ? Theme.lavender-top
+        : tone == 6 ? Theme.blush-top
+        : tone == 7 ? Theme.orchid-top
+        : Theme.paper-top
+    }
 
-    callback select-note(string);
-    callback new-note();
-    callback new-checklist();
-    callback save-note(string, string);
-    callback toggle-pin();
-    callback delete-note();
-    callback toggle-check-item(string);
-    callback delete-check-item(string);
-    callback add-check-item(string);
-    callback archive-completed();
+    public pure function tone-bot(tone: int) -> color {
+        tone == 1 ? Theme.butter-bot
+        : tone == 2 ? Theme.peach-bot
+        : tone == 3 ? Theme.sage-bot
+        : tone == 4 ? Theme.sky-bot
+        : tone == 5 ? Theme.lavender-bot
+        : tone == 6 ? Theme.blush-bot
+        : tone == 7 ? Theme.orchid-bot
+        : Theme.paper-bot
+    }
 
-    padding: 20px;
-    spacing: 16px;
+    public pure function tone-ink(tone: int) -> color {
+        tone == 1 ? Theme.butter-ink
+        : tone == 2 ? Theme.peach-ink
+        : tone == 3 ? Theme.sage-ink
+        : tone == 4 ? Theme.sky-ink
+        : tone == 5 ? Theme.lavender-ink
+        : tone == 6 ? Theme.blush-ink
+        : tone == 7 ? Theme.orchid-ink
+        : Theme.paper-ink
+    }
 
-    // Left notes list panel
-    GlassPanel {
-        width: 280px;
+    public pure function swatch(tone: int) -> color {
+        tone == 1 ? #EEDB6E
+        : tone == 2 ? #F6B287
+        : tone == 3 ? #7CCBB9
+        : tone == 4 ? #8DC4F3
+        : tone == 5 ? #9893E6
+        : tone == 6 ? #F098AE
+        : tone == 7 ? #D8A3E2
+        : (Theme.dark ? #4C5374 : #E5EBF5)
+    }
+}
 
-        VerticalLayout {
-            padding: 14px;
-            spacing: 10px;
+component OrgRow inherits Rectangle {
+    in property <string> icon: "";
+    in property <color> dot-color: transparent;
+    in property <bool> show-dot: false;
+    in property <string> label;
+    in property <int> count: -1;
+    in property <bool> active: false;
+    in property <bool> removable: false;
+    in property <color> accent: Candy.sky;
+    callback clicked();
+    callback removed();
 
-            HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: "Notes & Lists";
-                    font-family: Theme.font-sans;
-                    font-size: 16px;
-                    font-weight: 700;
-                    color: Theme.ink;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
+    height: 32px;
+    border-radius: 9px;
+    background: active ? (Theme.dark ? accent.with-alpha(0.24) : accent.with-alpha(0.14)) : (touch.has-hover ? Theme.glass-hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: accent.with-alpha(0.35);
+    animate background { duration: 120ms; }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+
+        HorizontalLayout {
+            padding-left: 9px;
+            padding-right: removable ? 4px : 9px;
+            spacing: 8px;
+            alignment: start;
+
+            if icon != "": VerticalLayout {
+                alignment: center;
+                Icon {
+                    data: root.icon;
+                    icon-size: 14px;
+                    tint: root.active ? root.accent : Theme.ink-soft;
                 }
-                IconBtn { btn-size: 30px; icon: Icons.notebook; icon-tint: Candy.sky; clicked => { root.new-note(); } }
-                IconBtn { btn-size: 30px; icon: Icons.checklist; icon-tint: Candy.lime; clicked => { root.new-checklist(); } }
             }
 
-            Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
+            if show-dot: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.dot-color;
+                }
+            }
 
-            Flickable {
-                vertical-stretch: 1;
-                content-height: list-col.preferred-height + 8px;
+            Text {
+                text: root.label;
+                font-family: Theme.font-sans;
+                font-size: 12.5px;
+                font-weight: root.active ? 600 : 500;
+                color: root.active ? Theme.ink : Theme.ink-soft;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
 
-                list-col := VerticalLayout {
-                    width: parent.width;
-                    spacing: 6px;
+            if count >= 0 && !(removable && touch.has-hover): Text {
+                text: root.count;
+                font-family: Theme.font-mono;
+                font-size: 10.5px;
+                color: root.active ? root.accent : Theme.ink-faint;
+                vertical-alignment: center;
+            }
 
-                    for item in root.notes: Rectangle {
-                        height: 68px;
-                        border-radius: 14px;
-                        background: item.id == root.active-id ? Candy.sky.with-alpha(Theme.dark ? 0.25 : 0.14) : (t.has-hover ? Theme.glass-hover : transparent);
-                        border-width: item.id == root.active-id ? 1px : 0px;
-                        border-color: Candy.sky.with-alpha(0.35);
+            if removable && touch.has-hover: VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    btn-size: 20px;
+                    icon: Icons.x;
+                    danger: true;
+                    icon-tint: Candy.tomato;
+                    clicked => { root.removed(); }
+                }
+            }
+        }
+    }
+}
 
+component StickyCard inherits Rectangle {
+    in property <NoteListItem> note;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 172px;
+    border-radius: 18px;
+    background: @linear-gradient(165deg, WorkspacePalette.tone-top(note.tone) 0%, WorkspacePalette.tone-bot(note.tone) 100%);
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Candy.sky : (touch.has-hover ? Candy.sky.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99));
+    animate border-color { duration: 130ms; }
+    clip: true;
+
+    VerticalLayout {
+        padding: 15px;
+        spacing: 7px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: note.title != "" ? note.title : "Untitled Sticky";
+                font-family: Theme.font-sans;
+                font-size: 14.5px;
+                font-weight: 700;
+                color: WorkspacePalette.tone-ink(note.tone);
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if note.pinned: Icon {
+                data: Icons.pin;
+                icon-size: 13px;
+                tint: WorkspacePalette.tone-ink(note.tone).with-alpha(0.75);
+            }
+        }
+
+        Text {
+            text: note.body != "" ? note.body : "Click to write...";
+            font-family: Theme.font-sans;
+            font-size: 12.5px;
+            color: WorkspacePalette.tone-ink(note.tone).with-alpha(note.body != "" ? 0.82 : 0.45);
+            wrap: word-wrap;
+            vertical-stretch: 1;
+            overflow: elide;
+        }
+
+        Text {
+            text: note.date-label;
+            font-family: Theme.font-sans;
+            font-size: 10.5px;
+            color: WorkspacePalette.tone-ink(note.tone).with-alpha(0.58);
+            horizontal-alignment: right;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component TaskListItemCard inherits Rectangle {
+    in property <TaskRow> task;
+    in property <bool> selected: false;
+    callback select();
+    callback toggle-done();
+
+    border-radius: 14px;
+    background: selected
+        ? Candy.sky.with-alpha(Theme.dark ? 0.22 : 0.12)
+        : (touch.has-hover ? Theme.glass-hover : Theme.input-bg);
+    border-width: 1px;
+    border-color: selected
+        ? Candy.sky.with-alpha(0.55)
+        : (Theme.dark ? #FFFFFF14 : #17203312);
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 11px;
+        alignment: start;
+
+        // Round checkbox
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            y: 1px;
+            border-radius: 11px;
+            background: task.done ? Candy.lime : transparent;
+            border-width: task.done ? 0px : 1.8px;
+            border-color: task.due-overdue && !task.done ? Candy.tomato : Theme.ink-soft;
+            animate background { duration: 120ms; }
+
+            if task.done: Icon {
+                data: Icons.check;
+                icon-size: 13px;
+                tint: #FFFFFF;
+                x: 4.5px;
+                y: 4.5px;
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-done(); }
+            }
+        }
+
+        // Main title + metadata row
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 5px;
+
+            Text {
+                text: task.title != "" ? task.title : "Untitled task";
+                font-family: Theme.font-sans;
+                font-size: 13.5px;
+                font-weight: task.done ? 400 : 600;
+                color: task.done ? Theme.ink-faint : Theme.ink;
+                wrap: word-wrap;
+            }
+
+            if task.due-label != "" || task.subtask-total > 0 || task.list-name != "" || task.tags.length > 0: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                if task.due-label != "": Rectangle {
+                    height: 19px;
+                    border-radius: 6px;
+                    background: task.due-overdue && !task.done
+                        ? Candy.tomato.with-alpha(0.18)
+                        : (task.due-today && !task.done ? Candy.tangerine.with-alpha(0.18) : (Theme.dark ? #FFFFFF14 : #17203310));
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 4px;
+                        alignment: center;
                         VerticalLayout {
-                            padding: 12px;
-                            spacing: 4px;
-
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Text {
-                                    text: item.title != "" ? item.title : (item.is-list ? "Untitled List" : "Untitled Note");
-                                    font-family: Theme.font-sans;
-                                    font-size: 13.5px;
-                                    font-weight: 600;
-                                    color: Theme.ink;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                }
-                                if item.is-list: Icon { data: Icons.checklist; icon-size: 13px; tint: Candy.mint; }
-                                if item.pinned: Icon { data: Icons.pin; icon-size: 12px; tint: Candy.sky; }
-                            }
-
-                            Text {
-                                text: item.summary;
-                                font-family: Theme.font-sans;
-                                font-size: 11.5px;
-                                color: Theme.ink-soft;
-                                overflow: elide;
+                            alignment: center;
+                            Icon {
+                                data: Icons.calendar;
+                                icon-size: 10.5px;
+                                tint: task.due-overdue && !task.done ? Candy.tomato : (task.due-today && !task.done ? Candy.tangerine : Theme.ink-soft);
                             }
                         }
+                        Text {
+                            text: task.due-label;
+                            font-family: Theme.font-sans;
+                            font-size: 10.5px;
+                            font-weight: 600;
+                            color: task.due-overdue && !task.done ? Candy.tomato : (task.due-today && !task.done ? Candy.tangerine : Theme.ink-soft);
+                            vertical-alignment: center;
+                        }
+                    }
+                }
 
-                        t := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.select-note(item.id); }
+                if task.subtask-total > 0: Rectangle {
+                    height: 19px;
+                    border-radius: 6px;
+                    background: Theme.dark ? #FFFFFF12 : #1720330D;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 4px;
+                        alignment: center;
+                        Text {
+                            text: task.subtask-done + "/" + task.subtask-total;
+                            font-family: Theme.font-mono;
+                            font-size: 10px;
+                            color: task.subtask-done == task.subtask-total ? Candy.mint : Theme.ink-soft;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if task.list-name != "": HorizontalLayout {
+                    spacing: 4px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: WorkspacePalette.list-color(task.list-color-idx);
+                        }
+                    }
+                    Text {
+                        text: task.list-name;
+                        font-family: Theme.font-sans;
+                        font-size: 10.5px;
+                        color: Theme.ink-soft;
+                        vertical-alignment: center;
+                    }
+                }
+
+                for tg in task.tags: Rectangle {
+                    height: 19px;
+                    border-radius: 6px;
+                    background: Candy.grape.with-alpha(Theme.dark ? 0.22 : 0.12);
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        alignment: center;
+                        Text {
+                            text: "#" + tg;
+                            font-family: Theme.font-sans;
+                            font-size: 10.5px;
+                            font-weight: 500;
+                            color: Theme.dark ? #C6C4FF : Candy.grape;
+                            vertical-alignment: center;
                         }
                     }
                 }
@@ -127,313 +421,1274 @@ export component NotesView inherits HorizontalLayout {
         }
     }
 
-    // Right Full-Width Editor Surface
-    GlassPanel {
-        horizontal-stretch: 1;
+    touch := TouchArea {
+        x: 42px;
+        y: 0;
+        width: parent.width - 42px;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.select(); }
+    }
+}
 
-        if root.active-id == "": VerticalLayout {
-            alignment: center;
-            spacing: 12px;
-            Text {
-                text: "Select or create a note";
-                font-family: Theme.font-sans;
-                font-size: 16px;
-                font-weight: 600;
-                color: Theme.ink-soft;
-                horizontal-alignment: center;
-            }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 10px;
-                CandyPill { label: "New Note"; icon: Icons.notebook; clicked => { root.new-note(); } }
-                CandyPill { label: "New Checklist"; icon: Icons.checklist; filled: false; clicked => { root.new-checklist(); } }
+export component NotesView inherits HorizontalLayout {
+    // View mode: 0=All Tasks, 1=Today, 2=Upcoming, 3=Sticky Wall, 4=Notes, 5=Completed/Archive, 6=List, 7=Tag
+    in property <int> view-mode: 0;
+    in property <string> view-title: "All Tasks";
+    in property <int> view-count: 0;
+    in property <string> active-list-id: "";
+    in property <string> active-tag: "";
+
+    // Organizer counts & data
+    in property <int> count-all: 0;
+    in property <int> count-today: 0;
+    in property <int> count-upcoming: 0;
+    in property <int> count-stickies: 0;
+    in property <int> count-notes: 0;
+    in property <int> count-completed: 0;
+    in property <[TaskListRow]> task-lists;
+    in property <[TagRow]> tags-list;
+
+    // Center content models
+    in property <[TaskRow]> tasks;
+    in property <[NoteListItem]> sticky-notes;
+    in property <[NoteListItem]> text-notes;
+
+    // Inspector selection (0=none, 1=task, 2=note/sticky)
+    in property <int> inspector-kind: 0;
+    in property <string> active-id: "";
+    in-out property <string> active-title: "";
+    in-out property <string> active-body: "";
+    in-out property <bool> active-dirty: false;
+
+    // Task inspector fields
+    in property <bool> active-task-done: false;
+    in property <bool> active-task-archived: false;
+    in-out property <string> active-task-list-id: "";
+    in-out property <string> active-task-due: "";
+    in property <[TagChipRow]> active-task-tag-rows;
+    in property <[SubTaskRow]> active-subtasks;
+
+    // Note / Sticky inspector fields
+    in property <bool> active-is-sticky: false;
+    in property <bool> active-pinned: false;
+    in-out property <int> active-tone: 0;
+
+    // Quick-add input state
+    in-out property <string> new-task-title: "";
+    in-out property <string> new-list-name: "";
+    in-out property <string> new-tag-name: "";
+    in-out property <string> new-subtask-text: "";
+    property <bool> adding-list: false;
+    property <bool> adding-tag: false;
+
+    // Callbacks — Organizer
+    callback select-view(int);
+    callback select-list(string);
+    callback select-tag(string);
+    callback add-list(string);
+    callback remove-list(string);
+    callback add-tag(string);
+    callback remove-tag(string);
+
+    // Callbacks — Tasks
+    callback add-task(string);
+    callback select-task(string);
+    callback toggle-task-done(string);
+    callback save-task(string, string, string, string); // title, desc, list_id, due
+    callback toggle-task-tag(string);
+    callback set-task-due-preset(int); // 0=none, 1=today, 2=tomorrow, 3=+7d
+    callback add-subtask(string);
+    callback toggle-subtask(string);
+    callback delete-subtask(string);
+    callback archive-task();
+    callback restore-task();
+    callback archive-all-done();
+    callback clear-archive();
+    callback delete-task();
+
+    // Callbacks — Notes & Stickies
+    callback select-note(string);
+    callback new-note();
+    callback new-sticky();
+    callback save-note(string, string, int); // title, body, tone
+    callback toggle-pin();
+    callback delete-note();
+    callback close-inspector();
+
+    padding: 16px;
+    spacing: 12px;
+
+    // ==================== PANE 1: Left Organizer Column ====================
+    GlassPanel {
+        width: Math.max(180px, Math.min(220px, root.width * 0.21));
+        horizontal-stretch: 0;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: org-col.preferred-height + 24px;
+
+            org-col := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                spacing: 6px;
+
+                Text {
+                    text: "Notes & Lists";
+                    font-family: Theme.font-sans;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.ink;
+                }
+
+                Rectangle { height: 2px; }
+
+                Text {
+                    text: "VIEWS";
+                    font-family: Theme.font-sans;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    letter-spacing: 1.0px;
+                    color: Theme.ink-faint;
+                }
+
+                OrgRow {
+                    icon: Icons.inbox;
+                    label: "All Tasks";
+                    count: root.count-all;
+                    active: root.view-mode == 0;
+                    accent: Candy.sky;
+                    clicked => { root.select-view(0); }
+                }
+                OrgRow {
+                    icon: Icons.calendar;
+                    label: "Today";
+                    count: root.count-today;
+                    active: root.view-mode == 1;
+                    accent: Candy.tangerine;
+                    clicked => { root.select-view(1); }
+                }
+                OrgRow {
+                    icon: Icons.calendar;
+                    label: "Upcoming";
+                    count: root.count-upcoming;
+                    active: root.view-mode == 2;
+                    accent: Candy.grape;
+                    clicked => { root.select-view(2); }
+                }
+                OrgRow {
+                    icon: Icons.sticky;
+                    label: "Sticky Wall";
+                    count: root.count-stickies;
+                    active: root.view-mode == 3;
+                    accent: Candy.lemon;
+                    clicked => { root.select-view(3); }
+                }
+                OrgRow {
+                    icon: Icons.notebook;
+                    label: "Notes";
+                    count: root.count-notes;
+                    active: root.view-mode == 4;
+                    accent: Candy.mint;
+                    clicked => { root.select-view(4); }
+                }
+                OrgRow {
+                    icon: Icons.archive;
+                    label: "Completed";
+                    count: root.count-completed;
+                    active: root.view-mode == 5;
+                    accent: Candy.lime;
+                    clicked => { root.select-view(5); }
+                }
+
+                Rectangle { height: 4px; }
+                Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
+                Rectangle { height: 2px; }
+
+                // Custom color-coded Lists
+                HorizontalLayout {
+                    Text {
+                        text: "LISTS";
+                        font-family: Theme.font-sans;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 1.0px;
+                        color: Theme.ink-faint;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    IconBtn {
+                        btn-size: 20px;
+                        icon: root.adding-list ? Icons.x : Icons.plus;
+                        icon-tint: Theme.ink-soft;
+                        clicked => {
+                            root.adding-list = !root.adding-list;
+                        }
+                    }
+                }
+
+                for lst in root.task-lists: OrgRow {
+                    show-dot: true;
+                    dot-color: WorkspacePalette.list-color(lst.color-idx);
+                    label: lst.name;
+                    count: lst.count;
+                    active: root.view-mode == 6 && root.active-list-id == lst.id;
+                    accent: WorkspacePalette.list-color(lst.color-idx);
+                    removable: root.task-lists.length > 1;
+                    clicked => { root.select-list(lst.id); }
+                    removed => { root.remove-list(lst.id); }
+                }
+
+                if root.adding-list: Rectangle {
+                    height: 30px;
+                    border-radius: 8px;
+                    background: Theme.input-bg;
+                    border-width: 1px;
+                    border-color: Candy.sky.with-alpha(0.55);
+                    clip: true;
+
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: MouseCursor.text;
+                        clicked => { list-add-in.focus(); }
+                    }
+
+                    list-add-in := TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text <=> root.new-list-name;
+                        font-family: Theme.font-sans;
+                        font-size: 12px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        init => { self.focus(); }
+                        accepted => {
+                            if root.new-list-name != "" {
+                                root.add-list(root.new-list-name);
+                                root.new-list-name = "";
+                                root.adding-list = false;
+                            }
+                        }
+                    }
+                    if root.new-list-name == "": Text {
+                        x: 8px;
+                        height: parent.height;
+                        text: "List name + Enter";
+                        font-family: Theme.font-sans;
+                        font-size: 11.5px;
+                        color: Theme.ink-faint;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle { height: 4px; }
+                Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
+                Rectangle { height: 2px; }
+
+                // Tags
+                HorizontalLayout {
+                    Text {
+                        text: "TAGS";
+                        font-family: Theme.font-sans;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 1.0px;
+                        color: Theme.ink-faint;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    IconBtn {
+                        btn-size: 20px;
+                        icon: root.adding-tag ? Icons.x : Icons.plus;
+                        icon-tint: Theme.ink-soft;
+                        clicked => {
+                            root.adding-tag = !root.adding-tag;
+                        }
+                    }
+                }
+
+                for tg in root.tags-list: OrgRow {
+                    icon: Icons.tag;
+                    label: tg.name;
+                    count: tg.count;
+                    active: root.view-mode == 7 && root.active-tag == tg.name;
+                    accent: Candy.grape;
+                    removable: true;
+                    clicked => { root.select-tag(tg.name); }
+                    removed => { root.remove-tag(tg.name); }
+                }
+
+                if root.adding-tag: Rectangle {
+                    height: 30px;
+                    border-radius: 8px;
+                    background: Theme.input-bg;
+                    border-width: 1px;
+                    border-color: Candy.grape.with-alpha(0.55);
+                    clip: true;
+
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: MouseCursor.text;
+                        clicked => { tag-add-in.focus(); }
+                    }
+
+                    tag-add-in := TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text <=> root.new-tag-name;
+                        font-family: Theme.font-sans;
+                        font-size: 12px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        init => { self.focus(); }
+                        accepted => {
+                            if root.new-tag-name != "" {
+                                root.add-tag(root.new-tag-name);
+                                root.new-tag-name = "";
+                                root.adding-tag = false;
+                            }
+                        }
+                    }
+                    if root.new-tag-name == "": Text {
+                        x: 8px;
+                        height: parent.height;
+                        text: "Tag name + Enter";
+                        font-family: Theme.font-sans;
+                        font-size: 11.5px;
+                        color: Theme.ink-faint;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
+    }
 
-        if root.active-id != "": VerticalLayout {
-            padding: 24px;
-            spacing: 14px;
+    // ==================== PANE 2: Center List / Sticky Wall / Notes ====================
+    GlassPanel {
+        horizontal-stretch: 1;
+        min-width: 240px;
 
-            // Header bar: Editable Title (with pencil icon) + Save + Pin + Delete
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            // Center Header
             HorizontalLayout {
                 spacing: 10px;
                 alignment: start;
 
-                title-box := Rectangle {
-                    horizontal-stretch: 1;
-                    height: 44px;
-                    border-radius: 10px;
-                    background: title-in.has-focus ? Theme.input-bg : (title-hover.has-hover ? Theme.glass-hover : transparent);
-                    border-width: title-in.has-focus ? 1px : 0px;
-                    border-color: Candy.sky.with-alpha(0.45);
-                    animate background { duration: 120ms; }
+                Text {
+                    text: root.view-title;
+                    font-family: Theme.font-sans;
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
 
-                    title-hover := TouchArea {
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 11px;
+                        background: Theme.dark ? #FFFFFF18 : #17203310;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            alignment: center;
+                            Text {
+                                text: root.view-count;
+                                font-family: Theme.font-mono;
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: Theme.ink-soft;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if root.view-mode == 3: CandyPill {
+                    pill-height: 30px;
+                    label: "New Sticky";
+                    icon: Icons.plus;
+                    tint: Candy.tangerine;
+                    clicked => { root.new-sticky(); }
+                }
+
+                if root.view-mode == 4: CandyPill {
+                    pill-height: 30px;
+                    label: "New Note";
+                    icon: Icons.plus;
+                    tint: Candy.mint;
+                    clicked => { root.new-note(); }
+                }
+
+                if (root.view-mode == 0 || root.view-mode == 1 || root.view-mode == 2 || root.view-mode == 6 || root.view-mode == 7): CandyPill {
+                    pill-height: 30px;
+                    label: "Archive Done";
+                    filled: false;
+                    clicked => { root.archive-all-done(); }
+                }
+
+                if root.view-mode == 5 && root.tasks.length > 0: CandyPill {
+                    pill-height: 30px;
+                    label: "Clear All";
+                    filled: false;
+                    clicked => { root.clear-archive(); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
+
+            // ---- TASK LIST VIEWS (All, Today, Upcoming, Completed, List, Tag) ----
+            if root.view-mode != 3 && root.view-mode != 4: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 10px;
+
+                // Quick "+ Add New Task" bar
+                if root.view-mode != 5: Rectangle {
+                    height: 40px;
+                    border-radius: 12px;
+                    background: Theme.input-bg;
+                    border-width: quick-task-in.has-focus ? 1.5px : 1px;
+                    border-color: quick-task-in.has-focus ? Candy.sky.with-alpha(0.7) : (Theme.dark ? #FFFFFF18 : #17203314);
+                    clip: true;
+
+                    TouchArea {
                         width: 100%;
                         height: 100%;
                         mouse-cursor: MouseCursor.text;
-                        clicked => { title-in.focus(); }
+                        clicked => { quick-task-in.focus(); }
+                    }
+
+                    if root.new-task-title == "": Text {
+                        x: 36px;
+                        width: parent.width - 96px;
+                        height: parent.height;
+                        text: "Add a new task and press Enter...";
+                        font-family: Theme.font-sans;
+                        font-size: 13px;
+                        color: Theme.ink-faint;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
 
                     HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 10px;
+                        padding-left: 12px;
+                        padding-right: 6px;
                         spacing: 8px;
                         alignment: start;
-
-                        title-in := TextInput {
-                            horizontal-stretch: 1;
-                            height: 100%;
-                            text <=> root.active-title;
-                            font-family: Theme.font-sans;
-                            font-size: 23px;
-                            font-weight: 700;
-                            color: root.active-is-list ? Theme.sage-accent : Theme.paper-accent;
-                            vertical-alignment: center;
-                            edited => { root.active-dirty = true; }
-                            accepted => {
-                                root.save-note(root.active-title, root.active-body);
-                            }
-                        }
 
                         VerticalLayout {
                             alignment: center;
                             Icon {
-                                data: Icons.edit;
+                                data: Icons.plus;
                                 icon-size: 16px;
-                                tint: (title-in.has-focus || title-hover.has-hover) ? Candy.sky : Theme.ink-faint;
+                                tint: quick-task-in.has-focus ? Candy.sky : Theme.ink-faint;
+                            }
+                        }
+
+                        quick-task-in := TextInput {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            height: 100%;
+                            text <=> root.new-task-title;
+                            font-family: Theme.font-sans;
+                            font-size: 13px;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            accepted => {
+                                if root.new-task-title != "" {
+                                    root.add-task(root.new-task-title);
+                                    root.new-task-title = "";
+                                }
+                            }
+                        }
+
+                        if root.new-task-title != "": VerticalLayout {
+                            alignment: center;
+                            CandyPill {
+                                pill-height: 28px;
+                                label: "Add";
+                                tint: Candy.sky;
+                                clicked => {
+                                    root.add-task(root.new-task-title);
+                                    root.new-task-title = "";
+                                }
                             }
                         }
                     }
                 }
 
-                // Explicit Save button (shown when editing title/body or when changes are unsaved)
-                if root.active-dirty || title-in.has-focus || root.note-body-has-focus: VerticalLayout {
-                    alignment: center;
-                    CandyPill {
-                        pill-height: 32px;
-                        label: "Save";
-                        icon: Icons.save;
-                        tint: root.active-dirty ? Candy.sky : Candy.mint;
-                        clicked => {
-                            root.save-note(root.active-title, root.active-body);
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: task-col.preferred-height + 16px;
+
+                    task-col := VerticalLayout {
+                        width: parent.width;
+                        spacing: 7px;
+
+                        if root.tasks.length == 0: Rectangle {
+                            height: 160px;
+                            border-radius: 16px;
+                            background: transparent;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        data: root.view-mode == 5 ? Icons.archive : Icons.checklist;
+                                        icon-size: 28px;
+                                        tint: Theme.ink-faint;
+                                    }
+                                }
+                                Text {
+                                    text: root.view-mode == 5 ? "No completed tasks yet" : "No tasks here yet";
+                                    font-family: Theme.font-sans;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: root.view-mode == 5 ? "Completed or archived tasks appear here." : "Type above to add your first task.";
+                                    font-family: Theme.font-sans;
+                                    font-size: 12px;
+                                    color: Theme.ink-faint;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+
+                        for t in root.tasks: TaskListItemCard {
+                            task: t;
+                            selected: root.inspector-kind == 1 && root.active-id == t.id;
+                            select => { root.select-task(t.id); }
+                            toggle-done => { root.toggle-task-done(t.id); }
                         }
                     }
                 }
+            }
 
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn {
-                        icon: Icons.pin;
-                        active: root.active-pinned;
-                        clicked => { root.toggle-pin(); }
+            // ---- STICKY WALL VIEW ----
+            if root.view-mode == 3: wall-flick := Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: wall-col.preferred-height + 16px;
+
+                property <length> approx-wall-w: root.width - 260px - (root.inspector-kind != 0 ? 320px : 0px);
+                property <int> wall-cols: Math.max(1, Math.min(4, Math.floor((self.approx-wall-w + 12px) / 215px)));
+                property <int> wall-items: root.sticky-notes.length + 1;
+                property <int> wall-rows: Math.ceil(self.wall-items / self.wall-cols);
+
+                wall-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 12px;
+
+                    for r in wall-flick.wall-rows: HorizontalLayout {
+                        spacing: 12px;
+
+                        for c in wall-flick.wall-cols: Rectangle {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            property <int> idx: r * wall-flick.wall-cols + c;
+
+                            if idx < root.sticky-notes.length: StickyCard {
+                                width: 100%;
+                                note: root.sticky-notes[idx];
+                                selected: root.inspector-kind == 2 && root.active-id == root.sticky-notes[idx].id;
+                                clicked => { root.select-note(root.sticky-notes[idx].id); }
+                            }
+
+                            if idx == root.sticky-notes.length: Rectangle {
+                                width: 100%;
+                                height: 172px;
+                                border-radius: 18px;
+                                background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
+                                border-width: 1.5px;
+                                border-color: add-sticky-touch.has-hover ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF22 : #1720331A);
+                                animate background { duration: 130ms; }
+                                animate border-color { duration: 130ms; }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Icon {
+                                            data: Icons.plus;
+                                            icon-size: 28px;
+                                            tint: add-sticky-touch.has-hover ? Candy.sky : Theme.ink-soft;
+                                        }
+                                    }
+                                    Text {
+                                        text: "New Sticky";
+                                        font-family: Theme.font-sans;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+
+                                add-sticky-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.new-sticky(); }
+                                }
+                            }
+                        }
                     }
                 }
+            }
 
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn {
-                        icon: Icons.trash;
-                        danger: true;
-                        clicked => { root.delete-note(); }
+            // ---- NOTES LIST VIEW ----
+            if root.view-mode == 4: Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: note-col.preferred-height + 16px;
+
+                note-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 8px;
+
+                    if root.text-notes.length == 0: Rectangle {
+                        height: 160px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Icon { data: Icons.notebook; icon-size: 28px; tint: Theme.ink-faint; }
+                            }
+                            Text {
+                                text: "No notes yet";
+                                font-family: Theme.font-sans;
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: Theme.ink-soft;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Click + New Note to start writing.";
+                                font-family: Theme.font-sans;
+                                font-size: 12px;
+                                color: Theme.ink-faint;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    for n in root.text-notes: Rectangle {
+                        height: 78px;
+                        border-radius: 14px;
+                        background: (root.inspector-kind == 2 && root.active-id == n.id)
+                            ? Candy.mint.with-alpha(Theme.dark ? 0.22 : 0.14)
+                            : (nt.has-hover ? Theme.glass-hover : Theme.input-bg);
+                        border-width: 1px;
+                        border-color: (root.inspector-kind == 2 && root.active-id == n.id)
+                            ? Candy.mint.with-alpha(0.55)
+                            : (Theme.dark ? #FFFFFF14 : #17203312);
+                        animate background { duration: 120ms; }
+
+                        HorizontalLayout {
+                            padding: 13px;
+                            spacing: 10px;
+
+                            Rectangle {
+                                width: 4px;
+                                border-radius: 2px;
+                                background: WorkspacePalette.swatch(n.tone);
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: n.title != "" ? n.title : "Untitled Note";
+                                        font-family: Theme.font-sans;
+                                        font-size: 14px;
+                                        font-weight: 700;
+                                        color: Theme.ink;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    if n.pinned: Icon { data: Icons.pin; icon-size: 12px; tint: Candy.sky; }
+                                    Text {
+                                        text: n.date-label;
+                                        font-family: Theme.font-sans;
+                                        font-size: 10.5px;
+                                        color: Theme.ink-faint;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: n.summary;
+                                    font-family: Theme.font-sans;
+                                    font-size: 12px;
+                                    color: Theme.ink-soft;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        nt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-note(n.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== PANE 3: Contextual Right Inspector Drawer ====================
+    if root.inspector-kind != 0: GlassPanel {
+        width: root.inspector-kind == 2 && root.view-mode == 4
+            ? Math.max(300px, Math.min(480px, root.width * 0.44))
+            : Math.max(260px, Math.min(340px, root.width * 0.30));
+        horizontal-stretch: 0;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            // Inspector Header
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.inspector-kind == 1 ? "Task Details" : (root.active-is-sticky ? "Sticky Note" : "Note Editor");
+                    font-family: Theme.font-sans;
+                    font-size: 13px;
+                    font-weight: 700;
+                    letter-spacing: 0.3px;
+                    color: Theme.ink-soft;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                if root.inspector-kind == 2: IconBtn {
+                    btn-size: 26px;
+                    icon: Icons.pin;
+                    active: root.active-pinned;
+                    clicked => { root.toggle-pin(); }
+                }
+                IconBtn {
+                    btn-size: 26px;
+                    icon: Icons.x;
+                    icon-tint: Theme.ink-soft;
+                    clicked => { root.close-inspector(); }
+                }
+            }
+
+            // Title input with pencil icon
+            Rectangle {
+                height: 38px;
+                border-radius: 10px;
+                background: Theme.input-bg;
+                border-width: insp-title-in.has-focus ? 1.5px : 1px;
+                border-color: insp-title-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203312);
+                clip: true;
+
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: MouseCursor.text;
+                    clicked => { insp-title-in.focus(); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    alignment: start;
+
+                    insp-title-in := TextInput {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 100%;
+                        text <=> root.active-title;
+                        font-family: Theme.font-sans;
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        edited => { root.active-dirty = true; }
+                        accepted => {
+                            if root.inspector-kind == 1 {
+                                root.save-task(root.active-title, root.active-body, root.active-task-list-id, root.active-task-due);
+                            } else {
+                                root.save-note(root.active-title, root.active-body, root.active-tone);
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            data: Icons.edit;
+                            icon-size: 14px;
+                            tint: insp-title-in.has-focus ? Candy.sky : Theme.ink-faint;
+                        }
+                    }
+                }
+            }
+
+            // Scrollable Inspector Body
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: insp-body.preferred-height + 12px;
+
+                insp-body := VerticalLayout {
+                    width: parent.width;
+                    spacing: 12px;
+
+                    // Description / Body canvas
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: root.inspector-kind == 1 ? "NOTES" : "CONTENT";
+                            font-family: Theme.font-sans;
+                            font-size: 9.5px;
+                            font-weight: 700;
+                            letter-spacing: 1.0px;
+                            color: Theme.ink-faint;
+                        }
+                        Rectangle {
+                            height: root.inspector-kind == 1 ? 88px : 260px;
+                            border-radius: 10px;
+                            background: Theme.input-bg;
+                            border-width: insp-desc-in.has-focus ? 1.5px : 1px;
+                            border-color: insp-desc-in.has-focus ? Candy.sky.with-alpha(0.55) : (Theme.dark ? #FFFFFF14 : #17203312);
+                            clip: true;
+
+                            TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: MouseCursor.text;
+                                clicked => { insp-desc-in.focus(); }
+                            }
+
+                            if root.active-body == "": Text {
+                                x: 10px;
+                                y: 9px;
+                                width: parent.width - 20px;
+                                text: root.inspector-kind == 1 ? "Add details..." : "Start writing...";
+                                font-family: Theme.font-sans;
+                                font-size: 12.5px;
+                                color: Theme.ink-faint;
+                            }
+
+                            insp-desc-in := TextInput {
+                                x: 10px;
+                                y: 9px;
+                                width: parent.width - 20px;
+                                height: parent.height - 18px;
+                                text <=> root.active-body;
+                                font-family: Theme.font-sans;
+                                font-size: 12.5px;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                                single-line: false;
+                                edited => { root.active-dirty = true; }
+                            }
+                        }
+                    }
+
+                    // ---- Task-only Inspector controls ----
+                    if root.inspector-kind == 1: VerticalLayout {
+                        spacing: 12px;
+
+                        // List assignment
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "LIST";
+                                font-family: Theme.font-sans;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                letter-spacing: 1.0px;
+                                color: Theme.ink-faint;
+                            }
+                            for r in Math.ceil(root.task-lists.length / 3.0): HorizontalLayout {
+                                spacing: 5px;
+                                for c in 3: Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 26px;
+                                    property <int> idx: r * 3 + c;
+                                    if idx < root.task-lists.length: Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        border-radius: 8px;
+                                        background: root.active-task-list-id == root.task-lists[idx].id
+                                            ? WorkspacePalette.list-color(root.task-lists[idx].color-idx).with-alpha(0.24)
+                                            : Theme.input-bg;
+                                        border-width: 1px;
+                                        border-color: root.active-task-list-id == root.task-lists[idx].id
+                                            ? WorkspacePalette.list-color(root.task-lists[idx].color-idx)
+                                            : (Theme.dark ? #FFFFFF14 : #17203312);
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            spacing: 4px;
+                                            alignment: center;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 6px;
+                                                    height: 6px;
+                                                    border-radius: 3px;
+                                                    background: WorkspacePalette.list-color(root.task-lists[idx].color-idx);
+                                                }
+                                            }
+                                            Text {
+                                                text: root.task-lists[idx].name;
+                                                font-family: Theme.font-sans;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                color: Theme.ink;
+                                                overflow: elide;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.active-task-list-id = root.task-lists[idx].id;
+                                                root.active-dirty = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Due date
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "DUE DATE";
+                                font-family: Theme.font-sans;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                letter-spacing: 1.0px;
+                                color: Theme.ink-faint;
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                for preset in [
+                                    { label: "None", id: 0 },
+                                    { label: "Today", id: 1 },
+                                    { label: "Tmrw", id: 2 },
+                                    { label: "+7d", id: 3 },
+                                ]: Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 24px;
+                                    border-radius: 7px;
+                                    background: preset-touch.has-hover ? Theme.glass-hover : Theme.input-bg;
+                                    border-width: 1px;
+                                    border-color: Theme.dark ? #FFFFFF14 : #17203312;
+                                    Text {
+                                        text: preset.label;
+                                        font-family: Theme.font-sans;
+                                        font-size: 10.5px;
+                                        font-weight: 500;
+                                        color: Theme.ink-soft;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    preset-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-task-due-preset(preset.id); }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                height: 32px;
+                                border-radius: 8px;
+                                background: Theme.input-bg;
+                                border-width: due-in.has-focus ? 1.5px : 1px;
+                                border-color: due-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203312);
+                                clip: true;
+
+                                TouchArea {
+                                    width: 100%;
+                                    height: 100%;
+                                    mouse-cursor: MouseCursor.text;
+                                    clicked => { due-in.focus(); }
+                                }
+                                if root.active-task-due == "": Text {
+                                    x: 10px;
+                                    height: parent.height;
+                                    text: "YYYY-MM-DD";
+                                    font-family: Theme.font-mono;
+                                    font-size: 11.5px;
+                                    color: Theme.ink-faint;
+                                    vertical-alignment: center;
+                                }
+                                due-in := TextInput {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: parent.height;
+                                    text <=> root.active-task-due;
+                                    font-family: Theme.font-mono;
+                                    font-size: 11.5px;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    edited => { root.active-dirty = true; }
+                                }
+                            }
+                        }
+
+                        // Tags assignment
+                        if root.active-task-tag-rows.length > 0: VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "TAGS";
+                                font-family: Theme.font-sans;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                letter-spacing: 1.0px;
+                                color: Theme.ink-faint;
+                            }
+                            for r in Math.ceil(root.active-task-tag-rows.length / 3.0): HorizontalLayout {
+                                spacing: 5px;
+                                for c in 3: Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 24px;
+                                    property <int> idx: r * 3 + c;
+                                    if idx < root.active-task-tag-rows.length: Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        border-radius: 7px;
+                                        background: root.active-task-tag-rows[idx].selected
+                                            ? Candy.grape.with-alpha(Theme.dark ? 0.34 : 0.18)
+                                            : Theme.input-bg;
+                                        border-width: 1px;
+                                        border-color: root.active-task-tag-rows[idx].selected
+                                            ? Candy.grape
+                                            : (Theme.dark ? #FFFFFF14 : #17203312);
+                                        Text {
+                                            text: "#" + root.active-task-tag-rows[idx].name;
+                                            font-family: Theme.font-sans;
+                                            font-size: 10.5px;
+                                            font-weight: root.active-task-tag-rows[idx].selected ? 600 : 400;
+                                            color: root.active-task-tag-rows[idx].selected
+                                                ? (Theme.dark ? #FFFFFF : Candy.grape)
+                                                : Theme.ink-soft;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-task-tag(root.active-task-tag-rows[idx].name); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
+
+                        // Subtasks
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "SUBTASKS";
+                                font-family: Theme.font-sans;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                letter-spacing: 1.0px;
+                                color: Theme.ink-faint;
+                            }
+
+                            Rectangle {
+                                height: 32px;
+                                border-radius: 8px;
+                                background: Theme.input-bg;
+                                border-width: sub-in.has-focus ? 1.5px : 1px;
+                                border-color: sub-in.has-focus ? Candy.mint.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203312);
+                                clip: true;
+
+                                TouchArea {
+                                    width: 100%;
+                                    height: 100%;
+                                    mouse-cursor: MouseCursor.text;
+                                    clicked => { sub-in.focus(); }
+                                }
+                                if root.new-subtask-text == "": Text {
+                                    x: 10px;
+                                    height: parent.height;
+                                    text: "+ Add subtask & press Enter";
+                                    font-family: Theme.font-sans;
+                                    font-size: 11.5px;
+                                    color: Theme.ink-faint;
+                                    vertical-alignment: center;
+                                }
+                                sub-in := TextInput {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: parent.height;
+                                    text <=> root.new-subtask-text;
+                                    font-family: Theme.font-sans;
+                                    font-size: 12px;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    accepted => {
+                                        if root.new-subtask-text != "" {
+                                            root.add-subtask(root.new-subtask-text);
+                                            root.new-subtask-text = "";
+                                        }
+                                    }
+                                }
+                            }
+
+                            for st in root.active-subtasks: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: Theme.dark ? #FFFFFF08 : #17203306;
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 4px;
+                                    spacing: 8px;
+                                    Rectangle {
+                                        width: 16px;
+                                        height: 16px;
+                                        y: 7px;
+                                        border-radius: 8px;
+                                        background: st.done ? Candy.mint : transparent;
+                                        border-width: st.done ? 0px : 1.5px;
+                                        border-color: Theme.ink-soft;
+                                        if st.done: Icon {
+                                            data: Icons.check;
+                                            icon-size: 10px;
+                                            tint: #FFFFFF;
+                                            x: 3px;
+                                            y: 3px;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-subtask(st.id); }
+                                        }
+                                    }
+                                    Text {
+                                        text: st.text;
+                                        font-family: Theme.font-sans;
+                                        font-size: 12px;
+                                        color: st.done ? Theme.ink-faint : Theme.ink;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconBtn {
+                                            btn-size: 20px;
+                                            icon: Icons.x;
+                                            icon-tint: Theme.ink-faint;
+                                            clicked => { root.delete-subtask(st.id); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Note / Sticky-only Color Tone Swatches ----
+                    if root.inspector-kind == 2: VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "CARD COLOR";
+                            font-family: Theme.font-sans;
+                            font-size: 9.5px;
+                            font-weight: 700;
+                            letter-spacing: 1.0px;
+                            color: Theme.ink-faint;
+                        }
+                        HorizontalLayout {
+                            spacing: 7px;
+                            alignment: start;
+                            for tone-idx in 8: Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: WorkspacePalette.swatch(tone-idx);
+                                border-width: root.active-tone == tone-idx ? 2.5px : 1px;
+                                border-color: root.active-tone == tone-idx ? Candy.sky : (Theme.dark ? #FFFFFF33 : #17203324);
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.active-tone = tone-idx;
+                                        root.active-dirty = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
 
-            // Spacious full-width writing canvas (scrollable for long notes)
-            if !root.active-is-list: Rectangle {
-                vertical-stretch: 1;
-                border-radius: 14px;
-                background: Theme.input-bg;
-                border-width: 1px;
-                border-color: body-in.has-focus ? Candy.sky.with-alpha(0.45) : (Theme.dark ? #FFFFFF14 : #17203312);
-                animate border-color { duration: 120ms; }
-                clip: true;
+            // Inspector Footer: Delete / Archive / Restore + Save
+            HorizontalLayout {
+                spacing: 6px;
 
-                body-flick := Flickable {
-                    width: 100%;
-                    height: 100%;
-                    content-width: self.width;
-                    content-height: Math.max(self.height, body-in.preferred-height + 36px);
-
-                    TouchArea {
-                        width: 100%;
-                        height: parent.content-height;
-                        mouse-cursor: MouseCursor.text;
-                        clicked => { body-in.focus(); }
-                    }
-
-                    if root.active-body == "": Text {
-                        x: 18px;
-                        y: 16px;
-                        width: parent.width - 36px;
-                        text: "Start writing...";
-                        font-family: Theme.font-sans;
-                        font-size: 14.5px;
-                        color: Theme.ink-faint;
-                    }
-
-                    body-in := TextInput {
-                        x: 18px;
-                        y: 16px;
-                        width: parent.width - 36px;
-                        height: Math.max(body-flick.height - 32px, self.preferred-height);
-                        text <=> root.active-body;
-                        font-family: Theme.font-sans;
-                        font-size: 14.5px;
-                        color: Theme.ink;
-                        wrap: word-wrap;
-                        single-line: false;
-                        edited => { root.active-dirty = true; }
-                        changed has-focus => { root.note-body-has-focus = self.has-focus; }
-                    }
-                }
-            }
-
-            // Interactive Checklist mode
-            if root.active-is-list: VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 10px;
-
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 38px;
-                        border-radius: Theme.radius-pill;
-                        background: Theme.input-bg;
-                        border-width: task-in.has-focus ? 1.5px : 1px;
-                        border-color: task-in.has-focus ? Candy.lime.with-alpha(0.7) : (Theme.dark ? #FFFFFF18 : #17203314);
-
-                        TouchArea {
-                            width: 100%;
-                            height: 100%;
-                            mouse-cursor: MouseCursor.text;
-                            clicked => { task-in.focus(); }
+                IconBtn {
+                    btn-size: 32px;
+                    icon: Icons.trash;
+                    danger: true;
+                    clicked => {
+                        if root.inspector-kind == 1 {
+                            root.delete-task();
+                        } else {
+                            root.delete-note();
                         }
-
-                        task-in := TextInput {
-                            x: 14px;
-                            y: 0;
-                            width: parent.width - 28px;
-                            height: parent.height;
-                            text <=> root.new-task-text;
-                            font-family: Theme.font-sans;
-                            font-size: 13px;
-                            color: Theme.ink;
-                            vertical-alignment: center;
-                            accepted => {
-                                if root.new-task-text != "" {
-                                    root.add-check-item(root.new-task-text);
-                                    root.new-task-text = "";
-                                }
-                            }
-                        }
-
-                        if root.new-task-text == "": Text {
-                            x: 14px;
-                            width: parent.width - 28px;
-                            height: parent.height;
-                            text: "Add a task and press Enter...";
-                            font-family: Theme.font-sans;
-                            font-size: 13px;
-                            color: Theme.ink-faint;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    CandyPill {
-                        label: "Add";
-                        icon: Icons.plus;
-                        tint: Candy.lime;
-                        clicked => {
-                            if root.new-task-text != "" {
-                                root.add-check-item(root.new-task-text);
-                                root.new-task-text = "";
-                            }
-                        }
-                    }
-
-                    CandyPill {
-                        label: "Archive Done";
-                        filled: false;
-                        clicked => { root.archive-completed(); }
                     }
                 }
 
-                Flickable {
-                    vertical-stretch: 1;
-                    content-height: cl.preferred-height + 16px;
+                if root.inspector-kind == 1 && !root.active-task-archived: IconBtn {
+                    btn-size: 32px;
+                    icon: Icons.archive;
+                    icon-tint: Theme.ink-soft;
+                    clicked => { root.archive-task(); }
+                }
+                if root.inspector-kind == 1 && root.active-task-archived: IconBtn {
+                    btn-size: 32px;
+                    icon: Icons.restore;
+                    icon-tint: Candy.sky;
+                    clicked => { root.restore-task(); }
+                }
 
-                    cl := VerticalLayout {
-                        width: parent.width;
-                        spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
 
-                        for ci in root.check-items: Rectangle {
-                            height: 44px;
-                            border-radius: 14px;
-                            background: ci.done ? (Theme.dark ? #00000040 : Theme.sage-ink.with-alpha(0.10)) : Theme.input-bg;
-                            border-width: 1px;
-                            border-color: Theme.dark ? #FFFFFF14 : #17203312;
-
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 10px;
-                                spacing: 10px;
-
-                                Rectangle {
-                                    width: 22px;
-                                    height: 22px;
-                                    y: 11px;
-                                    border-radius: 11px;
-                                    background: ci.done ? Candy.lime : transparent;
-                                    border-width: ci.done ? 0px : 1.8px;
-                                    border-color: Theme.ink-soft;
-
-                                    if ci.done: Icon {
-                                        data: Icons.check;
-                                        icon-size: 13px;
-                                        tint: #FFFFFF;
-                                        x: 4.5px;
-                                        y: 4.5px;
-                                    }
-
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.toggle-check-item(ci.id); }
-                                    }
-                                }
-
-                                Text {
-                                    text: ci.text;
-                                    font-family: Theme.font-sans;
-                                    font-size: 14px;
-                                    color: ci.done ? Theme.ink-soft : Theme.ink;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconBtn {
-                                        btn-size: 28px;
-                                        icon: Icons.x;
-                                        icon-tint: Theme.ink-faint;
-                                        clicked => { root.delete-check-item(ci.id); }
-                                    }
-                                }
-                            }
-                        }
-
-                        if root.archived-count > 0: Text {
-                            text: root.archived-count + " archived completed item(s)";
-                            font-family: Theme.font-sans;
-                            font-size: 12px;
-                            color: Theme.ink-faint;
-                            horizontal-alignment: center;
+                CandyPill {
+                    pill-height: 32px;
+                    label: "Save";
+                    icon: Icons.save;
+                    tint: root.active-dirty ? Candy.sky : Candy.mint;
+                    clicked => {
+                        if root.inspector-kind == 1 {
+                            root.save-task(root.active-title, root.active-body, root.active-task-list-id, root.active-task-due);
+                        } else {
+                            root.save-note(root.active-title, root.active-body, root.active-tone);
                         }
                     }
                 }

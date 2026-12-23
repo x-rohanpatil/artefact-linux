@@ -37,7 +37,10 @@ thread_local! {
 }
 
 use crate::engine_bridge::EngineBridge;
-use crate::models::{AppSettings, CheckItem, LibraryData, Note, NoteKind, PinnedWorkspace, RecentFile, ThemeChoice};
+use crate::models::{
+    AppSettings, LibraryData, Note, NoteKind, PinnedWorkspace, RecentFile, SubTask, TaskItem,
+    TaskList, ThemeChoice,
+};
 use crate::reader_viewport::{
     DocLayout, MAX_ZOOM_PCT, MIN_ZOOM_PCT, PageCache, compute_layout, raster_scale_for_page,
     zoom_bucket,
@@ -83,6 +86,11 @@ struct AppState {
     selected_row: u32,
     selected_col: u32,
     active_note_id: Option<String>,
+    notes_view_mode: i32, // 0=All, 1=Today, 2=Upcoming, 3=Sticky Wall, 4=Notes, 5=Completed, 6=List, 7=Tag
+    notes_active_list_id: String,
+    notes_active_tag: String,
+    inspector_kind: i32, // 0=none, 1=task, 2=note/sticky
+    active_task_id: Option<String>,
     desk_filter: i32,
     desk_search: String,
     last_page_text: String,
@@ -208,52 +216,307 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
     ui.set_desk_notes(ModelRc::new(VecModel::from(desk_notes)));
 }
 
-fn sync_notes_list(ui: &MainWindow, state: &AppState) {
-    let items: Vec<NoteListItem> = state
+fn today_iso() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn offset_iso(days: i64) -> String {
+    (chrono::Local::now() + chrono::Duration::days(days))
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+fn format_due_label(due: &str, today: &str, tomorrow: &str) -> (String, bool, bool) {
+    let d = due.trim();
+    if d.is_empty() {
+        return (String::new(), false, false);
+    }
+    if d == today {
+        return ("Today".into(), false, true);
+    }
+    if d == tomorrow {
+        return ("Tomorrow".into(), false, false);
+    }
+    if d < today {
+        return (d.to_string(), true, false);
+    }
+    (d.to_string(), false, false)
+}
+
+fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
+    let today = today_iso();
+    let tomorrow = offset_iso(1);
+
+    let count_all = state.library.tasks.iter().filter(|t| !t.archived).count() as i32;
+    let count_today = state
+        .library
+        .tasks
+        .iter()
+        .filter(|t| !t.archived && t.due_date == today)
+        .count() as i32;
+    let count_upcoming = state
+        .library
+        .tasks
+        .iter()
+        .filter(|t| !t.archived && !t.due_date.is_empty() && t.due_date.as_str() > today.as_str())
+        .count() as i32;
+    let count_completed = state
+        .library
+        .tasks
+        .iter()
+        .filter(|t| t.archived || t.done)
+        .count() as i32;
+    let count_stickies = state
         .library
         .notes
         .iter()
+        .filter(|n| n.kind == NoteKind::Text && n.is_sticky)
+        .count() as i32;
+    let count_notes = state
+        .library
+        .notes
+        .iter()
+        .filter(|n| n.kind == NoteKind::Text && !n.is_sticky)
+        .count() as i32;
+
+    ui.set_notes_view_mode(state.notes_view_mode);
+    ui.set_notes_active_list_id(state.notes_active_list_id.clone().into());
+    ui.set_notes_active_tag(state.notes_active_tag.clone().into());
+    ui.set_count_all(count_all);
+    ui.set_count_today(count_today);
+    ui.set_count_upcoming(count_upcoming);
+    ui.set_count_stickies(count_stickies);
+    ui.set_count_notes(count_notes);
+    ui.set_count_completed(count_completed);
+
+    let list_rows: Vec<TaskListRow> = state
+        .library
+        .task_lists
+        .iter()
+        .map(|l| {
+            let count = state
+                .library
+                .tasks
+                .iter()
+                .filter(|t| !t.archived && t.list_id == l.id)
+                .count() as i32;
+            TaskListRow {
+                id: l.id.clone().into(),
+                name: l.name.clone().into(),
+                color_idx: l.color_idx,
+                count,
+            }
+        })
+        .collect();
+    ui.set_task_lists(ModelRc::new(VecModel::from(list_rows)));
+
+    let tag_rows: Vec<TagRow> = state
+        .library
+        .tags
+        .iter()
+        .map(|tg| {
+            let count = state
+                .library
+                .tasks
+                .iter()
+                .filter(|t| !t.archived && t.tags.iter().any(|x| x == tg))
+                .count() as i32;
+            TagRow {
+                name: tg.clone().into(),
+                count,
+            }
+        })
+        .collect();
+    ui.set_tags_list(ModelRc::new(VecModel::from(tag_rows)));
+
+    let list_lookup: HashMap<&str, (&str, i32)> = state
+        .library
+        .task_lists
+        .iter()
+        .map(|l| (l.id.as_str(), (l.name.as_str(), l.color_idx)))
+        .collect();
+
+    let mut filtered_tasks: Vec<&TaskItem> = state
+        .library
+        .tasks
+        .iter()
+        .filter(|t| match state.notes_view_mode {
+            1 => !t.archived && t.due_date == today,
+            2 => !t.archived && !t.due_date.is_empty() && t.due_date.as_str() > today.as_str(),
+            5 => t.archived || t.done,
+            6 => !t.archived && t.list_id == state.notes_active_list_id,
+            7 => !t.archived && t.tags.iter().any(|x| x == &state.notes_active_tag),
+            _ => !t.archived,
+        })
+        .collect();
+    filtered_tasks.sort_by_key(|t| (t.done, t.due_date.is_empty(), t.due_date.as_str(), -t.updated));
+
+    let task_rows: Vec<TaskRow> = filtered_tasks
+        .into_iter()
+        .map(|t| {
+            let (due_label, due_overdue, due_today) = format_due_label(&t.due_date, &today, &tomorrow);
+            let (list_name, list_color_idx) = list_lookup
+                .get(t.list_id.as_str())
+                .copied()
+                .unwrap_or(("", 0));
+            let subtask_done = t.subtasks.iter().filter(|s| s.done).count() as i32;
+            let subtask_total = t.subtasks.len() as i32;
+            let tags_vec: Vec<slint::SharedString> = t.tags.iter().map(|x| x.clone().into()).collect();
+            TaskRow {
+                id: t.id.clone().into(),
+                title: t.title.clone().into(),
+                description: t.description.clone().into(),
+                done: t.done,
+                archived: t.archived,
+                list_id: t.list_id.clone().into(),
+                list_name: list_name.into(),
+                list_color_idx,
+                due_label: due_label.into(),
+                due_overdue,
+                due_today,
+                tags: ModelRc::new(VecModel::from(tags_vec)),
+                subtask_done,
+                subtask_total,
+            }
+        })
+        .collect();
+    let task_count = task_rows.len() as i32;
+    ui.set_tasks(ModelRc::new(VecModel::from(task_rows)));
+
+    let stickies: Vec<NoteListItem> = state
+        .library
+        .notes
+        .iter()
+        .filter(|n| n.kind == NoteKind::Text && n.is_sticky)
         .map(|n| NoteListItem {
             id: n.id.clone().into(),
             title: n.title.clone().into(),
             summary: n.summary().into(),
+            body: n.body.clone().into(),
             date_label: format_date_ms(n.updated).into(),
-            is_list: n.kind == NoteKind::List,
+            is_list: false,
+            is_sticky: true,
             pinned: n.pinned,
+            tone: n.tone,
         })
         .collect();
-    ui.set_notes_list(ModelRc::new(VecModel::from(items)));
+    let stickies_len = stickies.len() as i32;
+    ui.set_sticky_notes(ModelRc::new(VecModel::from(stickies)));
+
+    let text_notes: Vec<NoteListItem> = state
+        .library
+        .notes
+        .iter()
+        .filter(|n| n.kind == NoteKind::Text && !n.is_sticky)
+        .map(|n| NoteListItem {
+            id: n.id.clone().into(),
+            title: n.title.clone().into(),
+            summary: n.summary().into(),
+            body: n.body.clone().into(),
+            date_label: format_date_ms(n.updated).into(),
+            is_list: false,
+            is_sticky: false,
+            pinned: n.pinned,
+            tone: n.tone,
+        })
+        .collect();
+    let notes_len = text_notes.len() as i32;
+    ui.set_text_notes(ModelRc::new(VecModel::from(text_notes)));
+
+    let (title, count) = match state.notes_view_mode {
+        1 => ("Today".to_string(), task_count),
+        2 => ("Upcoming".to_string(), task_count),
+        3 => ("Sticky Wall".to_string(), stickies_len),
+        4 => ("Notes".to_string(), notes_len),
+        5 => ("Completed".to_string(), task_count),
+        6 => {
+            let name = state
+                .library
+                .task_lists
+                .iter()
+                .find(|l| l.id == state.notes_active_list_id)
+                .map(|l| l.name.clone())
+                .unwrap_or_else(|| "List".into());
+            (name, task_count)
+        }
+        7 => (format!("#{}", state.notes_active_tag), task_count),
+        _ => ("All Tasks".to_string(), task_count),
+    };
+    ui.set_notes_view_title(title.into());
+    ui.set_notes_view_count(count);
 }
 
-fn sync_active_note(ui: &MainWindow, state: &AppState) {
-    let Some(id) = state.active_note_id.as_deref() else {
-        ui.set_active_note_id("".into());
-        ui.set_active_note_dirty(false);
-        return;
-    };
-    let Some(note) = state.library.notes.iter().find(|n| n.id == id) else {
-        ui.set_active_note_id("".into());
-        ui.set_active_note_dirty(false);
-        return;
-    };
-    ui.set_active_note_id(note.id.clone().into());
-    ui.set_active_note_title(note.title.clone().into());
-    ui.set_active_note_body(note.body.clone().into());
-    ui.set_active_note_dirty(false);
-    ui.set_active_note_is_list(note.kind == NoteKind::List);
-    ui.set_active_note_pinned(note.pinned);
-    ui.set_archived_count(note.archived.len() as i32);
+fn sync_inspector(ui: &MainWindow, state: &AppState) {
+    match state.inspector_kind {
+        1 => {
+            let Some(tid) = state.active_task_id.as_deref() else {
+                ui.set_inspector_kind(0);
+                ui.set_active_note_id("".into());
+                return;
+            };
+            let Some(task) = state.library.tasks.iter().find(|t| t.id == tid) else {
+                ui.set_inspector_kind(0);
+                ui.set_active_note_id("".into());
+                return;
+            };
+            ui.set_inspector_kind(1);
+            ui.set_active_note_id(task.id.clone().into());
+            ui.set_active_note_title(task.title.clone().into());
+            ui.set_active_note_body(task.description.clone().into());
+            ui.set_active_note_dirty(false);
+            ui.set_active_task_done(task.done);
+            ui.set_active_task_archived(task.archived);
+            ui.set_active_task_list_id(task.list_id.clone().into());
+            ui.set_active_task_due(task.due_date.clone().into());
 
-    let checks: Vec<CheckItemRow> = note
-        .items
-        .iter()
-        .map(|ci| CheckItemRow {
-            id: ci.id.clone().into(),
-            text: ci.text.clone().into(),
-            done: ci.done,
-        })
-        .collect();
-    ui.set_check_items(ModelRc::new(VecModel::from(checks)));
+            let tag_rows: Vec<TagChipRow> = state
+                .library
+                .tags
+                .iter()
+                .map(|tg| TagChipRow {
+                    name: tg.clone().into(),
+                    selected: task.tags.iter().any(|x| x == tg),
+                })
+                .collect();
+            ui.set_active_task_tag_rows(ModelRc::new(VecModel::from(tag_rows)));
+
+            let subtasks: Vec<SubTaskRow> = task
+                .subtasks
+                .iter()
+                .map(|s| SubTaskRow {
+                    id: s.id.clone().into(),
+                    text: s.text.clone().into(),
+                    done: s.done,
+                })
+                .collect();
+            ui.set_active_subtasks(ModelRc::new(VecModel::from(subtasks)));
+        }
+        2 => {
+            let Some(nid) = state.active_note_id.as_deref() else {
+                ui.set_inspector_kind(0);
+                ui.set_active_note_id("".into());
+                return;
+            };
+            let Some(note) = state.library.notes.iter().find(|n| n.id == nid) else {
+                ui.set_inspector_kind(0);
+                ui.set_active_note_id("".into());
+                return;
+            };
+            ui.set_inspector_kind(2);
+            ui.set_active_note_id(note.id.clone().into());
+            ui.set_active_note_title(note.title.clone().into());
+            ui.set_active_note_body(note.body.clone().into());
+            ui.set_active_note_dirty(false);
+            ui.set_active_note_is_sticky(note.is_sticky);
+            ui.set_active_note_pinned(note.pinned);
+            ui.set_active_note_tone(note.tone);
+        }
+        _ => {
+            ui.set_inspector_kind(0);
+            ui.set_active_note_id("".into());
+            ui.set_active_note_dirty(false);
+        }
+    }
 }
 
 fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
@@ -1009,22 +1272,36 @@ fn main() -> Result<(), slint::PlatformError> {
         selected_row: 0,
         selected_col: 0,
         active_note_id: None,
+        notes_view_mode: 0,
+        notes_active_list_id: String::new(),
+        notes_active_tag: String::new(),
+        inspector_kind: 0,
+        active_task_id: None,
         desk_filter: 0,
         desk_search: String::new(),
         last_page_text: String::new(),
         toast_timer: Timer::default(),
     }));
 
-    // Select first note by default if present
+    // Select first task by default so the inspector feels alive right away
     {
         let mut st = state.borrow_mut();
-        st.active_note_id = st.library.notes.first().map(|n| n.id.clone());
+        st.notes_active_list_id = st
+            .library
+            .task_lists
+            .first()
+            .map(|l| l.id.clone())
+            .unwrap_or_default();
+        if let Some(first_task) = st.library.tasks.iter().find(|t| !t.archived) {
+            st.active_task_id = Some(first_task.id.clone());
+            st.inspector_kind = 1;
+        }
         st.zoom_pct = st.settings.default_zoom_pct;
         st.zoom_f = st.zoom_pct as f32;
         sync_workspaces(&ui, &st);
         sync_dashboard(&ui, &st);
-        sync_notes_list(&ui, &st);
-        sync_active_note(&ui, &st);
+        sync_notes_workspace(&ui, &st);
+        sync_inspector(&ui, &st);
     }
 
     // Worker pool communicating back to Slint UI thread via invoke_from_event_loop + thread_local! UI_CTX
@@ -1331,7 +1608,442 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ---- Notes & Checklists Callbacks ----
+    // ---- Notes & Lists 3-Pane Workspace + Sticky Wall Callbacks ----
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_notes_select_view(move |mode| {
+            let mut s = st.borrow_mut();
+            s.notes_view_mode = mode;
+            if mode == 3 {
+                s.inspector_kind = 0;
+            } else if mode == 4 {
+                if let Some(nid) = s
+                    .library
+                    .notes
+                    .iter()
+                    .find(|n| n.kind == NoteKind::Text && !n.is_sticky)
+                    .map(|n| n.id.clone())
+                {
+                    s.active_note_id = Some(nid);
+                    s.inspector_kind = 2;
+                } else {
+                    s.inspector_kind = 0;
+                }
+            }
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_notes_select_list(move |lid| {
+            let mut s = st.borrow_mut();
+            s.notes_view_mode = 6;
+            s.notes_active_list_id = lid.to_string();
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_notes_select_tag(move |tg| {
+            let mut s = st.borrow_mut();
+            s.notes_view_mode = 7;
+            s.notes_active_tag = tg.to_string();
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_notes_add_list(move |name| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            let color_idx = s.library.task_lists.len() as i32;
+            let list = TaskList::new(trimmed, color_idx);
+            let lid = list.id.clone();
+            s.library.task_lists.push(list);
+            s.notes_view_mode = 6;
+            s.notes_active_list_id = lid;
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_notes_remove_list(move |lid| {
+            let mut s = st.borrow_mut();
+            if s.library.task_lists.len() <= 1 {
+                return;
+            }
+            s.library.task_lists.retain(|l| l.id != lid.as_str());
+            let fallback = s.library.task_lists[0].id.clone();
+            for t in &mut s.library.tasks {
+                if t.list_id == lid.as_str() {
+                    t.list_id = fallback.clone();
+                }
+            }
+            if s.notes_view_mode == 6 && s.notes_active_list_id == lid.as_str() {
+                s.notes_view_mode = 0;
+                s.notes_active_list_id = fallback;
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_notes_add_tag(move |name| {
+            let trimmed = name.trim().trim_start_matches('#');
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            if !s.library.tags.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+                s.library.tags.push(trimmed.to_string());
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_notes_remove_tag(move |name| {
+            let mut s = st.borrow_mut();
+            s.library.tags.retain(|t| t != name.as_str());
+            for t in &mut s.library.tasks {
+                t.tags.retain(|x| x != name.as_str());
+            }
+            if s.notes_view_mode == 7 && s.notes_active_tag == name.as_str() {
+                s.notes_view_mode = 0;
+                s.notes_active_tag.clear();
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_add(move |title| {
+            let trimmed = title.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            let list_id = if s.notes_view_mode == 6 && !s.notes_active_list_id.is_empty() {
+                s.notes_active_list_id.clone()
+            } else {
+                s.library
+                    .task_lists
+                    .first()
+                    .map(|l| l.id.clone())
+                    .unwrap_or_default()
+            };
+            let due_date = match s.notes_view_mode {
+                1 => today_iso(),
+                2 => offset_iso(1),
+                _ => String::new(),
+            };
+            let mut task = TaskItem::new(trimmed, list_id, due_date);
+            if s.notes_view_mode == 7 && !s.notes_active_tag.is_empty() {
+                task.tags.push(s.notes_active_tag.clone());
+            }
+            let tid = task.id.clone();
+            s.library.tasks.insert(0, task);
+            s.active_task_id = Some(tid);
+            s.inspector_kind = 1;
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_select(move |tid| {
+            let mut s = st.borrow_mut();
+            s.active_task_id = Some(tid.to_string());
+            s.inspector_kind = 1;
+            if let Some(u) = ui_w.upgrade() {
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_toggle_done(move |tid| {
+            let mut s = st.borrow_mut();
+            if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid.as_str()) {
+                t.done = !t.done;
+                t.touch();
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
+                    sync_inspector(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_save(move |title, desc, list_id, due| {
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.title = title.to_string();
+                    t.description = desc.to_string();
+                    t.list_id = list_id.to_string();
+                    t.due_date = due.trim().to_string();
+                    t.touch();
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_active_note_dirty(false);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, "Saved task", false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_toggle_tag(move |tag| {
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    if let Some(pos) = t.tags.iter().position(|x| x == tag.as_str()) {
+                        t.tags.remove(pos);
+                    } else {
+                        t.tags.push(tag.to_string());
+                    }
+                    t.touch();
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_due_preset(move |preset| {
+            let mut s = st.borrow_mut();
+            let due = match preset {
+                1 => today_iso(),
+                2 => offset_iso(1),
+                3 => offset_iso(7),
+                _ => String::new(),
+            };
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.due_date = due.clone();
+                    t.touch();
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_active_task_due(due.into());
+                    sync_notes_workspace(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_subtask_add(move |text| {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.subtasks.push(SubTask::new(trimmed));
+                    t.touch();
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_subtask_toggle(move |sid| {
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    if let Some(sub) = t.subtasks.iter_mut().find(|x| x.id == sid.as_str()) {
+                        sub.done = !sub.done;
+                    }
+                    t.touch();
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_subtask_delete(move |sid| {
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.subtasks.retain(|x| x.id != sid.as_str());
+                    t.touch();
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_archive(move || {
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.archived = true;
+                    t.done = true;
+                    t.touch();
+                }
+                s.inspector_kind = 0;
+                s.active_task_id = None;
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, "Archived task", false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_restore(move || {
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.archived = false;
+                    t.done = false;
+                    t.touch();
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, "Restored task", false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_archive_all_done(move || {
+            let mut s = st.borrow_mut();
+            let mut count = 0usize;
+            for t in &mut s.library.tasks {
+                if t.done && !t.archived {
+                    t.archived = true;
+                    t.touch();
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, format!("Archived {count} completed task(s)"), false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_clear_archive(move || {
+            let mut s = st.borrow_mut();
+            s.library.tasks.retain(|t| !(t.archived || t.done));
+            if s.inspector_kind == 1 {
+                s.inspector_kind = 0;
+                s.active_task_id = None;
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+                show_toast(&u, &mut s, "Cleared completed tasks", false);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_delete(move || {
+            let mut s = st.borrow_mut();
+            if let Some(tid) = s.active_task_id.take() {
+                s.library.tasks.retain(|t| t.id != tid);
+                s.inspector_kind = 0;
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
+        });
+    }
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
@@ -1341,11 +2053,34 @@ fn main() -> Result<(), slint::PlatformError> {
             let id = note.id.clone();
             s.library.notes.insert(0, note);
             s.active_note_id = Some(id);
+            s.notes_view_mode = 4;
+            s.inspector_kind = 2;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_dashboard(&u, &s);
-                sync_notes_list(&u, &s);
-                sync_active_note(&u, &s);
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+                u.set_active_tab(2);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_new_sticky(move || {
+            let mut s = st.borrow_mut();
+            let tone = ((s.library.notes.len() % 7) + 1) as i32; // cycle pastel/jewel tones 1..=7
+            let note = Note::new_sticky("Sticky Note", "", tone);
+            let id = note.id.clone();
+            s.library.notes.insert(0, note);
+            s.active_note_id = Some(id);
+            s.notes_view_mode = 3;
+            s.inspector_kind = 2;
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_dashboard(&u, &s);
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -1355,15 +2090,22 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_new_checklist(move || {
             let mut s = st.borrow_mut();
-            let note = Note::new_list("Untitled List", vec![CheckItem::new("First task")]);
-            let id = note.id.clone();
-            s.library.notes.insert(0, note);
-            s.active_note_id = Some(id);
+            let list_id = s
+                .library
+                .task_lists
+                .first()
+                .map(|l| l.id.clone())
+                .unwrap_or_default();
+            let task = TaskItem::new("New task", list_id, today_iso());
+            let tid = task.id.clone();
+            s.library.tasks.insert(0, task);
+            s.active_task_id = Some(tid);
+            s.notes_view_mode = 0;
+            s.inspector_kind = 1;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
-                sync_dashboard(&u, &s);
-                sync_notes_list(&u, &s);
-                sync_active_note(&u, &s);
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -1373,9 +2115,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_open_note(move |id| {
             let mut s = st.borrow_mut();
+            let is_sticky = s
+                .library
+                .notes
+                .iter()
+                .find(|n| n.id == id.as_str())
+                .map(|n| n.is_sticky)
+                .unwrap_or(false);
             s.active_note_id = Some(id.to_string());
+            s.inspector_kind = 2;
+            if is_sticky {
+                s.notes_view_mode = 3;
+            } else {
+                s.notes_view_mode = 4;
+            }
             if let Some(u) = ui_w.upgrade() {
-                sync_active_note(&u, &s);
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -1383,19 +2139,20 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
-        ui.on_note_save(move |title, body| {
+        ui.on_note_save(move |title, body, tone| {
             let mut s = st.borrow_mut();
             if let Some(id) = s.active_note_id.clone() {
                 if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
                     n.title = title.to_string();
                     n.body = body.to_string();
+                    n.tone = tone.clamp(0, 7);
                     n.touch();
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
                     sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
+                    sync_notes_workspace(&u, &s);
                     show_toast(&u, &mut s, "Saved note", false);
                 }
             }
@@ -1415,8 +2172,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
                 }
             }
         });
@@ -1428,12 +2185,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = st.borrow_mut();
             if let Some(id) = s.active_note_id.take() {
                 s.library.notes.retain(|n| n.id != id);
-                s.active_note_id = s.library.notes.first().map(|n| n.id.clone());
+                s.inspector_kind = 0;
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
                 }
             }
         });
@@ -1441,77 +2198,11 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
-        ui.on_note_add_check(move |text| {
+        ui.on_notes_close_inspector(move || {
             let mut s = st.borrow_mut();
-            if let Some(id) = s.active_note_id.clone() {
-                if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
-                    n.items.push(CheckItem::new(text.to_string()));
-                    n.touch();
-                }
-                let _ = s.paths.save_library(&s.library);
-                if let Some(u) = ui_w.upgrade() {
-                    sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s);
-                }
-            }
-        });
-    }
-    {
-        let st = state.clone();
-        let ui_w = ui_weak.clone();
-        ui.on_note_toggle_check(move |cid| {
-            let mut s = st.borrow_mut();
-            if let Some(id) = s.active_note_id.clone() {
-                if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
-                    if let Some(item) = n.items.iter_mut().find(|i| i.id == cid.as_str()) {
-                        item.toggle();
-                    }
-                    n.touch();
-                }
-                let _ = s.paths.save_library(&s.library);
-                if let Some(u) = ui_w.upgrade() {
-                    sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s);
-                }
-            }
-        });
-    }
-    {
-        let st = state.clone();
-        let ui_w = ui_weak.clone();
-        ui.on_note_delete_check(move |cid| {
-            let mut s = st.borrow_mut();
-            if let Some(id) = s.active_note_id.clone() {
-                if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
-                    n.items.retain(|i| i.id != cid.as_str());
-                    n.touch();
-                }
-                let _ = s.paths.save_library(&s.library);
-                if let Some(u) = ui_w.upgrade() {
-                    sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s);
-                }
-            }
-        });
-    }
-    {
-        let st = state.clone();
-        let ui_w = ui_weak.clone();
-        ui.on_note_archive_done(move || {
-            let mut s = st.borrow_mut();
-            if let Some(id) = s.active_note_id.clone() {
-                if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
-                    n.archive_completed();
-                }
-                let _ = s.paths.save_library(&s.library);
-                if let Some(u) = ui_w.upgrade() {
-                    sync_dashboard(&u, &s);
-                    sync_notes_list(&u, &s);
-                    sync_active_note(&u, &s);
-                }
+            s.inspector_kind = 0;
+            if let Some(u) = ui_w.upgrade() {
+                sync_inspector(&u, &s);
             }
         });
     }

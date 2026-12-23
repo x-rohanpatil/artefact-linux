@@ -151,6 +151,11 @@ pub struct Note {
     pub pinned: bool,
     #[serde(default)]
     pub folder: String,
+    /// Pastel/jewel card tone: 0=Paper, 1=Butter, 2=Peach, 3=Sage, 4=Sky, 5=Lavender, 6=Blush, 7=Orchid
+    #[serde(default)]
+    pub tone: i32,
+    #[serde(default)]
+    pub is_sticky: bool,
     pub created: i64,
     pub updated: i64,
 }
@@ -167,6 +172,26 @@ impl Note {
             archived: Vec::new(),
             pinned: false,
             folder: String::new(),
+            tone: 0,
+            is_sticky: false,
+            created: now,
+            updated: now,
+        }
+    }
+
+    pub fn new_sticky(title: impl Into<String>, body: impl Into<String>, tone: i32) -> Self {
+        let now = chrono::Utc::now().timestamp_millis();
+        Self {
+            id: Uuid::new_v4().to_string(),
+            kind: NoteKind::Text,
+            title: title.into(),
+            body: body.into(),
+            items: Vec::new(),
+            archived: Vec::new(),
+            pinned: false,
+            folder: String::new(),
+            tone: tone.clamp(0, 7),
+            is_sticky: true,
             created: now,
             updated: now,
         }
@@ -183,6 +208,8 @@ impl Note {
             archived: Vec::new(),
             pinned: false,
             folder: String::new(),
+            tone: 3,
+            is_sticky: false,
             created: now,
             updated: now,
         }
@@ -230,6 +257,89 @@ impl Note {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubTask {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
+impl SubTask {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            text: text.into(),
+            done: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskList {
+    pub id: String,
+    pub name: String,
+    /// Palette index: 0=Sky, 1=Tomato, 2=Tangerine, 3=Mint, 4=Grape, 5=Bubblegum, 6=Lime
+    #[serde(default)]
+    pub color_idx: i32,
+}
+
+impl TaskList {
+    pub fn new(name: impl Into<String>, color_idx: i32) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            name: name.into(),
+            color_idx: color_idx.rem_euclid(7),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub list_id: String,
+    /// ISO date string "YYYY-MM-DD" or empty if unscheduled.
+    #[serde(default)]
+    pub due_date: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub subtasks: Vec<SubTask>,
+    pub created: i64,
+    pub updated: i64,
+}
+
+impl TaskItem {
+    pub fn new(title: impl Into<String>, list_id: String, due_date: String) -> Self {
+        let now = chrono::Utc::now().timestamp_millis();
+        Self {
+            id: Uuid::new_v4().to_string(),
+            title: title.into(),
+            description: String::new(),
+            done: false,
+            archived: false,
+            list_id,
+            due_date,
+            tags: Vec::new(),
+            subtasks: Vec::new(),
+            created: now,
+            updated: now,
+        }
+    }
+
+    pub fn touch(&mut self) {
+        self.updated = chrono::Utc::now().timestamp_millis();
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Folder {
     pub id: String,
     pub name: String,
@@ -245,4 +355,10 @@ pub struct LibraryData {
     pub notes: Vec<Note>,
     #[serde(default)]
     pub folders: Vec<Folder>,
+    #[serde(default)]
+    pub tasks: Vec<TaskItem>,
+    #[serde(default)]
+    pub task_lists: Vec<TaskList>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }

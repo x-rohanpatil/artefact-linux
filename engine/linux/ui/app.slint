@@ -13,10 +13,10 @@ import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
 import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData } from "viewer.slint";
-import { NotesView, NoteListItem, CheckItemRow } from "notes.slint";
+import { NotesView, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, CheckItemRow }
+export { WorkspaceRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -153,16 +153,37 @@ export component MainWindow inherits Window {
     in-out property <string> formula-text: "";
     in property <string> selected-cell-ref: "A1";
 
-    // Notes
-    in property <[NoteListItem]> notes-list;
+    // Notes & Lists 3-pane workspace
+    in property <int> notes-view-mode: 0;
+    in property <string> notes-view-title: "All Tasks";
+    in property <int> notes-view-count: 0;
+    in property <string> notes-active-list-id: "";
+    in property <string> notes-active-tag: "";
+    in property <int> count-all: 0;
+    in property <int> count-today: 0;
+    in property <int> count-upcoming: 0;
+    in property <int> count-stickies: 0;
+    in property <int> count-notes: 0;
+    in property <int> count-completed: 0;
+    in property <[TaskListRow]> task-lists;
+    in property <[TagRow]> tags-list;
+    in property <[TaskRow]> tasks;
+    in property <[NoteListItem]> sticky-notes;
+    in property <[NoteListItem]> text-notes;
+    in property <int> inspector-kind: 0; // 0=none, 1=task, 2=note/sticky
     in property <string> active-note-id: "";
     in-out property <string> active-note-title: "";
     in-out property <string> active-note-body: "";
     in-out property <bool> active-note-dirty: false;
-    in property <bool> active-note-is-list: false;
+    in property <bool> active-task-done: false;
+    in property <bool> active-task-archived: false;
+    in-out property <string> active-task-list-id: "";
+    in-out property <string> active-task-due: "";
+    in property <[TagChipRow]> active-task-tag-rows;
+    in property <[SubTaskRow]> active-subtasks;
+    in property <bool> active-note-is-sticky: false;
     in property <bool> active-note-pinned: false;
-    in property <[CheckItemRow]> check-items;
-    in property <int> archived-count: 0;
+    in-out property <int> active-note-tone: 0;
 
     // Settings
     in-out property <bool> reading-night-mode: false;
@@ -193,15 +214,34 @@ export component MainWindow inherits Window {
     callback remove-recent(string);
 
     callback new-note();
+    callback new-sticky();
     callback new-checklist();
     callback open-note(string);
-    callback note-save(string, string);
+    callback note-save(string, string, int);
     callback note-toggle-pin();
     callback note-delete();
-    callback note-toggle-check(string);
-    callback note-delete-check(string);
-    callback note-add-check(string);
-    callback note-archive-done();
+    callback notes-select-view(int);
+    callback notes-select-list(string);
+    callback notes-select-tag(string);
+    callback notes-add-list(string);
+    callback notes-remove-list(string);
+    callback notes-add-tag(string);
+    callback notes-remove-tag(string);
+    callback task-add(string);
+    callback task-select(string);
+    callback task-toggle-done(string);
+    callback task-save(string, string, string, string);
+    callback task-toggle-tag(string);
+    callback task-due-preset(int);
+    callback subtask-add(string);
+    callback subtask-toggle(string);
+    callback subtask-delete(string);
+    callback task-archive();
+    callback task-restore();
+    callback task-archive-all-done();
+    callback task-clear-archive();
+    callback task-delete();
+    callback notes-close-inspector();
 
     callback submit-password(string);
     callback cancel-password();
@@ -275,8 +315,10 @@ export component MainWindow inherits Window {
                     return accept;
                 }
                 if ev.text == "s" || ev.text == "S" {
-                    if root.active-tab == 2 && root.active-note-id != "" {
-                        root.note-save(root.active-note-title, root.active-note-body);
+                    if root.active-tab == 2 && root.inspector-kind == 1 {
+                        root.task-save(root.active-note-title, root.active-note-body, root.active-task-list-id, root.active-task-due);
+                    } else if root.active-tab == 2 && root.inspector-kind == 2 {
+                        root.note-save(root.active-note-title, root.active-note-body, root.active-note-tone);
                     } else if root.doc-open {
                         root.viewer-save();
                     }
@@ -558,25 +600,64 @@ export component MainWindow inherits Window {
                     if root.active-tab == 2: NotesView {
                         width: parent.width;
                         height: parent.height;
-                        notes: root.notes-list;
+                        view-mode: root.notes-view-mode;
+                        view-title: root.notes-view-title;
+                        view-count: root.notes-view-count;
+                        active-list-id: root.notes-active-list-id;
+                        active-tag: root.notes-active-tag;
+                        count-all: root.count-all;
+                        count-today: root.count-today;
+                        count-upcoming: root.count-upcoming;
+                        count-stickies: root.count-stickies;
+                        count-notes: root.count-notes;
+                        count-completed: root.count-completed;
+                        task-lists: root.task-lists;
+                        tags-list: root.tags-list;
+                        tasks: root.tasks;
+                        sticky-notes: root.sticky-notes;
+                        text-notes: root.text-notes;
+                        inspector-kind: root.inspector-kind;
                         active-id: root.active-note-id;
                         active-title <=> root.active-note-title;
                         active-body <=> root.active-note-body;
                         active-dirty <=> root.active-note-dirty;
-                        active-is-list: root.active-note-is-list;
+                        active-task-done: root.active-task-done;
+                        active-task-archived: root.active-task-archived;
+                        active-task-list-id <=> root.active-task-list-id;
+                        active-task-due <=> root.active-task-due;
+                        active-task-tag-rows: root.active-task-tag-rows;
+                        active-subtasks: root.active-subtasks;
+                        active-is-sticky: root.active-note-is-sticky;
                         active-pinned: root.active-note-pinned;
-                        check-items: root.check-items;
-                        archived-count: root.archived-count;
+                        active-tone <=> root.active-note-tone;
+                        select-view(m) => { root.notes-select-view(m); }
+                        select-list(id) => { root.notes-select-list(id); }
+                        select-tag(t) => { root.notes-select-tag(t); }
+                        add-list(n) => { root.notes-add-list(n); }
+                        remove-list(id) => { root.notes-remove-list(id); }
+                        add-tag(n) => { root.notes-add-tag(n); }
+                        remove-tag(n) => { root.notes-remove-tag(n); }
+                        add-task(t) => { root.task-add(t); }
+                        select-task(id) => { root.task-select(id); }
+                        toggle-task-done(id) => { root.task-toggle-done(id); }
+                        save-task(ti, d, lid, due) => { root.task-save(ti, d, lid, due); }
+                        toggle-task-tag(tg) => { root.task-toggle-tag(tg); }
+                        set-task-due-preset(p) => { root.task-due-preset(p); }
+                        add-subtask(tx) => { root.subtask-add(tx); }
+                        toggle-subtask(id) => { root.subtask-toggle(id); }
+                        delete-subtask(id) => { root.subtask-delete(id); }
+                        archive-task => { root.task-archive(); }
+                        restore-task => { root.task-restore(); }
+                        archive-all-done => { root.task-archive-all-done(); }
+                        clear-archive => { root.task-clear-archive(); }
+                        delete-task => { root.task-delete(); }
                         select-note(id) => { root.open-note(id); }
                         new-note => { root.new-note(); }
-                        new-checklist => { root.new-checklist(); }
-                        save-note(t, b) => { root.note-save(t, b); }
+                        new-sticky => { root.new-sticky(); }
+                        save-note(t, b, tone) => { root.note-save(t, b, tone); }
                         toggle-pin => { root.note-toggle-pin(); }
                         delete-note => { root.note-delete(); }
-                        toggle-check-item(id) => { root.note-toggle-check(id); }
-                        delete-check-item(id) => { root.note-delete-check(id); }
-                        add-check-item(t) => { root.note-add-check(t); }
-                        archive-completed => { root.note-archive-done(); }
+                        close-inspector => { root.notes-close-inspector(); }
                     }
 
                     if root.active-tab == 3: ToolsView {

@@ -200,6 +200,7 @@ export component SearchBox inherits Rectangle {
     border-width: input.has-focus ? 1.5px : 1px;
     border-color: input.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
     animate border-color { duration: 120ms; }
+    clip: true;
 
     // Click anywhere inside the rounded pill (padding, icon, empty space) to focus the input
     TouchArea {
@@ -241,7 +242,7 @@ export component SearchBox inherits Rectangle {
 
         input := TextInput {
             horizontal-stretch: 1;
-            width: 100%;
+            min-width: 0px;
             height: 100%;
             text <=> root.text;
             font-family: Theme.font-sans;

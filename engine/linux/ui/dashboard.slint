@@ -282,12 +282,15 @@ export component DashboardView inherits Flickable {
 
     content := VerticalLayout {
         width: root.width;
-        padding: 32px;
-        spacing: 24px;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 24px;
+        padding-bottom: 32px;
+        spacing: 18px;
 
         // Hero Header
         VerticalLayout {
-            spacing: 18px;
+            spacing: 10px;
 
             VerticalLayout {
                 spacing: 4px;
@@ -314,6 +317,7 @@ export component DashboardView inherits Flickable {
 
             HorizontalLayout {
                 alignment: center;
+                padding-top: 2px;
                 SearchBox {
                     width: Math.min(content.width - 64px, 500px);
                     height: 40px;
