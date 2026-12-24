@@ -40,6 +40,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 dirs = "7.0.0"
 futures-lite = "2"
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+raw-window-handle = "0.6.2"
 
 # State, serialization & helpers
 serde = { workspace = true }

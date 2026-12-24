@@ -6,21 +6,21 @@ use std::collections::{HashMap, HashSet};
 use artefact::PageInfo;
 use slint::Image;
 
-pub const MIN_ZOOM_PCT: i32 = 40;
-pub const MAX_ZOOM_PCT: i32 = 500;
+pub const MIN_ZOOM_PCT: i32 = 25;
+pub const MAX_ZOOM_PCT: i32 = 400;
 pub const PAGE_GAP: f32 = 14.0;
 pub const MAX_RASTER_DIM: f32 = 3600.0;
 pub const CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
-/// Snap zoom percentage to clean buckets so small wheel nudges reuse cached renders.
+/// Snap zoom percentage to clean buckets so small wheel/pinch nudges reuse cached renders.
 pub fn zoom_bucket(zoom_pct: i32) -> i32 {
     let z = zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
     if z <= 150 {
-        (((z as f32 / 25.0).round() as i32) * 25).clamp(50, 150)
+        (((z as f32 / 25.0).round() as i32) * 25).clamp(25, 150)
     } else if z <= 300 {
         (((z as f32 / 50.0).round() as i32) * 50).clamp(150, 300)
     } else {
-        (((z as f32 / 100.0).round() as i32) * 100).clamp(300, 500)
+        (((z as f32 / 100.0).round() as i32) * 100).clamp(300, 400)
     }
 }
 

@@ -96,6 +96,13 @@ export struct MarkupOverlayRect {
     tint: color,
 }
 
+export struct SlideThumbRow {
+    index: int,
+    label: string,
+    has-thumb: bool,
+    thumb: image,
+}
+
 export struct PageSliceData {
     index: int,
     x: length,
@@ -293,8 +300,17 @@ export component ViewerView inherits VerticalLayout {
     in property <length> doc-content-w: 0px;
     in property <length> doc-content-h: 0px;
     in property <bool> pill-visible: true;
+    in property <bool> thumb-visible: false;
+    in property <bool> thumb-preview-visible: false;
+    in property <bool> thumb-preview-has-image: false;
+    in property <image> thumb-preview-image;
+    in property <int> thumb-preview-page: 0;
+    in property <string> thumb-preview-title: "";
     in property <string> page-text: "";
     in property <string> slide-notes: "";
+    in-out property <bool> slide-strip-open: false;
+    in-out property <bool> notes-bar-open: false;
+    in property <[SlideThumbRow]> slide-thumbs;
 
     // Reader interaction mode & text selection
     // 0=Select Text, 1=Hand Pan, 2=Freehand Draw (Pencil), 3=Insert / Edit Text
@@ -360,7 +376,10 @@ export component ViewerView inherits VerticalLayout {
     callback open-shortcuts();
     callback open-find();
     callback share-doc();
+    callback start-present();
+    callback toggle-slide-strip();
     callback hud-hover-changed(bool);
+    callback cursor-moved(float, float);
     callback viewport-resized(float, float);
     callback pan-begin();
     callback pan-delta(float, float);
@@ -382,6 +401,11 @@ export component ViewerView inherits VerticalLayout {
     callback pdf-text-refresh();
     callback reveal-pill();
     callback scrollbar-jump(float);
+    callback scrollbar-smooth-jump(float);
+    callback thumb-drag-begin();
+    callback thumb-scrub(float);
+    callback thumb-drag-end();
+    callback thumb-hover-changed(bool);
     callback rotate-cw();
     callback rotate-ccw();
     callback duplicate-page();
@@ -489,7 +513,7 @@ export component ViewerView inherits VerticalLayout {
                 spacing: 4px;
                 alignment: end;
 
-                if root.doc-kind-id == 0: VerticalLayout {
+                if root.doc-kind-id == 0 || root.doc-kind-id == 2: VerticalLayout {
                     alignment: center;
                     ToolbarDropBtn {
                         label: "Pages";
@@ -500,6 +524,29 @@ export component ViewerView inherits VerticalLayout {
                             root.props-open = false;
                             root.text-editor-open = false;
                         }
+                    }
+                }
+
+                // Non-intrusive collapsible PPTX extras (Left Slide Strip + Speaker Notes)
+                if root.doc-kind-id == 2: VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.layers;
+                        active: root.slide-strip-open;
+                        icon-tint: root.slide-strip-open ? Candy.sky : Theme.ink-soft;
+                        clicked => { root.toggle-slide-strip(); }
+                    }
+                }
+
+                if root.doc-kind-id == 2: VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.panel-bottom;
+                        active: root.notes-bar-open;
+                        icon-tint: root.notes-bar-open ? Candy.sky : Theme.ink-soft;
+                        clicked => { root.notes-bar-open = !root.notes-bar-open; }
                     }
                 }
 
@@ -549,36 +596,81 @@ export component ViewerView inherits VerticalLayout {
 
                 Rectangle { width: 1px; height: 20px; y: 16px; background: Theme.line; }
 
-                if root.doc-kind-id != 0: VerticalLayout {
+                // PPTX exact 3 top-right actions: Save | Export PDF | Present (F5)
+                if root.doc-kind-id == 2: HorizontalLayout {
+                    spacing: 5px;
                     alignment: center;
-                    CandyPill {
-                        pill-height: 29px;
-                        label: Theme.toolbar-labels ? "Export PDF" : "";
-                        icon: Icons.download;
-                        filled: false;
-                        clicked => { root.open-menu = 0; root.export-pdf(); }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 29px;
+                            label: Theme.toolbar-labels ? "Save" : "";
+                            icon: Icons.save;
+                            filled: false;
+                            clicked => { root.open-menu = 0; root.save(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 29px;
+                            label: Theme.toolbar-labels ? "Export PDF" : "";
+                            icon: Icons.download;
+                            filled: false;
+                            clicked => { root.open-menu = 0; root.export-pdf(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 29px;
+                            label: Theme.toolbar-labels ? "Present" : "";
+                            icon: Icons.play;
+                            tint: Candy.slide-orange;
+                            clicked => { root.open-menu = 0; root.start-present(); }
+                        }
                     }
                 }
 
-                VerticalLayout {
+                // Non-PPTX Save / Export controls
+                if root.doc-kind-id != 2: HorizontalLayout {
+                    spacing: 4px;
                     alignment: center;
-                    CandyPill {
-                        pill-height: 29px;
-                        label: Theme.toolbar-labels ? "Save As" : "";
-                        icon: Icons.save-as;
-                        filled: false;
-                        clicked => { root.open-menu = 0; root.save-as(); }
-                    }
-                }
 
-                VerticalLayout {
-                    alignment: center;
-                    CandyPill {
-                        pill-height: 29px;
-                        label: Theme.toolbar-labels ? (root.doc-kind-id == 2 ? "Export" : "Save") : "";
-                        icon: Icons.save;
-                        tint: root.doc-dirty ? Candy.sky : Candy.mint;
-                        clicked => { root.open-menu = 0; root.save(); }
+                    if root.doc-kind-id != 0: VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 29px;
+                            label: Theme.toolbar-labels ? "Export PDF" : "";
+                            icon: Icons.download;
+                            filled: false;
+                            clicked => { root.open-menu = 0; root.export-pdf(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 29px;
+                            label: Theme.toolbar-labels ? "Save As" : "";
+                            icon: Icons.save-as;
+                            filled: false;
+                            clicked => { root.open-menu = 0; root.save-as(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CandyPill {
+                            pill-height: 29px;
+                            label: Theme.toolbar-labels ? "Save" : "";
+                            icon: Icons.save;
+                            tint: root.doc-dirty ? Candy.sky : Candy.mint;
+                            clicked => { root.open-menu = 0; root.save(); }
+                        }
                     }
                 }
             }
@@ -767,12 +859,132 @@ export component ViewerView inherits VerticalLayout {
         background: transparent;
         clip: true;
 
-        // ---- PDF / Word / Slides Full-Width Canvas ----
-        if root.doc-kind-id != 3: center-canvas := Rectangle {
+        // ---- PDF / Word / Slides Full-Width Workbench (+ optional PPTX thumbnail strip & notes bar) ----
+        if root.doc-kind-id != 3: HorizontalLayout {
             width: parent.width;
             height: parent.height;
-            background: Theme.reader-bg;
-            clip: true;
+            spacing: 0px;
+
+            // Collapsible Left Slide Thumbnail Strip (PPTX)
+            if root.doc-kind-id == 2 && root.slide-strip-open && !root.is-fullscreen: Rectangle {
+                width: 152px;
+                background: Theme.frost;
+                clip: true;
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Theme.line;
+                }
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 2px;
+                        Text {
+                            text: "SLIDES (" + root.page-count + ")";
+                            font-family: Theme.font-sans;
+                            font-size: 9.5px;
+                            font-weight: 700;
+                            letter-spacing: 0.9px;
+                            color: Theme.ink-faint;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        IconBtn {
+                            btn-size: 20px;
+                            icon: Icons.x;
+                            icon-tint: Theme.ink-soft;
+                            clicked => { root.slide-strip-open = false; }
+                        }
+                    }
+
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-width: self.width;
+                        content-height: thumb-col.preferred-height + 8px;
+
+                        thumb-col := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            spacing: 8px;
+
+                            for st in root.slide-thumbs: Rectangle {
+                                height: 88px;
+                                border-radius: 9px;
+                                background: st.index == root.current-page
+                                    ? Candy.slide-orange.with-alpha(Theme.dark ? 0.22 : 0.12)
+                                    : (sth.has-hover ? Theme.glass-hover : Theme.input-bg);
+                                border-width: st.index == root.current-page ? 1.5px : 1px;
+                                border-color: st.index == root.current-page ? Candy.slide-orange : Theme.rim;
+                                clip: true;
+
+                                if st.has-thumb: Image {
+                                    x: 6px;
+                                    y: 6px;
+                                    width: parent.width - 12px;
+                                    height: parent.height - 26px;
+                                    source: st.thumb;
+                                    image-fit: contain;
+                                }
+
+                                if !st.has-thumb: Rectangle {
+                                    x: 10px;
+                                    y: 8px;
+                                    width: parent.width - 20px;
+                                    height: parent.height - 30px;
+                                    border-radius: 5px;
+                                    background: Theme.dark ? #FFFFFF10 : #FFFFFF;
+                                    border-width: 1px;
+                                    border-color: Theme.line;
+                                    Text {
+                                        text: st.label;
+                                        font-family: Theme.font-mono;
+                                        font-size: 12px;
+                                        color: Theme.ink-faint;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    y: parent.height - 19px;
+                                    width: parent.width;
+                                    height: 16px;
+                                    text: "Slide " + st.label;
+                                    font-family: Theme.font-sans;
+                                    font-size: 10px;
+                                    font-weight: st.index == root.current-page ? 700 : 500;
+                                    color: st.index == root.current-page ? Candy.slide-orange : Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                sth := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.goto-page(st.index); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Main Canvas + Collapsible Bottom Speaker Notes Bar
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 0px;
+
+                center-canvas := Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.reader-bg;
+                    clip: true;
 
             property <bool> in-top-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y < 84px;
             property <bool> in-bottom-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y > (self.height - 88px);
@@ -884,7 +1096,7 @@ export component ViewerView inherits VerticalLayout {
                     property <bool> selecting: false;
                     property <bool> drawing: false;
 
-                    mouse-cursor: root.doc-kind-id == 0
+                    mouse-cursor: (root.doc-kind-id == 0 || root.doc-kind-id == 2)
                         ? (root.reader-tool == 0
                             ? MouseCursor.text
                             : (root.reader-tool == 2 || root.reader-tool == 3
@@ -901,7 +1113,7 @@ export component ViewerView inherits VerticalLayout {
                             }
                             self.drag-last-x = self.mouse-x;
                             self.drag-last-y = self.mouse-y;
-                            if root.doc-kind-id == 0 && root.reader-tool == 0 {
+                            if (root.doc-kind-id == 0 || root.doc-kind-id == 2) && root.reader-tool == 0 {
                                 self.selecting = true;
                                 root.select-text-begin(self.mouse-x / 1px, self.mouse-y / 1px);
                             } else if root.doc-kind-id == 0 && root.reader-tool == 2 {
@@ -936,6 +1148,7 @@ export component ViewerView inherits VerticalLayout {
                     }
 
                     moved => {
+                        root.cursor-moved(self.mouse-x / 1px, self.mouse-y / 1px);
                         if self.selecting {
                             root.select-text-move(self.mouse-x / 1px, self.mouse-y / 1px);
                         } else if self.drawing {
@@ -966,22 +1179,22 @@ export component ViewerView inherits VerticalLayout {
                         }
                         if event.modifiers.shift {
                             root.smooth-scroll(
-                                event.delta-y / 1px,
-                                event.delta-x / 1px,
+                                (event.delta-y / 1px) * 2.5,
+                                (event.delta-x / 1px) * 2.5,
                                 reader-canvas.width / 1px,
                                 reader-canvas.height / 1px,
                             );
                         } else if root.view-mode == 1 && event.delta-x == 0px && root.doc-content-h <= reader-canvas.height {
                             root.smooth-scroll(
-                                event.delta-y / 1px,
+                                (event.delta-y / 1px) * 2.5,
                                 0,
                                 reader-canvas.width / 1px,
                                 reader-canvas.height / 1px,
                             );
                         } else {
                             root.smooth-scroll(
-                                event.delta-x / 1px,
-                                event.delta-y / 1px,
+                                (event.delta-x / 1px) * 2.5,
+                                (event.delta-y / 1px) * 2.5,
                                 reader-canvas.width / 1px,
                                 reader-canvas.height / 1px,
                             );
@@ -990,32 +1203,235 @@ export component ViewerView inherits VerticalLayout {
                     }
                 }
 
-                // Thin vertical scrollbar rail
-                if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: Rectangle {
-                    x: parent.width - 10px;
-                    y: 6px;
-                    width: 8px;
-                    height: parent.height - 12px;
-                    border-radius: 4px;
-                    background: vscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
+                // ==================== TWO-LAYER TRACK + THICK FLOATING PILL THUMB SCROLLER ====================
+                if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: thumb-scroller := Rectangle {
+                    x: parent.width - 28px;
+                    y: 12px;
+                    width: 28px;
+                    height: parent.height - 24px;
+                    background: transparent;
 
-                    Rectangle {
-                        property <float> ratio: Math.clamp(reader-canvas.height / root.doc-content-h, 0.04, 1.0);
-                        property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
-                        property <float> frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
-                        width: vscroll-touch.has-hover ? 6px : 4px;
-                        x: parent.width - self.width - 1px;
-                        height: Math.max(28px, parent.height * ratio);
-                        y: (parent.height - self.height) * frac;
-                        border-radius: 3px;
-                        background: vscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
-                        animate width { duration: 120ms; }
-                        animate background { duration: 120ms; }
+                    property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
+                    property <float> scroll-frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
+                    property <length> raw-thumb-height: self.height * (reader-canvas.height / Math.max(1px, root.doc-content-h));
+                    property <length> thumb-h: Math.clamp(self.raw-thumb-height, 44px, 120px);
+                    property <length> max-travel: Math.max(0px, self.height - thumb-h);
+                    property <bool> on-dark: Theme.dark || root.reader-dark-canvas;
+
+                    // Relative-grab drag state (breaks binding feedback loop while dragging)
+                    property <bool> is-dragging-thumb: false;
+                    property <length> drag-offset: 0px;
+                    property <length> drag-thumb-y: 0px;
+                    property <length> thumb-y: is-dragging-thumb ? drag-thumb-y : (max-travel * scroll-frac);
+                    property <bool> engaged: is-dragging-thumb || ta.has-hover || ta.pressed;
+
+                    // Layer 1: Stationary slim 4px background rail (x = canvas.width - 14px)
+                    thumb-rail := Rectangle {
+                        x: parent.width - 14px;
+                        y: 0px;
+                        width: 4px;
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: thumb-scroller.on-dark ? #FFFFFF1F : #0F172A14;
+                        border-width: 1px;
+                        border-color: thumb-scroller.on-dark ? #FFFFFF18 : #0F172A12;
                     }
 
-                    vscroll-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.scrollbar-jump(Math.clamp(self.mouse-y / parent.height, 0.0, 1.0)); }
+                    // Layer 2: Distinct thick floating pill button (44px–120px clamped) centered over rail
+                    // Only width & x animate (110ms ease-out); y & height stay instant for zero-lag drag.
+                    thumb-pill := Rectangle {
+                        width: thumb-scroller.engaged ? 16px : 14px;
+                        height: thumb-scroller.thumb-h;
+                        x: thumb-rail.x + (thumb-rail.width - self.width) / 2;
+                        y: thumb-scroller.thumb-y;
+                        border-radius: self.width / 2;
+                        background: #ffffff;
+                        border-width: 1px;
+                        border-color: #cbd5e1;
+                        drop-shadow-blur: thumb-scroller.engaged ? 12px : 7px;
+                        drop-shadow-color: #00000033;
+                        drop-shadow-offset-y: 2px;
+
+                        animate width { duration: 110ms; easing: ease-out; }
+                        animate x { duration: 110ms; easing: ease-out; }
+
+                        // 3 crisp horizontal grip lines centered vertically inside the pill
+                        VerticalLayout {
+                            x: 0px;
+                            y: (parent.height - 10.5px) / 2;
+                            width: parent.width;
+                            height: 10.5px;
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 3px;
+                            alignment: center;
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: #94a3b8; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: #94a3b8; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: #94a3b8; }
+                        }
+                    }
+
+                    // Single fixed 24px-wide track-space TouchArea: zero snapping, zero feedback loop, wheel pass-through
+                    ta := TouchArea {
+                        x: parent.width - 24px;
+                        y: 0px;
+                        width: 24px;
+                        height: parent.height;
+                        mouse-cursor: thumb-scroller.is-dragging-thumb ? grabbing : pointer;
+
+                        changed has-hover => {
+                            root.thumb-hover-changed(self.has-hover);
+                        }
+
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                if self.mouse-y >= thumb-scroller.thumb-y - 6px && self.mouse-y <= thumb-scroller.thumb-y + thumb-scroller.thumb-h + 6px {
+                                    // Relative grab on the thumb handle — never snaps or jumps!
+                                    thumb-scroller.drag-offset = self.mouse-y - thumb-scroller.thumb-y;
+                                    thumb-scroller.drag-thumb-y = thumb-scroller.thumb-y;
+                                    thumb-scroller.is-dragging-thumb = true;
+                                    root.thumb-drag-begin();
+                                } else {
+                                    // Click on empty track — smooth scroll jump
+                                    root.scrollbar-smooth-jump(
+                                        Math.clamp(
+                                            (self.mouse-y - thumb-scroller.thumb-h * 0.5) / Math.max(1px, thumb-scroller.max-travel),
+                                            0.0,
+                                            1.0,
+                                        )
+                                    );
+                                }
+                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                if thumb-scroller.is-dragging-thumb {
+                                    thumb-scroller.is-dragging-thumb = false;
+                                    root.thumb-drag-end();
+                                }
+                            }
+                        }
+
+                        moved => {
+                            if thumb-scroller.is-dragging-thumb {
+                                thumb-scroller.drag-thumb-y = Math.clamp(
+                                    self.mouse-y - thumb-scroller.drag-offset,
+                                    0px,
+                                    thumb-scroller.max-travel,
+                                );
+                                root.thumb-scrub(
+                                    Math.clamp(
+                                        thumb-scroller.drag-thumb-y / Math.max(1px, thumb-scroller.max-travel),
+                                        0.0,
+                                        1.0,
+                                    )
+                                );
+                            }
+                        }
+
+                        scroll-event(event) => {
+                            if event.modifiers.control {
+                                root.zoom-at(
+                                    event.delta-y / 1px,
+                                    thumb-scroller.x / 1px + self.x / 1px + self.mouse-x / 1px,
+                                    thumb-scroller.y / 1px + self.mouse-y / 1px,
+                                    reader-canvas.width / 1px,
+                                    reader-canvas.height / 1px,
+                                );
+                                return accept;
+                            }
+                            root.smooth-scroll(
+                                (event.delta-x / 1px) * 2.5,
+                                (event.delta-y / 1px) * 2.5,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
+                            return accept;
+                        }
+                    }
+
+                    // Floating Frosted Live Preview Card — dead-center beside the grip lines at any thumb height
+                    Rectangle {
+                        width: 224px;
+                        height: 78px;
+                        x: -self.width - 6px;
+                        y: Math.clamp(
+                            thumb-pill.y + (thumb-pill.height - self.height) / 2,
+                            4px,
+                            Math.max(4px, parent.height - self.height - 4px),
+                        );
+                        border-radius: 12px;
+                        background: Theme.dark ? #1B2133EE : #FFFFFFEB;
+                        border-width: 1px;
+                        border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                        drop-shadow-blur: 22px;
+                        drop-shadow-color: Theme.dark ? #00000070 : #17203328;
+                        drop-shadow-offset-y: 6px;
+                        opacity: (thumb-scroller.is-dragging-thumb || root.thumb-preview-visible) ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: 180ms; easing: ease-out; }
+                        clip: true;
+
+                        HorizontalLayout {
+                            padding: 8px;
+                            spacing: 11px;
+                            alignment: start;
+
+                            // Mini thumbnail preview frame (~52x62)
+                            Rectangle {
+                                width: 54px;
+                                height: 62px;
+                                border-radius: 6px;
+                                background: Theme.dark ? #0F172A : #F1F5F9;
+                                border-width: 1px;
+                                border-color: Theme.dark ? #FFFFFF1F : #17203314;
+                                clip: true;
+
+                                if root.thumb-preview-has-image: Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.thumb-preview-image;
+                                    image-fit: contain;
+                                    image-rendering: smooth;
+                                }
+
+                                if !root.thumb-preview-has-image: Text {
+                                    text: (root.thumb-preview-page + 1);
+                                    font-family: Theme.font-mono;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.ink-faint;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Bold page counter + subtle page/slide title
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                alignment: center;
+                                spacing: 3px;
+
+                                Text {
+                                    text: (root.thumb-preview-page + 1) + " / " + root.page-count;
+                                    font-family: Theme.font-sans;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    color: Theme.ink;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: root.thumb-preview-title != ""
+                                        ? root.thumb-preview-title
+                                        : ((root.doc-kind-id == 2 ? "Slide " : "Page ") + (root.thumb-preview-page + 1));
+                                    font-family: Theme.font-sans;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    color: Theme.ink-soft;
+                                    overflow: elide;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1045,6 +1461,15 @@ export component ViewerView inherits VerticalLayout {
                     hscroll-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.scrollbar-jump(Math.clamp(self.mouse-x / parent.width, 0.0, 1.0)); }
+                        scroll-event(event) => {
+                            root.smooth-scroll(
+                                (event.delta-x != 0px ? event.delta-x / 1px : event.delta-y / 1px) * 2.5,
+                                0,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
+                            return accept;
+                        }
                     }
                 }
             }
@@ -1163,8 +1588,8 @@ export component ViewerView inherits VerticalLayout {
                         spacing: 3px;
                         alignment: center;
 
-                        // PDF selection & markup tools (Pencil & Text temporarily removed until upstream API audit)
-                        if root.doc-kind-id == 0: HorizontalLayout {
+                        // PDF & PPTX selection & markup tools (Pencil & Text temporarily removed until upstream API audit)
+                        if root.doc-kind-id == 0 || root.doc-kind-id == 2: HorizontalLayout {
                             height: parent.height;
                             spacing: 2px;
                             alignment: center;
@@ -1278,8 +1703,8 @@ export component ViewerView inherits VerticalLayout {
                             }
                         }
 
-                        // Undo / Redo (PDF & Word)
-                        if root.doc-kind-id == 0 || root.doc-kind-id == 1: HorizontalLayout {
+                        // Undo / Redo (PDF, Word & PPTX)
+                        if root.doc-kind-id == 0 || root.doc-kind-id == 1 || root.doc-kind-id == 2: HorizontalLayout {
                             height: parent.height;
                             spacing: 2px;
                             alignment: center;
@@ -1390,7 +1815,7 @@ export component ViewerView inherits VerticalLayout {
             }
 
             // ---- POPOVER 1: Soft Pastel Highlight Swatches (opens above bottom pill in fullscreen) ----
-            if root.open-menu == 1 && root.doc-kind-id == 0: Rectangle {
+            if root.open-menu == 1 && (root.doc-kind-id == 0 || root.doc-kind-id == 2): Rectangle {
                 x: Math.max(12px, (parent.width - self.width) / 2 - 110px);
                 y: root.is-fullscreen ? (parent.height - 102px) : 58px;
                 width: 174px;
@@ -1422,8 +1847,8 @@ export component ViewerView inherits VerticalLayout {
             }
 
             // ---- DROPDOWN 2: Pages Menu (strictly content-fitted height!) ----
-            if root.open-menu == 2 && root.doc-kind-id == 0: Rectangle {
-                x: Math.max(12px, parent.width - self.width - 210px);
+            if root.open-menu == 2 && (root.doc-kind-id == 0 || root.doc-kind-id == 2): Rectangle {
+                x: Math.max(12px, parent.width - self.width - (root.doc-kind-id == 2 ? 290px : 210px));
                 y: 6px;
                 width: 196px;
                 height: pages-menu-col.preferred-height;
@@ -1446,11 +1871,11 @@ export component ViewerView inherits VerticalLayout {
                     spacing: 2px;
                     DropdownRow { icon: Icons.rotate-ccw; label: "Rotate 90° Left"; clicked => { root.open-menu = 0; root.rotate-ccw(); } }
                     DropdownRow { icon: Icons.rotate-cw; label: "Rotate 90° Right"; clicked => { root.open-menu = 0; root.rotate-cw(); } }
-                    DropdownRow { icon: Icons.copy; label: "Duplicate Page"; clicked => { root.open-menu = 0; root.duplicate-page(); } }
-                    DropdownRow { icon: Icons.plus; label: "Add Blank Page"; clicked => { root.open-menu = 0; root.insert-blank-page(); } }
+                    DropdownRow { icon: Icons.copy; label: root.doc-kind-id == 2 ? "Duplicate Slide" : "Duplicate Page"; clicked => { root.open-menu = 0; root.duplicate-page(); } }
+                    DropdownRow { icon: Icons.plus; label: root.doc-kind-id == 2 ? "Add Blank Slide" : "Add Blank Page"; clicked => { root.open-menu = 0; root.insert-blank-page(); } }
                     Rectangle { height: 1px; background: Theme.line; }
-                    DropdownRow { icon: Icons.layers; label: "Organize Pages..."; badge: root.page-count + "p"; clicked => { root.open-menu = 0; root.open-page-manager(); } }
-                    DropdownRow { icon: Icons.merge; icon-tint: Candy.sky; label: "Merge PDF..."; clicked => { root.open-menu = 0; root.open-merge-pdfs(); } }
+                    DropdownRow { icon: Icons.layers; label: root.doc-kind-id == 2 ? "Organize Slides..." : "Organize Pages..."; badge: root.page-count + (root.doc-kind-id == 2 ? "s" : "p"); clicked => { root.open-menu = 0; root.open-page-manager(); } }
+                    DropdownRow { icon: Icons.merge; icon-tint: Candy.sky; label: root.doc-kind-id == 2 ? "Merge..." : "Merge PDF..."; clicked => { root.open-menu = 0; root.open-merge-pdfs(); } }
                 }
             }
 
@@ -1568,7 +1993,7 @@ export component ViewerView inherits VerticalLayout {
                     }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-left; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.prev-search-hit(); } } }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-right; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.next-search-hit(); } } }
-                    if root.doc-kind-id == 0: VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; disabled: root.search-hits.length == 0; icon-tint: root.search-hits.length > 0 ? Candy.tangerine : Theme.ink-faint; clicked => { root.highlight-active-hit(); } } }
+                    if root.doc-kind-id == 0 || root.doc-kind-id == 2: VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; disabled: root.search-hits.length == 0; icon-tint: root.search-hits.length > 0 ? Candy.tangerine : Theme.ink-faint; clicked => { root.highlight-active-hit(); } } }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.search-open = false; } } }
                 }
             }
@@ -1747,6 +2172,65 @@ export component ViewerView inherits VerticalLayout {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+                }
+
+                // Collapsible Speaker Notes Bar at the bottom (PPTX)
+                if root.doc-kind-id == 2 && root.notes-bar-open && !root.is-fullscreen: Rectangle {
+                    height: 92px;
+                    background: Theme.frost;
+                    clip: true;
+
+                    Rectangle {
+                        height: 1px;
+                        width: parent.width;
+                        background: Theme.line;
+                    }
+
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 5px;
+
+                        HorizontalLayout {
+                            Text {
+                                text: "SPEAKER NOTES · SLIDE " + (root.current-page + 1);
+                                font-family: Theme.font-sans;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                letter-spacing: 0.9px;
+                                color: Theme.ink-faint;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            IconBtn {
+                                btn-size: 20px;
+                                icon: Icons.x;
+                                icon-tint: Theme.ink-soft;
+                                clicked => { root.notes-bar-open = false; }
+                            }
+                        }
+
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-width: self.width;
+                            content-height: sn-txt.preferred-height + 4px;
+
+                            sn-txt := Text {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                text: root.slide-notes != "" ? root.slide-notes : "No speaker notes for this slide.";
+                                font-family: Theme.font-sans;
+                                font-size: 12.2px;
+                                color: root.slide-notes != "" ? Theme.ink : Theme.ink-faint;
+                                wrap: word-wrap;
                             }
                         }
                     }

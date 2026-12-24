@@ -12,11 +12,11 @@ import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow, OpenDocTabRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow } from "viewer.slint";
 import { NotesView, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow, WorkspacePalette } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
+export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -79,6 +79,15 @@ export component MainWindow inherits Window {
     in-out property <int> active-tab: 0; // 0=Desk, 1=Viewer, 2=Notes, 3=Tools, 4=Settings
     in-out property <bool> sidebar-collapsed: false;
     in-out property <bool> is-fullscreen: false;
+    in-out property <bool> presenting: false;
+    in-out property <bool> present-blackout: false;
+    in-out property <bool> present-laser: false;
+    in-out property <bool> present-pill-visible: true;
+    in property <bool> present-has-image: false;
+    in property <image> present-image;
+    in-out property <bool> slide-strip-open: false;
+    in-out property <bool> notes-bar-open: false;
+    in property <[SlideThumbRow]> slide-thumbs;
     in property <string> engine-version: "0.14.0";
     in property <int> tool-count: 0;
     in property <string> config-path: "";
@@ -155,6 +164,12 @@ export component MainWindow inherits Window {
     in property <length> doc-content-w: 0px;
     in property <length> doc-content-h: 0px;
     in property <bool> pill-visible: true;
+    in property <bool> thumb-visible: false;
+    in property <bool> thumb-preview-visible: false;
+    in property <bool> thumb-preview-has-image: false;
+    in property <image> thumb-preview-image;
+    in property <int> thumb-preview-page: 0;
+    in property <string> thumb-preview-title: "";
     in property <string> page-text: "";
     in property <string> slide-notes: "";
     in-out property <int> reader-tool: 0; // 0=Select Text, 1=Hand Pan, 2=Pencil Draw, 3=Insert/Edit Text
@@ -320,7 +335,14 @@ export component MainWindow inherits Window {
     callback viewer-toggle-dark-canvas();
     callback viewer-open-find();
     callback viewer-share-doc();
+    callback viewer-start-present();
+    callback viewer-exit-present();
+    callback present-mouse-moved();
+    callback present-pill-hover(bool);
+    callback present-goto-slide(int);
+    callback viewer-toggle-slide-strip();
     callback viewer-hud-hover-changed(bool);
+    callback viewer-cursor-moved(float, float);
     callback viewer-viewport-resized(float, float);
     callback viewer-pan-begin();
     callback viewer-pan-delta(float, float);
@@ -343,6 +365,11 @@ export component MainWindow inherits Window {
     callback viewer-pdf-text-refresh();
     callback viewer-reveal-pill();
     callback viewer-scrollbar-jump(float);
+    callback viewer-scrollbar-smooth-jump(float);
+    callback viewer-thumb-drag-begin();
+    callback viewer-thumb-scrub(float);
+    callback viewer-thumb-drag-end();
+    callback viewer-thumb-hover-changed(bool);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
@@ -413,6 +440,50 @@ export component MainWindow inherits Window {
     // Keyboard shortcuts scope
     key-scope := FocusScope {
         key-pressed(ev) => {
+            // Presentation / Slideshow mode shortcuts take highest priority
+            if root.presenting {
+                if ev.text == Key.Escape || ev.text == Key.F5 {
+                    root.viewer-exit-present();
+                    return accept;
+                }
+                if ev.text == "b" || ev.text == "B" || ev.text == "." {
+                    root.present-blackout = !root.present-blackout;
+                    return accept;
+                }
+                if ev.text == Key.RightArrow || ev.text == Key.DownArrow || ev.text == " " || ev.text == Key.Return || ev.text == "\n" || ev.text == Key.PageDown {
+                    if root.present-blackout {
+                        root.present-blackout = false;
+                    } else if root.current-page + 1 < root.page-count {
+                        root.present-goto-slide(root.current-page + 1);
+                    }
+                    return accept;
+                }
+                if ev.text == Key.LeftArrow || ev.text == Key.UpArrow || ev.text == Key.Backspace || ev.text == Key.PageUp {
+                    if root.present-blackout {
+                        root.present-blackout = false;
+                    } else if root.current-page > 0 {
+                        root.present-goto-slide(root.current-page - 1);
+                    }
+                    return accept;
+                }
+                if ev.text == Key.Home {
+                    root.present-blackout = false;
+                    root.present-goto-slide(0);
+                    return accept;
+                }
+                if ev.text == Key.End {
+                    root.present-blackout = false;
+                    if root.page-count > 0 {
+                        root.present-goto-slide(root.page-count - 1);
+                    }
+                    return accept;
+                }
+                return accept;
+            }
+            if ev.text == Key.F5 && root.doc-open && root.doc-kind-id == 2 {
+                root.viewer-start-present();
+                return accept;
+            }
             if ev.modifiers.control {
                 if ev.text == "b" || ev.text == "B" {
                     root.toggle-sidebar();
@@ -684,8 +755,17 @@ export component MainWindow inherits Window {
                         doc-content-w: root.doc-content-w;
                         doc-content-h: root.doc-content-h;
                         pill-visible: root.pill-visible;
+                        thumb-visible: root.thumb-visible;
+                        thumb-preview-visible: root.thumb-preview-visible;
+                        thumb-preview-has-image: root.thumb-preview-has-image;
+                        thumb-preview-image: root.thumb-preview-image;
+                        thumb-preview-page: root.thumb-preview-page;
+                        thumb-preview-title: root.thumb-preview-title;
                         page-text: root.page-text;
                         slide-notes: root.slide-notes;
+                        slide-strip-open <=> root.slide-strip-open;
+                        notes-bar-open <=> root.notes-bar-open;
+                        slide-thumbs: root.slide-thumbs;
                         reader-tool <=> root.reader-tool;
                         has-text-selection: root.has-text-selection;
                         highlight-color-idx <=> root.highlight-color-idx;
@@ -736,7 +816,10 @@ export component MainWindow inherits Window {
                         open-shortcuts => { root.shortcuts-modal-open = true; }
                         open-find => { root.viewer-open-find(); }
                         share-doc => { root.viewer-share-doc(); }
+                        start-present => { root.viewer-start-present(); }
+                        toggle-slide-strip => { root.viewer-toggle-slide-strip(); }
                         hud-hover-changed(h) => { root.viewer-hud-hover-changed(h); }
+                        cursor-moved(cx, cy) => { root.viewer-cursor-moved(cx, cy); }
                         viewport-resized(vw, vh) => { root.viewer-viewport-resized(vw, vh); }
                         pan-begin => { root.viewer-pan-begin(); }
                         pan-delta(dx, dy) => { root.viewer-pan-delta(dx, dy); }
@@ -758,6 +841,11 @@ export component MainWindow inherits Window {
                         pdf-text-refresh => { root.viewer-pdf-text-refresh(); }
                         reveal-pill => { root.viewer-reveal-pill(); }
                         scrollbar-jump(frac) => { root.viewer-scrollbar-jump(frac); }
+                        scrollbar-smooth-jump(frac) => { root.viewer-scrollbar-smooth-jump(frac); }
+                        thumb-drag-begin => { root.viewer-thumb-drag-begin(); }
+                        thumb-scrub(frac) => { root.viewer-thumb-scrub(frac); }
+                        thumb-drag-end => { root.viewer-thumb-drag-end(); }
+                        thumb-hover-changed(h) => { root.viewer-thumb-hover-changed(h); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }
@@ -950,7 +1038,7 @@ export component MainWindow inherits Window {
                                         letter-spacing: 1.1px;
                                         color: Candy.grape;
                                     }
-                                    ShortcutRow { label: "Zoom at cursor (40%–500%)"; keys: "Ctrl+Scroll"; }
+                                    ShortcutRow { label: "Zoom at cursor (25%–400%)"; keys: "Pinch / Ctrl+Scroll"; }
                                     ShortcutRow { label: "Zoom in / out / reset"; keys: "Ctrl+= / - / 0"; }
                                     ShortcutRow { label: "Fullscreen reading mode"; keys: "F11"; }
                                     ShortcutRow { label: "Toggle sidebar"; keys: "Ctrl+B"; }
@@ -2716,6 +2804,186 @@ export component MainWindow inherits Window {
                         color: #FFFFFF;
                         vertical-alignment: center;
                         overflow: elide;
+                    }
+                }
+            }
+
+            // ==================== PRESENTATION / SLIDESHOW STAGE (`Present` / `F5`) ====================
+            if root.presenting: present-stage := Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #000000;
+                clip: true;
+
+                property <length> laser-x: parent.width / 2;
+                property <length> laser-y: parent.height / 2;
+                property <bool> laser-inside: false;
+
+                // Fullscreen slide image fitted cleanly without clipping or adjacent bleed
+                if !root.present-blackout && root.present-has-image: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.present-image;
+                    image-fit: contain;
+                    image-rendering: smooth;
+                }
+
+                if !root.present-blackout && !root.present-has-image: Text {
+                    text: "Rendering slide " + (root.current-page + 1) + "...";
+                    font-family: Theme.font-sans;
+                    font-size: 15px;
+                    color: #FFFFFF99;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                // Pure black blackout curtain (`B` or `.`)
+                if root.present-blackout: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    background: #000000;
+                }
+
+                // Click-to-advance + mouse-move auto-hide pill trigger + laser pointer tracking
+                present-touch := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: root.present-laser ? none : (root.present-pill-visible ? pointer : none);
+
+                    clicked => {
+                        if root.present-blackout {
+                            root.present-blackout = false;
+                        } else if root.current-page + 1 < root.page-count {
+                            root.present-goto-slide(root.current-page + 1);
+                        }
+                    }
+
+                    moved => {
+                        present-stage.laser-x = self.mouse-x;
+                        present-stage.laser-y = self.mouse-y;
+                        present-stage.laser-inside = true;
+                        root.present-mouse-moved();
+                    }
+                }
+
+                // Subtle glowing red Laser Pointer dot
+                if root.present-laser && present-stage.laser-inside && !root.present-blackout: Rectangle {
+                    x: present-stage.laser-x - 14px;
+                    y: present-stage.laser-y - 14px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: @radial-gradient(circle, #FF3B3066 0%, #FF3B3022 45%, transparent 72%);
+
+                    Rectangle {
+                        x: 9px;
+                        y: 9px;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: #FF3B30;
+                        border-width: 1px;
+                        border-color: #FFFFFFB8;
+                    }
+                }
+
+                // Auto-hiding minimal frosted presentation pill (2s idle)
+                Rectangle {
+                    y: parent.height - self.height - 22px;
+                    x: (parent.width - self.width) / 2;
+                    width: pres-pill-row.preferred-width;
+                    height: 42px;
+                    border-radius: 21px;
+                    background: #141720D8;
+                    border-width: 1px;
+                    border-color: #FFFFFF28;
+                    drop-shadow-blur: 22px;
+                    drop-shadow-color: #00000090;
+                    drop-shadow-offset-y: 6px;
+                    opacity: root.present-pill-visible ? 1.0 : 0.0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: 220ms; easing: ease-out; }
+
+                    TouchArea {
+                        enabled: root.present-pill-visible;
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: default;
+                        changed has-hover => { root.present-pill-hover(self.has-hover); }
+
+                        pres-pill-row := HorizontalLayout {
+                            height: parent.height;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 30px;
+                                    icon: Icons.chevron-left;
+                                    icon-tint: #FFFFFF;
+                                    disabled: root.current-page <= 0;
+                                    clicked => {
+                                        root.present-blackout = false;
+                                        root.present-goto-slide(root.current-page - 1);
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Slide " + (root.current-page + 1) + " / " + root.page-count;
+                                font-family: Theme.font-mono;
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: #FFFFFFE8;
+                                height: parent.height;
+                                vertical-alignment: center;
+                                min-width: 96px;
+                                horizontal-alignment: center;
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 30px;
+                                    icon: Icons.chevron-right;
+                                    icon-tint: #FFFFFF;
+                                    disabled: root.current-page + 1 >= root.page-count;
+                                    clicked => {
+                                        root.present-blackout = false;
+                                        root.present-goto-slide(root.current-page + 1);
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle { width: 1px; height: 18px; background: #FFFFFF2A; }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 30px;
+                                    icon: Icons.target;
+                                    active: root.present-laser;
+                                    icon-tint: root.present-laser ? #FF453A : #FFFFFFCC;
+                                    clicked => { root.present-laser = !root.present-laser; }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 30px;
+                                    icon: Icons.x;
+                                    icon-tint: #FFFFFFCC;
+                                    clicked => { root.viewer-exit-present(); }
+                                }
+                            }
+                        }
                     }
                 }
             }
