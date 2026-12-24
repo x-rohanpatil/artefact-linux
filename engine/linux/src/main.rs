@@ -121,6 +121,10 @@ struct AppState {
     zoom_f: f32,
     settle_render_timer: Timer,
     pill_hide_timer: Timer,
+    thumb_hide_timer: Timer,
+    thumb_preview_timer: Timer,
+    thumb_dragging: bool,
+    thumb_hovered: bool,
     present_hide_timer: Timer,
     present_pill_hovered: bool,
     present_prev_fullscreen: bool,
@@ -1018,6 +1022,90 @@ fn sync_outline_and_comments(
     ui.set_comments(ModelRc::new(VecModel::from(cm)));
 }
 
+fn reveal_thumb(ui: &MainWindow, state: &mut AppState) {
+    ui.set_thumb_visible(true);
+    if state.thumb_dragging || state.thumb_hovered {
+        state.thumb_hide_timer.stop();
+        return;
+    }
+    let weak = ui.as_weak();
+    state
+        .thumb_hide_timer
+        .start(TimerMode::SingleShot, Duration::from_millis(1500), move || {
+            if let Some(w) = weak.upgrade() {
+                UI_CTX.with(|slot| {
+                    if let Some(ctx) = slot.borrow().as_ref() {
+                        let s = ctx.state.borrow();
+                        if s.thumb_dragging || s.thumb_hovered {
+                            return;
+                        }
+                    }
+                    w.set_thumb_visible(false);
+                });
+            }
+        });
+}
+
+fn page_heading(state: &AppState, page: u32) -> String {
+    let default_label = {
+        let prefix = if state
+            .active_doc
+            .as_ref()
+            .is_some_and(|d| d.kind == DocumentKind::Slides)
+        {
+            "Slide"
+        } else {
+            "Page"
+        };
+        format!("{prefix} {}", page + 1)
+    };
+    if let Some(entry) = state
+        .doc_outline
+        .iter()
+        .find(|e| e.page == Some(page) && !e.title.trim().is_empty())
+    {
+        return entry.title.trim().chars().take(46).collect();
+    }
+    let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) else {
+        return default_label;
+    };
+    if let Some(txt) = state.page_cache.page_text(doc_id, page) {
+        if let Some(line) = txt
+            .lines()
+            .map(str::trim)
+            .find(|l| l.len() >= 3 && l.chars().any(char::is_alphabetic))
+        {
+            let trimmed: String = line.chars().take(44).collect();
+            return if line.chars().count() > 44 {
+                format!("{trimmed}…")
+            } else {
+                trimmed
+            };
+        }
+    }
+    default_label
+}
+
+fn sync_thumb_preview(ui: &MainWindow, state: &mut AppState, page: u32) {
+    let page = if state.doc_pages.is_empty() {
+        0
+    } else {
+        page.min(state.doc_pages.len() as u32 - 1)
+    };
+    ui.set_thumb_preview_page(page as i32);
+    let title = page_heading(state, page);
+    ui.set_thumb_preview_title(title.into());
+    if let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) {
+        let thumb = state.page_cache.best_image(doc_id, page, 50);
+        ui.set_thumb_preview_has_image(thumb.is_some());
+        if let Some(img) = thumb {
+            ui.set_thumb_preview_image(img);
+        }
+    } else {
+        ui.set_thumb_preview_has_image(false);
+    }
+}
+
 fn reveal_pill(ui: &MainWindow, state: &mut AppState) {
     ui.set_pill_visible(true);
     if state.hud_hovered {
@@ -1555,6 +1643,7 @@ fn set_scroll_instant(
     ui.set_doc_content_y(cy);
     sync_current_page_from_scroll(ui, state, cx, cy);
     sync_visible_slices(ui, state, false);
+    reveal_thumb(ui, state);
 }
 
 fn target_scroll_for_page(state: &AppState, page: u32) -> Option<(f32, f32)> {
@@ -1816,6 +1905,11 @@ fn handle_worker_event(
             }
             if ui.get_slide_strip_open() && ui.get_doc_kind_id() == 2 {
                 sync_slide_thumbs(&ui, &mut st);
+            }
+            if (st.thumb_dragging || ui.get_thumb_preview_visible())
+                && page == ui.get_thumb_preview_page().max(0) as u32
+            {
+                sync_thumb_preview(&ui, &mut st, page);
             }
             let target_bucket = zoom_bucket(st.zoom_pct);
             let still_missing = visible
@@ -2088,6 +2182,10 @@ fn main() -> Result<(), slint::PlatformError> {
         zoom_f: 100.0,
         settle_render_timer: Timer::default(),
         pill_hide_timer: Timer::default(),
+        thumb_hide_timer: Timer::default(),
+        thumb_preview_timer: Timer::default(),
+        thumb_dragging: false,
+        thumb_hovered: false,
         present_hide_timer: Timer::default(),
         present_pill_hovered: false,
         present_prev_fullscreen: false,
@@ -3850,6 +3948,151 @@ fn main() -> Result<(), slint::PlatformError> {
                 reveal_pill(&u, &mut s);
             }
             schedule_visible_renders(&ui_w, &st, &w, &rc, 40);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        let start_timer = start_scroll_timer.clone();
+        ui.on_viewer_scrollbar_smooth_jump(move |frac| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let f = frac.clamp(0.0, 1.0);
+            let should_start = {
+                let mut s = st.borrow_mut();
+                reveal_thumb(&u, &mut s);
+                reveal_pill(&u, &mut s);
+                if s.view_mode == 1 {
+                    s.scroll_target_x = (s.scroll_min_x * f).clamp(s.scroll_min_x, 0.0);
+                    s.scroll_target_y = u.get_doc_content_y();
+                } else {
+                    s.scroll_target_x = u.get_doc_content_x();
+                    s.scroll_target_y = (s.scroll_min_y * f).clamp(s.scroll_min_y, 0.0);
+                }
+                if !s.scroll_active {
+                    s.scroll_active = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_start {
+                start_timer();
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_thumb_drag_begin(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.thumb_dragging = true;
+            s.scroll_active = false;
+            s.scroll_timer.stop();
+            s.thumb_hide_timer.stop();
+            s.thumb_preview_timer.stop();
+            u.set_thumb_visible(true);
+            u.set_thumb_preview_visible(true);
+            let page = s.current_page;
+            sync_thumb_preview(&u, &mut s, page);
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_thumb_scrub(move |frac| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let f = frac.clamp(0.0, 1.0);
+            let need_thumb = {
+                let mut s = st.borrow_mut();
+                let ny = (s.scroll_min_y * f).clamp(s.scroll_min_y, 0.0);
+                let cx = u.get_doc_content_x();
+                s.scroll_target_x = cx;
+                s.scroll_target_y = ny;
+                s.scroll_last_x = cx;
+                s.scroll_last_y = ny;
+                u.set_doc_content_y(ny);
+                sync_current_page_from_scroll(&u, &mut s, cx, ny);
+                sync_visible_slices(&u, &mut s, false);
+                let page = s.current_page;
+                sync_thumb_preview(&u, &mut s, page);
+                reveal_pill(&u, &mut s);
+                let doc_info = s.active_doc.as_ref().map(|d| (d.id, d.kind));
+                if let Some((doc_id, doc_kind)) = doc_info {
+                    if !s.page_cache.has_exact(doc_id, page, 50)
+                        && s.page_cache.best_image(doc_id, page, 50).is_none()
+                    {
+                        s.doc_pages
+                            .get(page as usize)
+                            .map(|p| (doc_id, doc_kind, page, p.width, p.height))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some((doc_id, kind, page, pw, ph)) = need_thumb {
+                let scale = raster_scale_for_page(50, pw, ph).min(0.45);
+                let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
+                let epoch = w.bump_render_epoch();
+                w.send(WorkerJob::RenderPage {
+                    doc_id,
+                    page,
+                    scale,
+                    zoom_bucket: 50,
+                    request_id: req_id,
+                    epoch,
+                    kind,
+                });
+            }
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 60);
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_thumb_drag_end(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            {
+                let mut s = st.borrow_mut();
+                s.thumb_dragging = false;
+                let weak_p = u.as_weak();
+                s.thumb_preview_timer
+                    .start(TimerMode::SingleShot, Duration::from_millis(400), move || {
+                        if let Some(w_ui) = weak_p.upgrade() {
+                            UI_CTX.with(|slot| {
+                                if let Some(ctx) = slot.borrow().as_ref() {
+                                    if ctx.state.borrow().thumb_dragging {
+                                        return;
+                                    }
+                                }
+                                w_ui.set_thumb_preview_visible(false);
+                            });
+                        }
+                    });
+                reveal_thumb(&u, &mut s);
+            }
+            schedule_visible_renders(&ui_w, &st, &w, &rc, 30);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_thumb_hover_changed(move |hovered| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.thumb_hovered = hovered;
+            if hovered {
+                s.thumb_hide_timer.stop();
+                u.set_thumb_visible(true);
+            } else {
+                reveal_thumb(&u, &mut s);
+            }
         });
     }
     {

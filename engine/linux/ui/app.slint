@@ -164,6 +164,12 @@ export component MainWindow inherits Window {
     in property <length> doc-content-w: 0px;
     in property <length> doc-content-h: 0px;
     in property <bool> pill-visible: true;
+    in property <bool> thumb-visible: false;
+    in property <bool> thumb-preview-visible: false;
+    in property <bool> thumb-preview-has-image: false;
+    in property <image> thumb-preview-image;
+    in property <int> thumb-preview-page: 0;
+    in property <string> thumb-preview-title: "";
     in property <string> page-text: "";
     in property <string> slide-notes: "";
     in-out property <int> reader-tool: 0; // 0=Select Text, 1=Hand Pan, 2=Pencil Draw, 3=Insert/Edit Text
@@ -358,6 +364,11 @@ export component MainWindow inherits Window {
     callback viewer-pdf-text-refresh();
     callback viewer-reveal-pill();
     callback viewer-scrollbar-jump(float);
+    callback viewer-scrollbar-smooth-jump(float);
+    callback viewer-thumb-drag-begin();
+    callback viewer-thumb-scrub(float);
+    callback viewer-thumb-drag-end();
+    callback viewer-thumb-hover-changed(bool);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
@@ -743,6 +754,12 @@ export component MainWindow inherits Window {
                         doc-content-w: root.doc-content-w;
                         doc-content-h: root.doc-content-h;
                         pill-visible: root.pill-visible;
+                        thumb-visible: root.thumb-visible;
+                        thumb-preview-visible: root.thumb-preview-visible;
+                        thumb-preview-has-image: root.thumb-preview-has-image;
+                        thumb-preview-image: root.thumb-preview-image;
+                        thumb-preview-page: root.thumb-preview-page;
+                        thumb-preview-title: root.thumb-preview-title;
                         page-text: root.page-text;
                         slide-notes: root.slide-notes;
                         slide-strip-open <=> root.slide-strip-open;
@@ -822,6 +839,11 @@ export component MainWindow inherits Window {
                         pdf-text-refresh => { root.viewer-pdf-text-refresh(); }
                         reveal-pill => { root.viewer-reveal-pill(); }
                         scrollbar-jump(frac) => { root.viewer-scrollbar-jump(frac); }
+                        scrollbar-smooth-jump(frac) => { root.viewer-scrollbar-smooth-jump(frac); }
+                        thumb-drag-begin => { root.viewer-thumb-drag-begin(); }
+                        thumb-scrub(frac) => { root.viewer-thumb-scrub(frac); }
+                        thumb-drag-end => { root.viewer-thumb-drag-end(); }
+                        thumb-hover-changed(h) => { root.viewer-thumb-hover-changed(h); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }

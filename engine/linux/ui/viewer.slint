@@ -300,6 +300,12 @@ export component ViewerView inherits VerticalLayout {
     in property <length> doc-content-w: 0px;
     in property <length> doc-content-h: 0px;
     in property <bool> pill-visible: true;
+    in property <bool> thumb-visible: false;
+    in property <bool> thumb-preview-visible: false;
+    in property <bool> thumb-preview-has-image: false;
+    in property <image> thumb-preview-image;
+    in property <int> thumb-preview-page: 0;
+    in property <string> thumb-preview-title: "";
     in property <string> page-text: "";
     in property <string> slide-notes: "";
     in-out property <bool> slide-strip-open: false;
@@ -394,6 +400,11 @@ export component ViewerView inherits VerticalLayout {
     callback pdf-text-refresh();
     callback reveal-pill();
     callback scrollbar-jump(float);
+    callback scrollbar-smooth-jump(float);
+    callback thumb-drag-begin();
+    callback thumb-scrub(float);
+    callback thumb-drag-end();
+    callback thumb-hover-changed(bool);
     callback rotate-cw();
     callback rotate-ccw();
     callback duplicate-page();
@@ -1190,32 +1201,234 @@ export component ViewerView inherits VerticalLayout {
                     }
                 }
 
-                // Thin vertical scrollbar rail
-                if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: Rectangle {
-                    x: parent.width - 10px;
-                    y: 6px;
-                    width: 8px;
-                    height: parent.height - 12px;
-                    border-radius: 4px;
-                    background: vscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
+                // ==================== FAST TACTILE VERTICAL THUMB SCROLLER + LIVE PREVIEW CARD ====================
+                if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: thumb-scroller := Rectangle {
+                    x: parent.width - 24px;
+                    y: 8px;
+                    width: 24px;
+                    height: parent.height - 16px;
+                    background: transparent;
 
+                    property <float> ratio: Math.clamp(reader-canvas.height / root.doc-content-h, 0.04, 1.0);
+                    property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
+                    property <float> scroll-frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
+                    property <length> thumb-h: Math.max(46px, self.height * ratio);
+                    property <length> max-travel: Math.max(0px, self.height - thumb-h);
+
+                    // Relative-grab drag state (breaks binding feedback loop while dragging)
+                    property <bool> is-dragging-thumb: false;
+                    property <length> drag-offset: 0px;
+                    property <length> drag-thumb-y: 0px;
+                    property <length> thumb-y: is-dragging-thumb ? drag-thumb-y : (max-travel * scroll-frac);
+                    property <bool> engaged: is-dragging-thumb || vscroll-touch.has-hover;
+                    property <bool> show-handle: engaged || root.thumb-visible;
+
+                    // Subtle vertical rail on hover/drag
                     Rectangle {
-                        property <float> ratio: Math.clamp(reader-canvas.height / root.doc-content-h, 0.04, 1.0);
-                        property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
-                        property <float> frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
-                        width: vscroll-touch.has-hover ? 6px : 4px;
-                        x: parent.width - self.width - 1px;
-                        height: Math.max(28px, parent.height * ratio);
-                        y: (parent.height - self.height) * frac;
-                        border-radius: 3px;
-                        background: vscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
-                        animate width { duration: 120ms; }
-                        animate background { duration: 120ms; }
+                        x: parent.width - 10px;
+                        y: 0px;
+                        width: 4px;
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: Theme.reader-scroll-track;
+                        opacity: thumb-scroller.engaged ? 0.85 : 0.0;
+                        animate opacity { duration: 150ms; }
                     }
 
+                    // Tactile pill thumb handle with subtle grip lines
+                    thumb-pill := Rectangle {
+                        width: thumb-scroller.engaged ? 11px : 8px;
+                        height: thumb-scroller.thumb-h;
+                        x: parent.width - self.width - 4px;
+                        y: thumb-scroller.thumb-y;
+                        border-radius: self.width / 2;
+                        background: thumb-scroller.is-dragging-thumb
+                            ? (Theme.dark ? #E8EEFF : #475569)
+                            : (thumb-scroller.engaged
+                                ? (Theme.dark ? #CBD5E1EE : #64748BEE)
+                                : (Theme.dark ? #CBD5E199 : #64748B88));
+                        border-width: 1px;
+                        border-color: Theme.dark ? #FFFFFF33 : #FFFFFF99;
+                        drop-shadow-blur: thumb-scroller.engaged ? 10px : 0px;
+                        drop-shadow-color: #00000033;
+                        opacity: thumb-scroller.show-handle ? 1.0 : 0.0;
+                        animate width { duration: 120ms; easing: ease-out; }
+                        animate background { duration: 120ms; }
+                        animate opacity { duration: 220ms; easing: ease-out; }
+
+                        // Subtle horizontal grip lines centered inside the handle
+                        VerticalLayout {
+                            x: 2px;
+                            y: (parent.height - 11px) / 2;
+                            width: parent.width - 4px;
+                            height: 11px;
+                            spacing: 3px;
+                            alignment: center;
+                            Rectangle { height: 1px; border-radius: 0.5px; background: Theme.dark ? #0F172A88 : #FFFFFFBB; }
+                            Rectangle { height: 1px; border-radius: 0.5px; background: Theme.dark ? #0F172A88 : #FFFFFFBB; }
+                            Rectangle { height: 1px; border-radius: 0.5px; background: Theme.dark ? #0F172A88 : #FFFFFFBB; }
+                        }
+                    }
+
+                    // Single fixed track-space TouchArea: zero snapping, zero feedback loop, forwards wheel events
                     vscroll-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.scrollbar-jump(Math.clamp(self.mouse-y / parent.height, 0.0, 1.0)); }
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: thumb-scroller.is-dragging-thumb ? grabbing : pointer;
+
+                        changed has-hover => {
+                            root.thumb-hover-changed(self.has-hover);
+                        }
+
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                if self.mouse-y >= thumb-scroller.thumb-y - 6px && self.mouse-y <= thumb-scroller.thumb-y + thumb-scroller.thumb-h + 6px {
+                                    // Relative grab on the thumb handle — never snaps or jumps!
+                                    thumb-scroller.drag-offset = self.mouse-y - thumb-scroller.thumb-y;
+                                    thumb-scroller.drag-thumb-y = thumb-scroller.thumb-y;
+                                    thumb-scroller.is-dragging-thumb = true;
+                                    root.thumb-drag-begin();
+                                } else {
+                                    // Click on empty track — smooth scroll jump
+                                    root.scrollbar-smooth-jump(
+                                        Math.clamp(
+                                            (self.mouse-y - thumb-scroller.thumb-h * 0.5) / Math.max(1px, thumb-scroller.max-travel),
+                                            0.0,
+                                            1.0,
+                                        )
+                                    );
+                                }
+                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                if thumb-scroller.is-dragging-thumb {
+                                    thumb-scroller.is-dragging-thumb = false;
+                                    root.thumb-drag-end();
+                                }
+                            }
+                        }
+
+                        moved => {
+                            if thumb-scroller.is-dragging-thumb {
+                                thumb-scroller.drag-thumb-y = Math.clamp(
+                                    self.mouse-y - thumb-scroller.drag-offset,
+                                    0px,
+                                    thumb-scroller.max-travel,
+                                );
+                                root.thumb-scrub(
+                                    Math.clamp(
+                                        thumb-scroller.drag-thumb-y / Math.max(1px, thumb-scroller.max-travel),
+                                        0.0,
+                                        1.0,
+                                    )
+                                );
+                            }
+                        }
+
+                        scroll-event(event) => {
+                            if event.modifiers.control {
+                                root.zoom-at(
+                                    event.delta-y / 1px,
+                                    thumb-scroller.x / 1px + self.mouse-x / 1px,
+                                    thumb-scroller.y / 1px + self.mouse-y / 1px,
+                                    reader-canvas.width / 1px,
+                                    reader-canvas.height / 1px,
+                                );
+                                return accept;
+                            }
+                            root.smooth-scroll(
+                                event.delta-x / 1px,
+                                event.delta-y / 1px,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
+                            return accept;
+                        }
+                    }
+
+                    // Floating Frosted Live Preview Card (attached left of thumb while dragging/scrubbing)
+                    Rectangle {
+                        width: 224px;
+                        height: 78px;
+                        x: -self.width - 8px;
+                        y: Math.clamp(
+                            thumb-scroller.thumb-y + (thumb-scroller.thumb-h - self.height) * 0.5,
+                            4px,
+                            Math.max(4px, parent.height - self.height - 4px),
+                        );
+                        border-radius: 12px;
+                        background: Theme.dark ? #1B2133EE : #FFFFFFEB;
+                        border-width: 1px;
+                        border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                        drop-shadow-blur: 22px;
+                        drop-shadow-color: Theme.dark ? #00000070 : #17203328;
+                        drop-shadow-offset-y: 6px;
+                        opacity: (thumb-scroller.is-dragging-thumb || root.thumb-preview-visible) ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: 180ms; easing: ease-out; }
+                        clip: true;
+
+                        HorizontalLayout {
+                            padding: 8px;
+                            spacing: 11px;
+                            alignment: start;
+
+                            // Mini thumbnail preview frame (~52x62)
+                            Rectangle {
+                                width: 54px;
+                                height: 62px;
+                                border-radius: 6px;
+                                background: Theme.dark ? #0F172A : #F1F5F9;
+                                border-width: 1px;
+                                border-color: Theme.dark ? #FFFFFF1F : #17203314;
+                                clip: true;
+
+                                if root.thumb-preview-has-image: Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.thumb-preview-image;
+                                    image-fit: contain;
+                                    image-rendering: smooth;
+                                }
+
+                                if !root.thumb-preview-has-image: Text {
+                                    text: (root.thumb-preview-page + 1);
+                                    font-family: Theme.font-mono;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.ink-faint;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Bold page counter + subtle page/slide title
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                alignment: center;
+                                spacing: 3px;
+
+                                Text {
+                                    text: (root.thumb-preview-page + 1) + " / " + root.page-count;
+                                    font-family: Theme.font-sans;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    color: Theme.ink;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: root.thumb-preview-title != ""
+                                        ? root.thumb-preview-title
+                                        : ((root.doc-kind-id == 2 ? "Slide " : "Page ") + (root.thumb-preview-page + 1));
+                                    font-family: Theme.font-sans;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    color: Theme.ink-soft;
+                                    overflow: elide;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1245,6 +1458,15 @@ export component ViewerView inherits VerticalLayout {
                     hscroll-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.scrollbar-jump(Math.clamp(self.mouse-x / parent.width, 0.0, 1.0)); }
+                        scroll-event(event) => {
+                            root.smooth-scroll(
+                                event.delta-x != 0px ? event.delta-x / 1px : event.delta-y / 1px,
+                                0,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
+                            return accept;
+                        }
                     }
                 }
             }
