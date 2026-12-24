@@ -1201,78 +1201,83 @@ export component ViewerView inherits VerticalLayout {
                     }
                 }
 
-                // ==================== FAST TACTILE VERTICAL THUMB SCROLLER + LIVE PREVIEW CARD ====================
+                // ==================== TWO-LAYER TRACK + THICK FLOATING PILL THUMB SCROLLER ====================
                 if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: thumb-scroller := Rectangle {
-                    x: parent.width - 24px;
-                    y: 8px;
-                    width: 24px;
-                    height: parent.height - 16px;
+                    x: parent.width - 28px;
+                    y: 12px;
+                    width: 28px;
+                    height: parent.height - 24px;
                     background: transparent;
 
-                    property <float> ratio: Math.clamp(reader-canvas.height / root.doc-content-h, 0.04, 1.0);
                     property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
                     property <float> scroll-frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
-                    property <length> thumb-h: Math.max(46px, self.height * ratio);
+                    property <length> raw-thumb-height: self.height * (reader-canvas.height / Math.max(1px, root.doc-content-h));
+                    property <length> thumb-h: Math.clamp(self.raw-thumb-height, 44px, 120px);
                     property <length> max-travel: Math.max(0px, self.height - thumb-h);
+                    property <bool> on-dark: Theme.dark || root.reader-dark-canvas;
 
                     // Relative-grab drag state (breaks binding feedback loop while dragging)
                     property <bool> is-dragging-thumb: false;
                     property <length> drag-offset: 0px;
                     property <length> drag-thumb-y: 0px;
                     property <length> thumb-y: is-dragging-thumb ? drag-thumb-y : (max-travel * scroll-frac);
-                    property <bool> engaged: is-dragging-thumb || vscroll-touch.has-hover;
-                    property <bool> show-handle: engaged || root.thumb-visible;
+                    property <bool> engaged: is-dragging-thumb || ta.has-hover || ta.pressed;
 
-                    // Subtle vertical rail on hover/drag
-                    Rectangle {
-                        x: parent.width - 10px;
+                    // Layer 1: Stationary slim 4px background rail (x = canvas.width - 14px)
+                    thumb-rail := Rectangle {
+                        x: parent.width - 14px;
                         y: 0px;
                         width: 4px;
                         height: parent.height;
                         border-radius: 2px;
-                        background: Theme.reader-scroll-track;
-                        opacity: thumb-scroller.engaged ? 0.85 : 0.0;
-                        animate opacity { duration: 150ms; }
+                        background: thumb-scroller.on-dark ? #FFFFFF1F : #0F172A14;
+                        border-width: 1px;
+                        border-color: thumb-scroller.on-dark ? #FFFFFF18 : #0F172A12;
                     }
 
-                    // Tactile pill thumb handle with subtle grip lines
+                    // Layer 2: Distinct thick floating pill button (44px–120px clamped) centered over rail
+                    // Only width & x animate (110ms ease-out); y & height stay instant for zero-lag drag.
                     thumb-pill := Rectangle {
-                        width: thumb-scroller.engaged ? 11px : 8px;
+                        width: thumb-scroller.engaged ? 16px : 14px;
                         height: thumb-scroller.thumb-h;
-                        x: parent.width - self.width - 4px;
+                        x: thumb-rail.x + (thumb-rail.width - self.width) / 2;
                         y: thumb-scroller.thumb-y;
                         border-radius: self.width / 2;
-                        background: thumb-scroller.is-dragging-thumb
-                            ? (Theme.dark ? #E8EEFF : #475569)
-                            : (thumb-scroller.engaged
-                                ? (Theme.dark ? #CBD5E1EE : #64748BEE)
-                                : (Theme.dark ? #CBD5E199 : #64748B88));
+                        background: thumb-scroller.on-dark
+                            ? (thumb-scroller.is-dragging-thumb ? #3B4666 : (thumb-scroller.engaged ? #2E3752 : #242B42))
+                            : (thumb-scroller.is-dragging-thumb ? #F1F5F9 : #FFFFFF);
                         border-width: 1px;
-                        border-color: Theme.dark ? #FFFFFF33 : #FFFFFF99;
-                        drop-shadow-blur: thumb-scroller.engaged ? 10px : 0px;
-                        drop-shadow-color: #00000033;
-                        opacity: thumb-scroller.show-handle ? 1.0 : 0.0;
-                        animate width { duration: 120ms; easing: ease-out; }
-                        animate background { duration: 120ms; }
-                        animate opacity { duration: 220ms; easing: ease-out; }
+                        border-color: thumb-scroller.on-dark
+                            ? (thumb-scroller.engaged ? #94A3B8 : #64748B)
+                            : (thumb-scroller.engaged ? #94A3B8 : #CBD5E1);
+                        drop-shadow-blur: thumb-scroller.engaged ? 12px : 7px;
+                        drop-shadow-color: thumb-scroller.on-dark ? #00000066 : #0F172A24;
+                        drop-shadow-offset-y: 2px;
 
-                        // Subtle horizontal grip lines centered inside the handle
+                        animate width { duration: 110ms; easing: ease-out; }
+                        animate x { duration: 110ms; easing: ease-out; }
+
+                        // 3 crisp horizontal grip lines centered vertically inside the pill
                         VerticalLayout {
-                            x: 2px;
-                            y: (parent.height - 11px) / 2;
-                            width: parent.width - 4px;
-                            height: 11px;
+                            x: 0px;
+                            y: (parent.height - 10.5px) / 2;
+                            width: parent.width;
+                            height: 10.5px;
+                            padding-left: 4px;
+                            padding-right: 4px;
                             spacing: 3px;
                             alignment: center;
-                            Rectangle { height: 1px; border-radius: 0.5px; background: Theme.dark ? #0F172A88 : #FFFFFFBB; }
-                            Rectangle { height: 1px; border-radius: 0.5px; background: Theme.dark ? #0F172A88 : #FFFFFFBB; }
-                            Rectangle { height: 1px; border-radius: 0.5px; background: Theme.dark ? #0F172A88 : #FFFFFFBB; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: thumb-scroller.on-dark ? #CBD5E1 : #94A3B8; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: thumb-scroller.on-dark ? #CBD5E1 : #94A3B8; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: thumb-scroller.on-dark ? #CBD5E1 : #94A3B8; }
                         }
                     }
 
-                    // Single fixed track-space TouchArea: zero snapping, zero feedback loop, forwards wheel events
-                    vscroll-touch := TouchArea {
-                        width: parent.width;
+                    // Single fixed 24px-wide track-space TouchArea: zero snapping, zero feedback loop, wheel pass-through
+                    ta := TouchArea {
+                        x: parent.width - 24px;
+                        y: 0px;
+                        width: 24px;
                         height: parent.height;
                         mouse-cursor: thumb-scroller.is-dragging-thumb ? grabbing : pointer;
 
@@ -1327,7 +1332,7 @@ export component ViewerView inherits VerticalLayout {
                             if event.modifiers.control {
                                 root.zoom-at(
                                     event.delta-y / 1px,
-                                    thumb-scroller.x / 1px + self.mouse-x / 1px,
+                                    thumb-scroller.x / 1px + self.x / 1px + self.mouse-x / 1px,
                                     thumb-scroller.y / 1px + self.mouse-y / 1px,
                                     reader-canvas.width / 1px,
                                     reader-canvas.height / 1px,
@@ -1344,13 +1349,13 @@ export component ViewerView inherits VerticalLayout {
                         }
                     }
 
-                    // Floating Frosted Live Preview Card (attached left of thumb while dragging/scrubbing)
+                    // Floating Frosted Live Preview Card — dead-center beside the grip lines at any thumb height
                     Rectangle {
                         width: 224px;
                         height: 78px;
-                        x: -self.width - 8px;
+                        x: -self.width - 6px;
                         y: Math.clamp(
-                            thumb-scroller.thumb-y + (thumb-scroller.thumb-h - self.height) * 0.5,
+                            thumb-pill.y + (thumb-pill.height - self.height) / 2,
                             4px,
                             Math.max(4px, parent.height - self.height - 4px),
                         );
