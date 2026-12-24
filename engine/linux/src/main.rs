@@ -121,6 +121,9 @@ struct AppState {
     zoom_f: f32,
     settle_render_timer: Timer,
     pill_hide_timer: Timer,
+    present_hide_timer: Timer,
+    present_pill_hovered: bool,
+    present_prev_fullscreen: bool,
     hud_hovered: bool,
     dragging: bool,
     scroll_target_x: f32,
@@ -742,6 +745,9 @@ fn activate_doc_tab(
     sync_doc_meta(ui, &tab_info);
     sync_outline_and_comments(ui, &tab_outline, &tab_comments);
     sync_open_docs(ui, state);
+    if tab_info.kind == DocumentKind::Slides {
+        sync_slide_thumbs(ui, state);
+    }
 
     ui.set_view_mode(tab_vm);
     ui.set_zoom_pct(tab_zoom_pct);
@@ -801,6 +807,138 @@ fn sync_page_manager(ui: &MainWindow, state: &mut AppState) {
         .collect();
     ui.set_page_manager_items(ModelRc::new(VecModel::from(items)));
     ui.set_page_manager_selected_count(selected_count);
+}
+
+fn sync_slide_thumbs(ui: &MainWindow, state: &mut AppState) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        ui.set_slide_thumbs(ModelRc::new(VecModel::from(Vec::<SlideThumbRow>::new())));
+        return;
+    };
+    if doc.kind != DocumentKind::Slides {
+        ui.set_slide_thumbs(ModelRc::new(VecModel::from(Vec::<SlideThumbRow>::new())));
+        return;
+    }
+    let doc_id = doc.id;
+    let rows: Vec<SlideThumbRow> = state
+        .doc_pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let idx = i as u32;
+            let thumb = state.page_cache.best_image(doc_id, idx, 50);
+            SlideThumbRow {
+                index: i as i32,
+                label: p.label.clone().into(),
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+            }
+        })
+        .collect();
+    ui.set_slide_thumbs(ModelRc::new(VecModel::from(rows)));
+}
+
+fn dispatch_slide_thumbs(state: &mut AppState, worker: &WorkerPool, req_counter: &AtomicU64) {
+    let Some(doc) = state.active_doc.as_ref() else { return };
+    if doc.kind != DocumentKind::Slides {
+        return;
+    }
+    let doc_id = doc.id;
+    let epoch = worker.bump_render_epoch();
+    for (i, p) in state.doc_pages.iter().enumerate() {
+        let idx = i as u32;
+        if state.page_cache.has_exact(doc_id, idx, 50)
+            || state.page_cache.has_exact(doc_id, idx, 100)
+        {
+            continue;
+        }
+        let scale = raster_scale_for_page(50, p.width, p.height).min(0.45);
+        let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        worker.send(WorkerJob::RenderPage {
+            doc_id,
+            page: idx,
+            scale,
+            zoom_bucket: 50,
+            request_id: req_id,
+            epoch,
+            kind: DocumentKind::Slides,
+        });
+    }
+}
+
+fn reveal_present_pill(ui: &MainWindow, state: &mut AppState) {
+    ui.set_present_pill_visible(true);
+    if state.present_pill_hovered {
+        state.present_hide_timer.stop();
+        return;
+    }
+    let weak = ui.as_weak();
+    state
+        .present_hide_timer
+        .start(TimerMode::SingleShot, Duration::from_millis(2000), move || {
+            if let Some(w) = weak.upgrade() {
+                UI_CTX.with(|slot| {
+                    if let Some(ctx) = slot.borrow().as_ref() {
+                        if ctx.state.borrow().present_pill_hovered {
+                            return;
+                        }
+                    }
+                    w.set_present_pill_visible(false);
+                });
+            }
+        });
+}
+
+fn sync_present_slide(
+    ui: &MainWindow,
+    state: &mut AppState,
+    worker: &WorkerPool,
+    req_counter: &AtomicU64,
+) {
+    let Some(doc) = state.active_doc.as_ref() else { return };
+    if doc.kind != DocumentKind::Slides || state.doc_pages.is_empty() {
+        return;
+    }
+    let doc_id = doc.id;
+    let slide = state.current_page.min(state.doc_pages.len() as u32 - 1);
+    state.current_page = slide;
+    ui.set_current_page(slide as i32);
+
+    // Show best cached bitmap immediately while crisp fullscreen render runs in background
+    let best = state.page_cache.best_image(doc_id, slide, 200);
+    ui.set_present_has_image(best.is_some());
+    if let Some(img) = best {
+        ui.set_present_image(img);
+    }
+
+    let epoch = worker.bump_render_epoch();
+    let mut targets = vec![slide];
+    if slide + 1 < state.doc_pages.len() as u32 {
+        targets.push(slide + 1);
+    }
+    if slide > 0 {
+        targets.push(slide - 1);
+    }
+    let vw = state.last_viewport_w.max(1280.0);
+    let vh = state.last_viewport_h.max(720.0);
+    for t in targets {
+        let p = &state.doc_pages[t as usize];
+        let fit_scale = (vw / p.width.max(1.0)).min(vh / p.height.max(1.0));
+        let scale = (fit_scale * 1.35).clamp(1.0, 4.0);
+        let bucket = 200;
+        if state.page_cache.has_exact(doc_id, t, bucket) {
+            continue;
+        }
+        let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        worker.send(WorkerJob::RenderPage {
+            doc_id,
+            page: t,
+            scale,
+            zoom_bucket: bucket,
+            request_id: req_id,
+            epoch,
+            kind: DocumentKind::Slides,
+        });
+    }
 }
 
 fn doc_preferred_folder(state: &AppState) -> Option<PathBuf> {
@@ -1670,6 +1808,15 @@ fn handle_worker_event(
             // Swap out temporary highlight/markup preview now that the fresh raster arrived
             st.pending_markups.retain(|(d, p, _, _)| !(*d == doc_id && *p == page));
             sync_visible_slices(&ui, &mut st, true);
+            if ui.get_presenting() && page == st.current_page {
+                if let Some(img) = st.page_cache.best_image(doc_id, page, rendered_bucket) {
+                    ui.set_present_image(img);
+                    ui.set_present_has_image(true);
+                }
+            }
+            if ui.get_slide_strip_open() && ui.get_doc_kind_id() == 2 {
+                sync_slide_thumbs(&ui, &mut st);
+            }
             let target_bucket = zoom_bucket(st.zoom_pct);
             let still_missing = visible
                 .iter()
@@ -1941,6 +2088,9 @@ fn main() -> Result<(), slint::PlatformError> {
         zoom_f: 100.0,
         settle_render_timer: Timer::default(),
         pill_hide_timer: Timer::default(),
+        present_hide_timer: Timer::default(),
+        present_pill_hovered: false,
+        present_prev_fullscreen: false,
         hud_hovered: false,
         dragging: false,
         scroll_target_x: 0.0,
@@ -2185,6 +2335,111 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_settings(&s.settings);
             if let Some(u) = ui_w.upgrade() {
                 u.set_sidebar_collapsed(s.settings.sidebar_collapsed);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_start_present(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(d) = s.active_doc.as_ref() else { return };
+            if d.kind != DocumentKind::Slides || s.doc_pages.is_empty() {
+                return;
+            }
+            s.present_prev_fullscreen = u.get_is_fullscreen();
+            s.present_pill_hovered = false;
+            u.set_viewer_open_menu(0);
+            u.set_viewer_search_open(false);
+            u.set_viewer_right_open(false);
+            u.set_present_blackout(false);
+            u.set_present_laser(false);
+            u.set_presenting(true);
+            u.window().set_fullscreen(true);
+            u.set_is_fullscreen(true);
+            sync_present_slide(&u, &mut s, &w, &rc);
+            reveal_present_pill(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_exit_present(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.present_hide_timer.stop();
+            s.present_pill_hovered = false;
+            u.set_presenting(false);
+            u.set_present_blackout(false);
+            u.set_present_laser(false);
+            let restore_fs = s.present_prev_fullscreen;
+            u.window().set_fullscreen(restore_fs);
+            u.set_is_fullscreen(restore_fs);
+            recompute_layout(&u, &mut s);
+            if let Some((tx, ty)) = target_scroll_for_page(&s, s.current_page) {
+                set_scroll_instant(&u, &mut s, tx, ty);
+            }
+            sync_visible_slices(&u, &mut s, true);
+            dispatch_visible_renders(&u, &mut s, &w, &rc);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_present_mouse_moved(move || {
+            if let Some(u) = ui_w.upgrade() {
+                reveal_present_pill(&u, &mut st.borrow_mut());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_present_pill_hover(move |hovered| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.present_pill_hovered = hovered;
+            if hovered {
+                s.present_hide_timer.stop();
+                u.set_present_pill_visible(true);
+            } else if u.get_presenting() {
+                reveal_present_pill(&u, &mut s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_present_goto_slide(move |slide| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.doc_pages.is_empty() {
+                return;
+            }
+            s.current_page = slide.clamp(0, s.doc_pages.len() as i32 - 1) as u32;
+            sync_present_slide(&u, &mut s, &w, &rc);
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_toggle_slide_strip(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let next = !u.get_slide_strip_open();
+            u.set_slide_strip_open(next);
+            if next {
+                let mut s = st.borrow_mut();
+                sync_slide_thumbs(&u, &mut s);
+                dispatch_slide_thumbs(&mut s, &w, &rc);
             }
         });
     }
@@ -3716,11 +3971,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_rotate_cw(move || {
-            let (doc_id, p) = {
+            let (doc_id, kind, p) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, s.current_page + 1)
+                (d.id, d.kind, s.current_page + 1)
             };
+            if kind == DocumentKind::Slides {
+                if let Some(u) = ui_w.upgrade() {
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                }
+                return;
+            }
             match eng.rotate_page(doc_id, p, 90) {
                 Ok(_) => rf(),
                 Err(e) => {
@@ -3737,11 +3998,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_rotate_ccw(move || {
-            let (doc_id, p) = {
+            let (doc_id, kind, p) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, s.current_page + 1)
+                (d.id, d.kind, s.current_page + 1)
             };
+            if kind == DocumentKind::Slides {
+                if let Some(u) = ui_w.upgrade() {
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                }
+                return;
+            }
             match eng.rotate_page(doc_id, p, -90) {
                 Ok(_) => rf(),
                 Err(e) => {
@@ -3758,11 +4025,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_duplicate_page(move || {
-            let (doc_id, p) = {
+            let (doc_id, kind, p) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, s.current_page + 1)
+                (d.id, d.kind, s.current_page + 1)
             };
+            if kind == DocumentKind::Slides {
+                if let Some(u) = ui_w.upgrade() {
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                }
+                return;
+            }
             match eng.duplicate_page(doc_id, p) {
                 Ok(_) => {
                     rf();
@@ -3784,11 +4057,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_insert_blank_page(move || {
-            let (doc_id, at_1based) = {
+            let (doc_id, kind, at_1based) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, s.current_page + 2)
+                (d.id, d.kind, s.current_page + 2)
             };
+            if kind == DocumentKind::Slides {
+                if let Some(u) = ui_w.upgrade() {
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                }
+                return;
+            }
             match eng.insert_blank_page(doc_id, at_1based) {
                 Ok(_) => {
                     rf();
@@ -3810,6 +4089,10 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_open_page_manager(move || {
             let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
+            if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) {
+                show_toast(&u, &mut s, "Slide organizing isn't supported for .pptx yet — export as PDF to organize", true);
+                return;
+            }
             if s.doc_pages.len() <= 1 {
                 show_toast(&u, &mut s, "Cannot delete the only page", true);
                 return;
@@ -4037,6 +4320,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let merge_args = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
+                if d.kind == DocumentKind::Slides {
+                    drop(s);
+                    show_toast(&u, &mut st.borrow_mut(), "Merging isn't supported for .pptx yet — export as PDF to merge", true);
+                    return;
+                }
                 let base_path = s
                     .active_doc_path
                     .clone()
@@ -4195,7 +4483,17 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let target = {
                 let s = st.borrow();
-                let (Some(d), Some(page)) = (s.active_doc.as_ref(), s.sel_page) else {
+                let Some(d) = s.active_doc.as_ref() else {
+                    drop(s);
+                    show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
+                    return;
+                };
+                if d.kind == DocumentKind::Slides {
+                    drop(s);
+                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — export as PDF to annotate", true);
+                    return;
+                }
+                let Some(page) = s.sel_page else {
                     drop(s);
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
@@ -4690,10 +4988,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
         ui.on_viewer_undo(move || {
             let Some((id, kind)) = st.borrow().active_doc.as_ref().map(|d| (d.id, d.kind)) else {
                 return;
             };
+            if kind == DocumentKind::Slides {
+                if let Some(u) = ui_w.upgrade() {
+                    show_toast(&u, &mut st.borrow_mut(), "Presentations open read-only in this version", true);
+                }
+                return;
+            }
             if eng.undo(id, kind).is_ok() {
                 rf();
             }
@@ -4703,10 +5008,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
         ui.on_viewer_redo(move || {
             let Some((id, kind)) = st.borrow().active_doc.as_ref().map(|d| (d.id, d.kind)) else {
                 return;
             };
+            if kind == DocumentKind::Slides {
+                if let Some(u) = ui_w.upgrade() {
+                    show_toast(&u, &mut st.borrow_mut(), "Presentations open read-only in this version", true);
+                }
+                return;
+            }
             if eng.redo(id, kind).is_ok() {
                 rf();
             }
@@ -4721,8 +5033,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
             let path = s.active_doc_path.clone().unwrap_or_default();
-            // Slides export cleanly via Save Copy As dialog; PDF/Word/Sheets save directly in-place
-            if path.is_empty() || d.kind == DocumentKind::Slides {
+            // Save directly in-place for PDF/Word/Sheets/Slides when path exists; open dialog otherwise
+            if path.is_empty() {
                 let ext = std::path::Path::new(&d.name)
                     .extension()
                     .and_then(|e| e.to_str())
@@ -4730,7 +5042,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .or_else(|| (d.kind == DocumentKind::Slides).then(|| "pptx".to_string()));
                 w.send(WorkerJob::PickSaveDocument {
                     title: if d.kind == DocumentKind::Slides {
-                        "Export Presentation".into()
+                        "Save Presentation".into()
                     } else {
                         "Save Document".into()
                     },
@@ -4990,6 +5302,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let target = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
+                if d.kind == DocumentKind::Slides {
+                    drop(s);
+                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — export as PDF to annotate", true);
+                    return;
+                }
                 let idx = s.active_hit_idx;
                 if idx < 0 || idx as usize >= s.search_hits.len() {
                     return;
