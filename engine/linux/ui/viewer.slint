@@ -1243,15 +1243,11 @@ export component ViewerView inherits VerticalLayout {
                         x: thumb-rail.x + (thumb-rail.width - self.width) / 2;
                         y: thumb-scroller.thumb-y;
                         border-radius: self.width / 2;
-                        background: thumb-scroller.on-dark
-                            ? (thumb-scroller.is-dragging-thumb ? #3B4666 : (thumb-scroller.engaged ? #2E3752 : #242B42))
-                            : (thumb-scroller.is-dragging-thumb ? #F1F5F9 : #FFFFFF);
+                        background: #ffffff;
                         border-width: 1px;
-                        border-color: thumb-scroller.on-dark
-                            ? (thumb-scroller.engaged ? #94A3B8 : #64748B)
-                            : (thumb-scroller.engaged ? #94A3B8 : #CBD5E1);
+                        border-color: #cbd5e1;
                         drop-shadow-blur: thumb-scroller.engaged ? 12px : 7px;
-                        drop-shadow-color: thumb-scroller.on-dark ? #00000066 : #0F172A24;
+                        drop-shadow-color: #00000033;
                         drop-shadow-offset-y: 2px;
 
                         animate width { duration: 110ms; easing: ease-out; }
@@ -1267,9 +1263,9 @@ export component ViewerView inherits VerticalLayout {
                             padding-right: 4px;
                             spacing: 3px;
                             alignment: center;
-                            Rectangle { height: 1.5px; border-radius: 0.75px; background: thumb-scroller.on-dark ? #CBD5E1 : #94A3B8; }
-                            Rectangle { height: 1.5px; border-radius: 0.75px; background: thumb-scroller.on-dark ? #CBD5E1 : #94A3B8; }
-                            Rectangle { height: 1.5px; border-radius: 0.75px; background: thumb-scroller.on-dark ? #CBD5E1 : #94A3B8; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: #94a3b8; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: #94a3b8; }
+                            Rectangle { height: 1.5px; border-radius: 0.75px; background: #94a3b8; }
                         }
                     }
 
