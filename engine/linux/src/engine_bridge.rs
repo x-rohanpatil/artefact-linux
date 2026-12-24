@@ -213,6 +213,10 @@ impl EngineBridge {
         self.execute("page_duplicate", json!({ "doc": doc, "pages": [page_1based] }))
     }
 
+    pub fn insert_blank_page(&self, doc: u64, at_1based: u32) -> Result<String, MobileError> {
+        self.execute("page_insert_blank", json!({ "doc": doc, "at": at_1based.max(1) }))
+    }
+
     pub fn add_comment(
         &self,
         doc: u64,

@@ -738,6 +738,7 @@ fn activate_doc_tab(
     ui.set_view_mode(tab_vm);
     ui.set_zoom_pct(tab_zoom_pct);
     ui.set_current_page(tab_page as i32);
+    ui.set_doc_page_size(format_page_size(state.doc_pages.get(tab_page as usize)).into());
     ui.set_search_query(tab_sq.into());
     ui.set_search_hits(ModelRc::new(VecModel::from(search_hit_rows(&tab_hits))));
     ui.set_active_hit_idx(tab_active_hit);
@@ -811,6 +812,19 @@ fn doc_stem(name: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
+fn format_page_size(page: Option<&artefact::PageInfo>) -> String {
+    match page {
+        Some(p) if p.width > 0.0 && p.height > 0.0 => format!(
+            "{:.0} × {:.0} pt ({:.1} × {:.1} in)",
+            p.width,
+            p.height,
+            p.width / 72.0,
+            p.height / 72.0
+        ),
+        _ => String::new(),
+    }
+}
+
 fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
     ui.set_doc_open(true);
     ui.set_doc_name(info.name.clone().into());
@@ -822,6 +836,8 @@ fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
     ui.set_doc_title(info.title.clone().unwrap_or_default().into());
     ui.set_doc_author(info.author.clone().unwrap_or_default().into());
     ui.set_doc_size(format_size(info.file_size).into());
+    let cur_idx = ui.get_current_page().max(0) as usize;
+    ui.set_doc_page_size(format_page_size(info.pages.get(cur_idx).or_else(|| info.pages.first())).into());
     ui.set_doc_version(info.pdf_version.clone().into());
     ui.set_doc_encrypted(info.encrypted);
     ui.set_page_count(info.pages.len() as i32);
@@ -908,6 +924,7 @@ fn sync_current_page_from_scroll(ui: &MainWindow, state: &mut AppState, vx: f32,
     if page != state.current_page {
         state.current_page = page;
         ui.set_current_page(page as i32);
+        ui.set_doc_page_size(format_page_size(state.doc_pages.get(page as usize)).into());
         if let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) {
             if let Some(txt) = state.page_cache.page_text(doc_id, page) {
                 let s = txt.to_string();
@@ -3113,6 +3130,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.current_page = page;
                 u.set_current_page(page as i32);
+                u.set_doc_page_size(format_page_size(s.doc_pages.get(page as usize)).into());
                 reveal_pill(&u, &mut s);
                 let Some((tx, ty)) = target_scroll_for_page(&s, page) else {
                     return;
@@ -3596,6 +3614,32 @@ fn main() -> Result<(), slint::PlatformError> {
                     rf();
                     if let Some(u) = ui_w.upgrade() {
                         show_toast(&u, &mut st.borrow_mut(), "Page duplicated", false);
+                    }
+                }
+                Err(e) => {
+                    if let Some(u) = ui_w.upgrade() {
+                        show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_insert_blank_page(move || {
+            let (doc_id, at_1based) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                (d.id, s.current_page + 2)
+            };
+            match eng.insert_blank_page(doc_id, at_1based) {
+                Ok(_) => {
+                    rf();
+                    if let Some(u) = ui_w.upgrade() {
+                        show_toast(&u, &mut st.borrow_mut(), "Added blank page", false);
                     }
                 }
                 Err(e) => {

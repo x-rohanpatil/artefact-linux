@@ -140,6 +140,7 @@ export component MainWindow inherits Window {
     in property <string> doc-title: "";
     in property <string> doc-author: "";
     in property <string> doc-size: "";
+    in property <string> doc-page-size: "";
     in property <string> doc-version: "";
     in property <bool> doc-encrypted: false;
     in property <bool> rendering: false;
@@ -322,6 +323,7 @@ export component MainWindow inherits Window {
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
     callback viewer-duplicate-page();
+    callback viewer-insert-blank-page();
     callback viewer-open-page-manager();
     callback viewer-open-merge-pdfs();
     callback viewer-open-split-pdf();
@@ -489,10 +491,11 @@ export component MainWindow inherits Window {
                     root.shortcuts-modal-open = false;
                     return accept;
                 }
-                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-comments-open || root.has-text-selection) {
+                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-comments-open || root.viewer-right-open || root.has-text-selection) {
                     root.viewer-open-menu = 0;
                     root.viewer-search-open = false;
                     root.viewer-comments-open = false;
+                    root.viewer-right-open = false;
                     root.viewer-clear-selection();
                     return accept;
                 }
@@ -639,6 +642,7 @@ export component MainWindow inherits Window {
                         doc-title: root.doc-title;
                         doc-author: root.doc-author;
                         doc-size: root.doc-size;
+                        doc-page-size: root.doc-page-size;
                         doc-version: root.doc-version;
                         doc-encrypted: root.doc-encrypted;
                         rendering: root.rendering;
@@ -715,6 +719,7 @@ export component MainWindow inherits Window {
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
                         duplicate-page => { root.viewer-duplicate-page(); }
+                        insert-blank-page => { root.viewer-insert-blank-page(); }
                         open-page-manager => { root.viewer-open-page-manager(); }
                         open-merge-pdfs => { root.viewer-open-merge-pdfs(); }
                         open-split-pdf => { root.viewer-open-split-pdf(); }
