@@ -90,12 +90,105 @@ pub fn open_document_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> 
     })
 }
 
-/// Open a native folder picker for pinning a workspace directory.
-pub fn open_folder_dialog() -> Option<PathBuf> {
+/// Open a native single-file picker for appending a PDF / document during Merge.
+pub fn open_single_pdf_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            let pdf_filter = FileFilter::new("PDF & Office Documents")
+                .glob("*.pdf")
+                .glob("*.docx")
+                .glob("*.pptx")
+                .glob("*.xlsx")
+                .glob("*.png")
+                .glob("*.jpg")
+                .glob("*.jpeg");
+            let all_filter = FileFilter::new("All Files").glob("*");
+            OpenFileRequest::default()
+                .title("Select PDF to Merge With Current Document")
+                .accept_label("Merge")
+                .multiple(false)
+                .filter(pdf_filter)
+                .filter(all_filter)
+        };
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+        let req = builder.send().await.ok()?;
+        let response = req.response().ok()?;
+        let uri = response.uris().first()?;
+        file_uri_to_path(uri)
+    })
+}
+
+/// Open a native multi-file picker for merging PDFs / documents.
+pub fn open_multiple_pdfs_dialog(current_folder: Option<PathBuf>) -> Vec<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            let pdf_filter = FileFilter::new("PDF & Office Documents")
+                .glob("*.pdf")
+                .glob("*.docx")
+                .glob("*.pptx")
+                .glob("*.xlsx")
+                .glob("*.png")
+                .glob("*.jpg")
+                .glob("*.jpeg");
+            let all_filter = FileFilter::new("All Files").glob("*");
+            OpenFileRequest::default()
+                .title("Select PDFs to Merge")
+                .accept_label("Select")
+                .multiple(true)
+                .filter(pdf_filter)
+                .filter(all_filter)
+        };
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+        let Ok(req) = builder.send().await else {
+            return Vec::new();
+        };
+        let Ok(response) = req.response() else {
+            return Vec::new();
+        };
+        response.uris().iter().filter_map(file_uri_to_path).collect()
+    })
+}
+
+/// Open a native image picker for importing a signature picture (PNG/JPEG/PDF).
+pub fn open_signature_image_dialog() -> Option<PathBuf> {
+    futures_lite::future::block_on(async {
+        let img_filter = FileFilter::new("Signature Images (PNG, JPEG, PDF)")
+            .glob("*.png")
+            .glob("*.jpg")
+            .glob("*.jpeg")
+            .glob("*.pdf");
+        let req = OpenFileRequest::default()
+            .title("Select Signature Image")
+            .accept_label("Use Signature")
+            .multiple(false)
+            .filter(img_filter)
+            .send()
+            .await
+            .ok()?;
+        let response = req.response().ok()?;
+        let uri = response.uris().first()?;
+        file_uri_to_path(uri)
+    })
+}
+
+/// Open a native folder picker for pinning a workspace directory or choosing split output folder.
+pub fn open_folder_dialog_titled(title: &str, accept: &str) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
         let req = OpenFileRequest::default()
-            .title("Pin Workspace Folder")
-            .accept_label("Pin Folder")
+            .title(title)
+            .accept_label(accept)
             .directory(true)
             .send()
             .await
@@ -106,18 +199,146 @@ pub fn open_folder_dialog() -> Option<PathBuf> {
     })
 }
 
-/// Open a native save-file dialog with a suggested filename.
-pub fn save_file_dialog(title: &str, suggested_name: &str) -> Option<PathBuf> {
+/// Reveal or share a local document via the desktop FileManager1 DBus interface,
+/// falling back to `xdg-open` on its parent folder when unavailable.
+pub fn share_or_reveal_file(path: &str) -> Result<(), String> {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return Err("File no longer exists on disk".into());
+    }
+    let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut uri = String::from("file://");
+    for byte in canon.to_string_lossy().as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                uri.push(*byte as char);
+            }
+            b => {
+                uri.push('%');
+                uri.push_str(&format!("{b:02X}"));
+            }
+        }
+    }
+    let dbus_ok = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--dest=org.freedesktop.FileManager1",
+            "--type=method_call",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+            &format!("array:string:{uri}"),
+            "string:",
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    if dbus_ok {
+        return Ok(());
+    }
+    let target = canon.parent().unwrap_or(canon.as_path());
+    std::process::Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open file manager: {e}"))
+}
+
+/// Open a native folder picker for pinning a workspace directory.
+pub fn open_folder_dialog() -> Option<PathBuf> {
+    open_folder_dialog_titled("Pin Workspace Folder", "Pin Folder")
+}
+
+/// Pick a writable default folder for Save/Export dialogs.
+fn default_save_folder(preferred: Option<&std::path::Path>) -> Option<PathBuf> {
+    if let Some(dir) = preferred.filter(|p| p.is_dir()) {
+        if is_dir_writable(dir) {
+            return Some(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
+        }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let docs = home.join("Documents");
+    if docs.is_dir() && is_dir_writable(&docs) {
+        return Some(docs);
+    }
+    if home.is_dir() && is_dir_writable(&home) {
+        return Some(home);
+    }
+    None
+}
+
+fn is_dir_writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(format!(".artefact-write-probe-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Ensure a saved filename carries the requested extension when the user omits one.
+pub fn ensure_extension(mut path: PathBuf, required_ext: Option<&str>) -> PathBuf {
+    let Some(ext) = required_ext.map(|e| e.trim_start_matches('.')).filter(|e| !e.is_empty()) else {
+        return path;
+    };
+    let has_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| !e.is_empty());
+    if !has_ext {
+        let mut name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        name.push(".");
+        name.push(ext);
+        path.set_file_name(name);
+    }
+    path
+}
+
+/// Open a native save-file dialog with a suggested filename, writable default folder, and filter.
+pub fn save_file_dialog(
+    title: &str,
+    suggested_name: &str,
+    preferred_folder: Option<PathBuf>,
+    extension: Option<&str>,
+) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
-        let req = SaveFileRequest::default()
-            .title(title)
-            .accept_label("Save")
-            .current_name(suggested_name)
-            .send()
-            .await
-            .ok()?;
+        let make_req = || {
+            let mut req = SaveFileRequest::default()
+                .title(title)
+                .accept_label("Save")
+                .current_name(suggested_name);
+            if let Some(ext) = extension.map(|e| e.trim_start_matches('.')).filter(|e| !e.is_empty()) {
+                let label = match ext {
+                    "md" => "Markdown (*.md)",
+                    "txt" => "Plain Text (*.txt)",
+                    "pdf" => "PDF Document (*.pdf)",
+                    "docx" => "Word Document (*.docx)",
+                    "xlsx" => "Spreadsheet (*.xlsx)",
+                    _ => "Document",
+                };
+                req = req
+                    .filter(FileFilter::new(label).glob(&format!("*.{ext}")))
+                    .filter(FileFilter::new("All Files").glob("*"));
+            }
+            req
+        };
+
+        let builder = match default_save_folder(preferred_folder.as_deref()) {
+            Some(folder) => make_req().current_folder(folder).unwrap_or_else(|_| make_req()),
+            None => make_req(),
+        };
+
+        let req = builder.send().await.ok()?;
         let response = req.response().ok()?;
         let uri = response.uris().first()?;
-        file_uri_to_path(uri)
+        let raw_path = file_uri_to_path(uri)?;
+        Some(ensure_extension(raw_path, extension))
     })
 }

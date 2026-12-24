@@ -60,10 +60,32 @@ pub enum WorkerJob {
     PickOpenDocument {
         current_folder: Option<PathBuf>,
     },
+    PickMergeDocuments {
+        base_path: String,
+        base_stem: String,
+        current_folder: Option<PathBuf>,
+    },
+    PickSignatureImage {
+        doc_id: u64,
+        page_1based: u32,
+        rect: [f32; 4],
+    },
+    PickSplitFolder {
+        doc_id: u64,
+        every: u32,
+    },
+    PickExtractDestination {
+        doc_id: u64,
+        pages_1based: Vec<u32>,
+        suggested_name: String,
+        preferred_folder: Option<PathBuf>,
+    },
     PickFolder,
     PickSaveDocument {
         title: String,
         suggested_name: String,
+        preferred_folder: Option<PathBuf>,
+        extension: Option<String>,
         doc_id: u64,
         kind: DocumentKind,
         export_format: Option<String>,
@@ -145,6 +167,16 @@ pub enum WorkerEvent {
     },
     DialogPickedFile(PathBuf),
     DialogPickedFolder(PathBuf),
+    MergeCompleted {
+        out_path: String,
+    },
+    SplitCompleted {
+        out_dir: String,
+    },
+    ExtractCompleted {
+        out_path: String,
+    },
+    SignatureAdded,
 }
 
 pub struct WorkerPool {
@@ -175,6 +207,106 @@ impl WorkerPool {
                                 }
                             });
                         }
+                        WorkerJob::PickMergeDocuments {
+                            base_path,
+                            base_stem,
+                            current_folder,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(append_path) =
+                                    portal::open_single_pdf_dialog(current_folder.clone())
+                                else {
+                                    return;
+                                };
+                                let suggested = format!("{base_stem}_merged.pdf");
+                                let Some(out) = portal::save_file_dialog(
+                                    "Save Merged PDF",
+                                    &suggested,
+                                    current_folder,
+                                    Some("pdf"),
+                                ) else {
+                                    return;
+                                };
+                                let paths = vec![
+                                    base_path,
+                                    append_path.to_string_lossy().into_owned(),
+                                ];
+                                let out_s = out.to_string_lossy().into_owned();
+                                match eng.combine_pdfs(&paths, &out_s) {
+                                    Ok(_) => cb(WorkerEvent::MergeCompleted { out_path: out_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Merge failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickSignatureImage {
+                            doc_id,
+                            page_1based,
+                            rect,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(path) = portal::open_signature_image_dialog() else {
+                                    return;
+                                };
+                                let p = path.to_string_lossy().into_owned();
+                                match eng.add_image_signature(doc_id, page_1based, &p, rect) {
+                                    Ok(_) => cb(WorkerEvent::SignatureAdded),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Signature failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickSplitFolder { doc_id, every } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(dir) = portal::open_folder_dialog_titled(
+                                    "Choose Output Folder for Split PDFs",
+                                    "Split Here",
+                                ) else {
+                                    return;
+                                };
+                                let dir_s = dir.to_string_lossy().into_owned();
+                                match eng.split_pdf(doc_id, every, &dir_s) {
+                                    Ok(_) => cb(WorkerEvent::SplitCompleted { out_dir: dir_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Split failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickExtractDestination {
+                            doc_id,
+                            pages_1based,
+                            suggested_name,
+                            preferred_folder,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(out) = portal::save_file_dialog(
+                                    "Extract Selected Pages",
+                                    &suggested_name,
+                                    preferred_folder,
+                                    Some("pdf"),
+                                ) else {
+                                    return;
+                                };
+                                let out_s = out.to_string_lossy().into_owned();
+                                match eng.extract_pages(doc_id, &pages_1based, &out_s) {
+                                    Ok(_) => cb(WorkerEvent::ExtractCompleted { out_path: out_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Extract failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
                         WorkerJob::PickFolder => {
                             let cb = on_event.clone();
                             thread::spawn(move || {
@@ -186,6 +318,8 @@ impl WorkerPool {
                         WorkerJob::PickSaveDocument {
                             title,
                             suggested_name,
+                            preferred_folder,
+                            extension,
                             doc_id,
                             kind,
                             export_format,
@@ -193,7 +327,12 @@ impl WorkerPool {
                             let cb = on_event.clone();
                             let eng = engine.clone();
                             thread::spawn(move || {
-                                if let Some(path) = portal::save_file_dialog(&title, &suggested_name) {
+                                if let Some(path) = portal::save_file_dialog(
+                                    &title,
+                                    &suggested_name,
+                                    preferred_folder,
+                                    extension.as_deref(),
+                                ) {
                                     let p = path.to_string_lossy().into_owned();
                                     match export_format {
                                         Some(fmt) => run_export(&eng, doc_id, kind, &fmt, &p, &cb),
@@ -292,8 +431,17 @@ impl WorkerPool {
                             let Some(info) = all_sheets.get(sheet as usize).cloned() else {
                                 continue;
                             };
-                            let r = rows.min(info.rows.max(30)).max(1).min(80);
-                            let c = cols.min(info.cols.max(12)).max(1).min(26);
+                            // Load full sheet rows (virtualized in Slint ListView) instead of truncating at 60/80 rows
+                            let r = if rows == 0 {
+                                info.rows.max(40).min(5000)
+                            } else {
+                                rows.max(info.rows.min(5000)).max(1)
+                            };
+                            let c = if cols == 0 {
+                                info.cols.max(12).min(52)
+                            } else {
+                                cols.max(info.cols.min(52)).max(1)
+                            };
                             let axes = engine.sheet_axes(doc_id, sheet, r, c).unwrap_or(SheetAxes {
                                 col_widths: vec![72.0; c as usize],
                                 row_heights: vec![20.0; r as usize],
@@ -395,6 +543,19 @@ impl WorkerPool {
     }
 }
 
+fn format_fs_error(path: &str, err: &str) -> String {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("permission denied") || lower.contains("os error 13") || lower.contains("read-only") {
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| path.to_string());
+        format!("Cannot write to {dir} (read-only or permission denied). Choose another folder via Save As.")
+    } else {
+        err.to_string()
+    }
+}
+
 fn run_save(
     engine: &Arc<EngineBridge>,
     doc_id: u64,
@@ -408,7 +569,7 @@ fn run_save(
             .save_pdf(doc_id, if save_as { Some(path) } else { None })
             .map(|_| ()),
         DocumentKind::Word | DocumentKind::Sheets => engine.save_office(doc_id, path),
-        DocumentKind::Slides => Err(MobileError::Command("Slides are read-only".into())),
+        DocumentKind::Slides => engine.export_office(doc_id, "pptx", path),
     };
     match res {
         Ok(()) => on_event(WorkerEvent::Saved {
@@ -417,7 +578,7 @@ fn run_save(
             message: format!("Saved {}", file_name(path)),
         }),
         Err(e) => on_event(WorkerEvent::Error {
-            message: format!("Save failed: {e}"),
+            message: format!("Save failed: {}", format_fs_error(path, &e.to_string())),
         }),
     }
 }
@@ -430,14 +591,27 @@ fn run_export(
     out_path: &str,
     on_event: &Arc<impl Fn(WorkerEvent) + Send + Sync + 'static>,
 ) {
+    let write_text_file = |content: String| -> Result<(), MobileError> {
+        let p = std::path::Path::new(out_path);
+        if p.is_dir() {
+            return Err(MobileError::Command("Selected path is a folder, not a file".into()));
+        }
+        if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(p, content).map_err(|e| MobileError::Command(e.to_string()))
+    };
+
     let res = match kind {
         DocumentKind::Pdf => match format {
-            "md" | "markdown" => engine
-                .export_highlights(doc_id, true, true)
-                .and_then(|s| std::fs::write(out_path, s).map_err(|e| MobileError::Command(e.to_string()))),
-            "txt" => engine
-                .export_pdf_text(doc_id, None)
-                .and_then(|s| std::fs::write(out_path, s).map_err(|e| MobileError::Command(e.to_string()))),
+            "md" | "markdown" => engine.export_highlights(doc_id, true, true).and_then(|s| {
+                if s.trim().is_empty() {
+                    write_text_file("# Highlights & Notes\n\nNo highlights or annotations yet.\n".into())
+                } else {
+                    write_text_file(s)
+                }
+            }),
+            "txt" => engine.export_pdf_text(doc_id, None).and_then(write_text_file),
             _ => engine.save_pdf(doc_id, Some(out_path)).map(|_| ()),
         },
         _ => engine.export_office(doc_id, format, out_path),
@@ -448,7 +622,7 @@ fn run_export(
             message: format!("Exported {}", file_name(out_path)),
         }),
         Err(e) => on_event(WorkerEvent::Error {
-            message: format!("Export failed: {e}"),
+            message: format!("Export failed: {}", format_fs_error(out_path, &e.to_string())),
         }),
     }
 }

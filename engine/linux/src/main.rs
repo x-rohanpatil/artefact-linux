@@ -13,14 +13,15 @@ mod storage;
 mod worker;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use artefact::{DocumentInfo, DocumentKind, PageInfo, SheetInfo};
+use artefact::{DocumentInfo, DocumentKind, OutlineEntry, CommentInfo, PageInfo, SearchHit, SheetInfo, TextRange};
+use chrono::Datelike;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
 
@@ -51,15 +52,66 @@ use crate::worker::{WorkerEvent, WorkerJob, WorkerPool};
 
 slint::include_modules!();
 
+/// Independent open-document session state so multiple files stay open with their own
+/// scroll position, zoom, page, view mode, search hits, and sheet selection.
+struct OpenDocTab {
+    info: DocumentInfo,
+    path: String,
+    pages: Vec<PageInfo>,
+    outline: Vec<OutlineEntry>,
+    comments: Vec<CommentInfo>,
+    sheets: Vec<SheetInfo>,
+    active_sheet: u32,
+    selected_row: u32,
+    selected_col: u32,
+    current_page: u32,
+    zoom_pct: i32,
+    zoom_f: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+    view_mode: i32,
+    search_query: String,
+    search_hits: Vec<SearchHit>,
+    active_hit_idx: i32,
+    last_page_text: String,
+    last_slide_notes: String,
+}
+
 struct AppState {
     paths: AppPaths,
     settings: AppSettings,
     library: LibraryData,
     thumbs: HashMap<String, Image>,
+    open_docs: Vec<OpenDocTab>,
+    active_doc_idx: Option<usize>,
     active_doc: Option<DocumentInfo>,
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
     doc_pages: Vec<PageInfo>,
+    doc_outline: Vec<OutlineEntry>,
+    doc_comments: Vec<CommentInfo>,
+    search_query: String,
+    search_hits: Vec<SearchHit>,
+    active_hit_idx: i32,
+    page_manager_selected: HashSet<u32>,
+    // On-canvas PDF text selection state
+    sel_page: Option<u32>,
+    sel_anchor_glyph: Option<u32>,
+    sel_end_glyph: Option<u32>,
+    sel_rects: Vec<[f32; 4]>,
+    sel_text: String,
+    // Immediate translucent markup preview overlays cleared seamlessly when PageRendered arrives
+    pending_markups: Vec<(u64, u32, [f32; 4], slint::Color)>,
+    // Freehand pencil drawing state (page-point coordinates)
+    ink_page: Option<u32>,
+    ink_stroke: Vec<[f32; 2]>,
+    // Insert / Edit PDF text state
+    pdf_text_pos: Option<(u32, f32, f32)>,
+    added_texts: Vec<engine_bridge::AddedTextItem>,
+    // Signature drawing pad (normalized 0..1 strokes)
+    sig_strokes: Vec<Vec<[f32; 2]>>,
+    // Cached form widgets for editing inside Form Fields modal
+    form_widgets: Vec<(String, String, u32, String, bool, bool)>,
     layout: DocLayout,
     page_cache: PageCache,
     view_mode: i32, // 0=Vertical Continuous, 1=Horizontal Strip
@@ -226,6 +278,21 @@ fn offset_iso(days: i64) -> String {
         .to_string()
 }
 
+fn format_due_short(due: &str) -> String {
+    let d = due.trim();
+    if d.is_empty() {
+        return String::new();
+    }
+    if let Ok(parsed) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+        let cur_year = chrono::Local::now().year();
+        if parsed.year() == cur_year {
+            return parsed.format("%b %-d").to_string();
+        }
+        return parsed.format("%b %-d, %Y").to_string();
+    }
+    d.to_string()
+}
+
 fn format_due_label(due: &str, today: &str, tomorrow: &str) -> (String, bool, bool) {
     let d = due.trim();
     if d.is_empty() {
@@ -238,14 +305,19 @@ fn format_due_label(due: &str, today: &str, tomorrow: &str) -> (String, bool, bo
         return ("Tomorrow".into(), false, false);
     }
     if d < today {
-        return (d.to_string(), true, false);
+        return ("Overdue".into(), true, false);
     }
-    (d.to_string(), false, false)
+    (String::new(), false, false)
 }
 
 fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
     let today = today_iso();
     let tomorrow = offset_iso(1);
+    let week = offset_iso(7);
+
+    ui.set_today_iso(today.clone().into());
+    ui.set_tomorrow_iso(tomorrow.clone().into());
+    ui.set_week_iso(week.into());
 
     let count_all = state.library.tasks.iter().filter(|t| !t.archived).count() as i32;
     let count_today = state
@@ -270,13 +342,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .library
         .notes
         .iter()
-        .filter(|n| n.kind == NoteKind::Text && n.is_sticky)
-        .count() as i32;
-    let count_notes = state
-        .library
-        .notes
-        .iter()
-        .filter(|n| n.kind == NoteKind::Text && !n.is_sticky)
+        .filter(|n| n.kind == NoteKind::Text)
         .count() as i32;
 
     ui.set_notes_view_mode(state.notes_view_mode);
@@ -286,7 +352,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
     ui.set_count_today(count_today);
     ui.set_count_upcoming(count_upcoming);
     ui.set_count_stickies(count_stickies);
-    ui.set_count_notes(count_notes);
+    ui.set_count_notes(0);
     ui.set_count_completed(count_completed);
 
     let list_rows: Vec<TaskListRow> = state
@@ -355,6 +421,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .into_iter()
         .map(|t| {
             let (due_label, due_overdue, due_today) = format_due_label(&t.due_date, &today, &tomorrow);
+            let due_date_short = format_due_short(&t.due_date);
             let (list_name, list_color_idx) = list_lookup
                 .get(t.list_id.as_str())
                 .copied()
@@ -362,6 +429,15 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
             let subtask_done = t.subtasks.iter().filter(|s| s.done).count() as i32;
             let subtask_total = t.subtasks.len() as i32;
             let tags_vec: Vec<slint::SharedString> = t.tags.iter().map(|x| x.clone().into()).collect();
+            let subtasks_vec: Vec<SubTaskRow> = t
+                .subtasks
+                .iter()
+                .map(|s| SubTaskRow {
+                    id: s.id.clone().into(),
+                    text: s.text.clone().into(),
+                    done: s.done,
+                })
+                .collect();
             TaskRow {
                 id: t.id.clone().into(),
                 title: t.title.clone().into(),
@@ -372,9 +448,11 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
                 list_name: list_name.into(),
                 list_color_idx,
                 due_label: due_label.into(),
+                due_date_short: due_date_short.into(),
                 due_overdue,
                 due_today,
                 tags: ModelRc::new(VecModel::from(tags_vec)),
+                subtasks: ModelRc::new(VecModel::from(subtasks_vec)),
                 subtask_done,
                 subtask_total,
             }
@@ -387,7 +465,7 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .library
         .notes
         .iter()
-        .filter(|n| n.kind == NoteKind::Text && n.is_sticky)
+        .filter(|n| n.kind == NoteKind::Text)
         .map(|n| NoteListItem {
             id: n.id.clone().into(),
             title: n.title.clone().into(),
@@ -402,32 +480,12 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .collect();
     let stickies_len = stickies.len() as i32;
     ui.set_sticky_notes(ModelRc::new(VecModel::from(stickies)));
-
-    let text_notes: Vec<NoteListItem> = state
-        .library
-        .notes
-        .iter()
-        .filter(|n| n.kind == NoteKind::Text && !n.is_sticky)
-        .map(|n| NoteListItem {
-            id: n.id.clone().into(),
-            title: n.title.clone().into(),
-            summary: n.summary().into(),
-            body: n.body.clone().into(),
-            date_label: format_date_ms(n.updated).into(),
-            is_list: false,
-            is_sticky: false,
-            pinned: n.pinned,
-            tone: n.tone,
-        })
-        .collect();
-    let notes_len = text_notes.len() as i32;
-    ui.set_text_notes(ModelRc::new(VecModel::from(text_notes)));
+    ui.set_text_notes(ModelRc::new(VecModel::from(Vec::<NoteListItem>::new())));
 
     let (title, count) = match state.notes_view_mode {
         1 => ("Today".to_string(), task_count),
         2 => ("Upcoming".to_string(), task_count),
-        3 => ("Sticky Wall".to_string(), stickies_len),
-        4 => ("Notes".to_string(), notes_len),
+        3 | 4 => ("Sticky Wall".to_string(), stickies_len),
         5 => ("Completed".to_string(), task_count),
         6 => {
             let name = state
@@ -444,6 +502,42 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
     };
     ui.set_notes_view_title(title.into());
     ui.set_notes_view_count(count);
+}
+
+fn sync_active_task_collections(ui: &MainWindow, state: &AppState) {
+    if state.inspector_kind != 1 {
+        return;
+    }
+    let Some(tid) = state.active_task_id.as_deref() else {
+        return;
+    };
+    let Some(task) = state.library.tasks.iter().find(|t| t.id == tid) else {
+        return;
+    };
+    ui.set_active_task_done(task.done);
+    ui.set_active_task_archived(task.archived);
+
+    let tag_rows: Vec<TagChipRow> = state
+        .library
+        .tags
+        .iter()
+        .map(|tg| TagChipRow {
+            name: tg.clone().into(),
+            selected: task.tags.iter().any(|x| x == tg),
+        })
+        .collect();
+    ui.set_active_task_tag_rows(ModelRc::new(VecModel::from(tag_rows)));
+
+    let subtasks: Vec<SubTaskRow> = task
+        .subtasks
+        .iter()
+        .map(|s| SubTaskRow {
+            id: s.id.clone().into(),
+            text: s.text.clone().into(),
+            done: s.done,
+        })
+        .collect();
+    ui.set_active_subtasks(ModelRc::new(VecModel::from(subtasks)));
 }
 
 fn sync_inspector(ui: &MainWindow, state: &AppState) {
@@ -519,9 +613,230 @@ fn sync_inspector(ui: &MainWindow, state: &AppState) {
     }
 }
 
+fn sync_open_docs(ui: &MainWindow, state: &AppState) {
+    let rows: Vec<OpenDocTabRow> = state
+        .open_docs
+        .iter()
+        .enumerate()
+        .map(|(i, tab)| OpenDocTabRow {
+            index: i as i32,
+            name: tab.info.name.clone().into(),
+            kind: file_kind_badge(&tab.info.name).into(),
+            dirty: tab.info.dirty,
+            active: state.active_doc_idx == Some(i),
+        })
+        .collect();
+    ui.set_open_docs(ModelRc::new(VecModel::from(rows)));
+}
+
+fn save_active_doc_snapshot(ui: &MainWindow, state: &mut AppState) {
+    let Some(idx) = state.active_doc_idx else {
+        return;
+    };
+    let Some(tab) = state.open_docs.get_mut(idx) else {
+        return;
+    };
+    if let Some(info) = state.active_doc.clone() {
+        tab.info = info;
+    }
+    if let Some(path) = state.active_doc_path.clone() {
+        tab.path = path;
+    }
+    tab.pages = state.doc_pages.clone();
+    tab.outline = state.doc_outline.clone();
+    tab.comments = state.doc_comments.clone();
+    tab.sheets = state.sheets.clone();
+    tab.active_sheet = state.active_sheet;
+    tab.selected_row = state.selected_row;
+    tab.selected_col = state.selected_col;
+    tab.current_page = state.current_page;
+    tab.zoom_pct = state.zoom_pct;
+    tab.zoom_f = state.zoom_f;
+    tab.scroll_x = ui.get_doc_content_x();
+    tab.scroll_y = ui.get_doc_content_y();
+    tab.view_mode = state.view_mode;
+    tab.search_query = state.search_query.clone();
+    tab.search_hits = state.search_hits.clone();
+    tab.active_hit_idx = state.active_hit_idx;
+    tab.last_page_text = state.last_page_text.clone();
+    tab.last_slide_notes = ui.get_slide_notes().to_string();
+}
+
+fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
+    hits.iter()
+        .map(|h| {
+            let r = &h.rects;
+            SearchHitRow {
+                page: h.range.page as i32,
+                context: h.context.clone().into(),
+                x0: r.first().copied().unwrap_or(0.0),
+                y0: r.get(1).copied().unwrap_or(0.0),
+                x1: r.get(2).copied().unwrap_or(0.0),
+                y1: r.get(3).copied().unwrap_or(0.0),
+            }
+        })
+        .collect()
+}
+
+fn activate_doc_tab(
+    ui: &MainWindow,
+    state: &mut AppState,
+    idx: usize,
+    worker: &WorkerPool,
+    req_counter: &AtomicU64,
+) {
+    if idx >= state.open_docs.len() {
+        return;
+    }
+    state.settle_render_timer.stop();
+    state.scroll_active = false;
+    state.scroll_timer.stop();
+    state.active_doc_idx = Some(idx);
+    state.last_visible_key = None;
+
+    let tab_info = state.open_docs[idx].info.clone();
+    let tab_path = state.open_docs[idx].path.clone();
+    let tab_pages = state.open_docs[idx].pages.clone();
+    let tab_outline = state.open_docs[idx].outline.clone();
+    let tab_comments = state.open_docs[idx].comments.clone();
+    let tab_sheets = state.open_docs[idx].sheets.clone();
+    let tab_active_sheet = state.open_docs[idx].active_sheet;
+    let tab_sel_row = state.open_docs[idx].selected_row;
+    let tab_sel_col = state.open_docs[idx].selected_col;
+    let tab_page = state.open_docs[idx].current_page;
+    let tab_zoom_pct = state.open_docs[idx].zoom_pct;
+    let tab_zoom_f = state.open_docs[idx].zoom_f;
+    let tab_sx = state.open_docs[idx].scroll_x;
+    let tab_sy = state.open_docs[idx].scroll_y;
+    let tab_vm = state.open_docs[idx].view_mode;
+    let tab_sq = state.open_docs[idx].search_query.clone();
+    let tab_hits = state.open_docs[idx].search_hits.clone();
+    let tab_active_hit = state.open_docs[idx].active_hit_idx;
+    let tab_text = state.open_docs[idx].last_page_text.clone();
+    let tab_notes = state.open_docs[idx].last_slide_notes.clone();
+
+    state.active_doc = Some(tab_info.clone());
+    state.active_doc_path = Some(tab_path);
+    state.doc_pages = tab_pages;
+    state.doc_outline = tab_outline.clone();
+    state.doc_comments = tab_comments.clone();
+    state.sheets = tab_sheets.clone();
+    state.active_sheet = tab_active_sheet;
+    state.selected_row = tab_sel_row;
+    state.selected_col = tab_sel_col;
+    state.current_page = tab_page;
+    state.zoom_pct = tab_zoom_pct;
+    state.zoom_f = tab_zoom_f;
+    state.view_mode = tab_vm;
+    state.search_query = tab_sq.clone();
+    state.search_hits = tab_hits.clone();
+    state.active_hit_idx = tab_active_hit;
+    state.last_page_text = tab_text.clone();
+    state.sel_page = None;
+    state.sel_anchor_glyph = None;
+    state.sel_end_glyph = None;
+    state.sel_rects.clear();
+    state.sel_text.clear();
+    ui.set_has_text_selection(false);
+
+    sync_doc_meta(ui, &tab_info);
+    sync_outline_and_comments(ui, &tab_outline, &tab_comments);
+    sync_open_docs(ui, state);
+
+    ui.set_view_mode(tab_vm);
+    ui.set_zoom_pct(tab_zoom_pct);
+    ui.set_current_page(tab_page as i32);
+    ui.set_doc_page_size(format_page_size(state.doc_pages.get(tab_page as usize)).into());
+    ui.set_search_query(tab_sq.into());
+    ui.set_search_hits(ModelRc::new(VecModel::from(search_hit_rows(&tab_hits))));
+    ui.set_active_hit_idx(tab_active_hit);
+    ui.set_page_text(tab_text.into());
+    ui.set_slide_notes(tab_notes.into());
+    ui.set_active_tab(1);
+
+    let sheet_tabs: Vec<SheetTabRow> = tab_sheets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| SheetTabRow {
+            index: i as i32,
+            name: s.name.clone().into(),
+        })
+        .collect();
+    ui.set_sheet_tabs(ModelRc::new(VecModel::from(sheet_tabs)));
+    ui.set_active_sheet(tab_active_sheet as i32);
+
+    recompute_layout(ui, state);
+    set_scroll_instant(ui, state, tab_sx, tab_sy);
+    sync_visible_slices(ui, state, true);
+    reveal_pill(ui, state);
+    dispatch_visible_renders(ui, state, worker, req_counter);
+}
+
+fn sync_page_manager(ui: &MainWindow, state: &mut AppState) {
+    let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) else {
+        ui.set_page_manager_items(ModelRc::new(VecModel::from(Vec::<PageManagerItem>::new())));
+        ui.set_page_manager_selected_count(0);
+        return;
+    };
+    let mut selected_count = 0i32;
+    let items: Vec<PageManagerItem> = state
+        .doc_pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let idx = i as u32;
+            let selected = state.page_manager_selected.contains(&idx);
+            if selected {
+                selected_count += 1;
+            }
+            let thumb = state.page_cache.best_image(doc_id, idx, 100);
+            PageManagerItem {
+                index: i as i32,
+                label: p.label.clone().into(),
+                selected,
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+            }
+        })
+        .collect();
+    ui.set_page_manager_items(ModelRc::new(VecModel::from(items)));
+    ui.set_page_manager_selected_count(selected_count);
+}
+
+fn doc_preferred_folder(state: &AppState) -> Option<PathBuf> {
+    state
+        .active_doc_path
+        .as_deref()
+        .and_then(|p| std::path::Path::new(p).parent())
+        .filter(|d| d.is_dir())
+        .map(|d| d.to_path_buf())
+}
+
+fn doc_stem(name: &str) -> String {
+    std::path::Path::new(name)
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| name.to_string())
+}
+
+fn format_page_size(page: Option<&artefact::PageInfo>) -> String {
+    match page {
+        Some(p) if p.width > 0.0 && p.height > 0.0 => format!(
+            "{:.0} × {:.0} pt ({:.1} × {:.1} in)",
+            p.width,
+            p.height,
+            p.width / 72.0,
+            p.height / 72.0
+        ),
+        _ => String::new(),
+    }
+}
+
 fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
     ui.set_doc_open(true);
     ui.set_doc_name(info.name.clone().into());
+    ui.set_doc_path(info.path.clone().unwrap_or_default().into());
     ui.set_doc_kind(file_kind_badge(&info.name).into());
     ui.set_doc_kind_id(kind_id(info.kind));
     ui.set_doc_dirty(info.dirty);
@@ -530,6 +845,8 @@ fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
     ui.set_doc_title(info.title.clone().unwrap_or_default().into());
     ui.set_doc_author(info.author.clone().unwrap_or_default().into());
     ui.set_doc_size(format_size(info.file_size).into());
+    let cur_idx = ui.get_current_page().max(0) as usize;
+    ui.set_doc_page_size(format_page_size(info.pages.get(cur_idx).or_else(|| info.pages.first())).into());
     ui.set_doc_version(info.pdf_version.clone().into());
     ui.set_doc_encrypted(info.encrypted);
     ui.set_page_count(info.pages.len() as i32);
@@ -616,6 +933,7 @@ fn sync_current_page_from_scroll(ui: &MainWindow, state: &mut AppState, vx: f32,
     if page != state.current_page {
         state.current_page = page;
         ui.set_current_page(page as i32);
+        ui.set_doc_page_size(format_page_size(state.doc_pages.get(page as usize)).into());
         if let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) {
             if let Some(txt) = state.page_cache.page_text(doc_id, page) {
                 let s = txt.to_string();
@@ -629,6 +947,225 @@ fn sync_current_page_from_scroll(ui: &MainWindow, state: &mut AppState, vx: f32,
             }
         }
     }
+}
+
+fn screen_to_page_pt(state: &AppState, vx: f32, vy: f32, sx: f32, sy: f32) -> Option<(u32, f32, f32)> {
+    let cx = sx - vx;
+    let cy = sy - vy;
+    for r in &state.layout.pages {
+        if cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h {
+            let pinfo = state.doc_pages.get(r.index as usize)?;
+            let px = ((cx - r.x) / r.w.max(1.0)) * pinfo.width.max(1.0);
+            let py = ((cy - r.y) / r.h.max(1.0)) * pinfo.height.max(1.0);
+            return Some((r.index, px, py));
+        }
+    }
+    None
+}
+
+fn clear_selection(ui: &MainWindow, state: &mut AppState) {
+    state.sel_page = None;
+    state.sel_anchor_glyph = None;
+    state.sel_end_glyph = None;
+    state.sel_rects.clear();
+    state.sel_text.clear();
+    ui.set_has_text_selection(false);
+    sync_visible_slices(ui, state, true);
+}
+
+fn update_selection_rects(
+    ui: &MainWindow,
+    state: &mut AppState,
+    engine: &EngineBridge,
+) {
+    let (Some(doc_id), Some(page), Some(g0), Some(g1)) = (
+        state.active_doc.as_ref().map(|d| d.id),
+        state.sel_page,
+        state.sel_anchor_glyph,
+        state.sel_end_glyph,
+    ) else {
+        return;
+    };
+    let (start, end) = if g0 <= g1 { (g0, g1.saturating_add(1)) } else { (g1, g0.saturating_add(1)) };
+    let range = TextRange { page, start, end };
+    let flat = engine.text_rects(doc_id, range.clone()).unwrap_or_default();
+    let rects: Vec<[f32; 4]> = flat
+        .chunks_exact(4)
+        .map(|c| [c[0], c[1], c[2], c[3]])
+        .filter(|r| r[2] > r[0] && r[3] > r[1])
+        .collect();
+    let text = engine.text_of(doc_id, range).unwrap_or_default();
+    state.sel_rects = rects;
+    state.sel_text = text;
+    ui.set_has_text_selection(!state.sel_rects.is_empty());
+    sync_visible_slices(ui, state, true);
+}
+
+fn highlight_color_hex(idx: i32) -> &'static str {
+    match idx {
+        1 => "#86EFAC",
+        2 => "#93C5FD",
+        3 => "#F9A8D4",
+        4 => "#FDBA74",
+        _ => "#FFF066",
+    }
+}
+
+fn markup_overlay_color(idx: i32, kind: &str) -> slint::Color {
+    match kind {
+        "underline" => slint::Color::from_argb_u8(0xCC, 0x25, 0x63, 0xEB),
+        "strikeout" => slint::Color::from_argb_u8(0xCC, 0xDC, 0x26, 0x26),
+        _ => match idx {
+            1 => slint::Color::from_argb_u8(0x57, 0x86, 0xEF, 0xAC), // ~34% soft green
+            2 => slint::Color::from_argb_u8(0x57, 0x93, 0xC5, 0xFD), // ~34% soft blue
+            3 => slint::Color::from_argb_u8(0x57, 0xF9, 0xA8, 0xD4), // ~34% soft pink
+            4 => slint::Color::from_argb_u8(0x57, 0xFD, 0xBA, 0x74), // ~34% soft orange
+            _ => slint::Color::from_argb_u8(0x57, 0xFF, 0xF0, 0x66), // ~34% soft yellow
+        },
+    }
+}
+
+fn ink_color_hex(idx: i32) -> &'static str {
+    match idx {
+        1 => "#2563EB",
+        2 => "#DC2626",
+        3 => "#059669",
+        4 => "#D97706",
+        _ => "#172033",
+    }
+}
+
+fn ink_color_slint(idx: i32) -> slint::Color {
+    match idx {
+        1 => slint::Color::from_rgb_u8(0x25, 0x63, 0xEB),
+        2 => slint::Color::from_rgb_u8(0xDC, 0x26, 0x26),
+        3 => slint::Color::from_rgb_u8(0x05, 0x96, 0x69),
+        4 => slint::Color::from_rgb_u8(0xD9, 0x77, 0x06),
+        _ => slint::Color::from_rgb_u8(0x17, 0x20, 0x33),
+    }
+}
+
+fn ink_width_pt(idx: i32) -> f32 {
+    match idx {
+        0 => 1.5,
+        2 => 4.5,
+        _ => 2.5,
+    }
+}
+
+fn pdf_text_color_hex(idx: i32) -> &'static str {
+    match idx {
+        1 => "#2563EB",
+        2 => "#DC2626",
+        3 => "#059669",
+        4 => "#D97706",
+        _ => "#172033",
+    }
+}
+
+fn ink_stroke_to_svg(pts: &[[f32; 2]], sx: f32, sy: f32) -> String {
+    let Some(first) = pts.first() else {
+        return String::new();
+    };
+    let mut path = format!("M {:.1} {:.1}", first[0] * sx, first[1] * sy);
+    for pt in pts.iter().skip(1) {
+        path.push_str(&format!(" L {:.1} {:.1}", pt[0] * sx, pt[1] * sy));
+    }
+    path
+}
+
+fn sync_added_text_items(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        state.added_texts.clear();
+        ui.set_added_text_items(ModelRc::new(VecModel::from(Vec::<AddedTextRow>::new())));
+        return;
+    };
+    if doc.kind != DocumentKind::Pdf {
+        state.added_texts.clear();
+        ui.set_added_text_items(ModelRc::new(VecModel::from(Vec::<AddedTextRow>::new())));
+        return;
+    }
+    let items = engine.list_added_text(doc.id).unwrap_or_default();
+    let cur = state.current_page;
+    let rows: Vec<AddedTextRow> = items
+        .iter()
+        .filter(|it| it.page == cur)
+        .map(|it| AddedTextRow {
+            page: it.page as i32,
+            index: it.index as i32,
+            text: it.text.clone().into(),
+            size: it.size.round() as i32,
+            bold: it.bold,
+            italic: it.italic,
+        })
+        .collect();
+    state.added_texts = items;
+    ui.set_added_text_items(ModelRc::new(VecModel::from(rows)));
+}
+
+fn sig_strokes_to_svg(strokes: &[Vec<[f32; 2]>]) -> String {
+    let mut path = String::new();
+    for s in strokes {
+        if let Some(first) = s.first() {
+            path.push_str(&format!("M {:.1} {:.1}", first[0] * 456.0, first[1] * 150.0));
+            for pt in s.iter().skip(1) {
+                path.push_str(&format!(" L {:.1} {:.1}", pt[0] * 456.0, pt[1] * 150.0));
+            }
+            path.push(' ');
+        }
+    }
+    path
+}
+
+fn sig_placement_rect(pw: f32, ph: f32, placement: i32) -> [f32; 4] {
+    let w = (pw * 0.28).clamp(130.0, 210.0);
+    let h = 58.0_f32;
+    let margin = 36.0_f32;
+    let (x0, y0) = match placement {
+        0 => (margin, (ph - h - margin).max(12.0)),
+        1 => (((pw - w) * 0.5).max(12.0), (ph - h - margin).max(12.0)),
+        3 => (((pw - w) * 0.5).max(12.0), ((ph - h) * 0.5).max(12.0)),
+        _ => ((pw - w - margin).max(12.0), (ph - h - margin).max(12.0)),
+    };
+    [x0, y0, x0 + w, y0 + h]
+}
+
+fn sync_form_fields(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        state.form_widgets.clear();
+        ui.set_form_fields(ModelRc::new(VecModel::from(Vec::<FormFieldRow>::new())));
+        ui.set_form_field_count(0);
+        return;
+    };
+    if doc.kind != DocumentKind::Pdf {
+        state.form_widgets.clear();
+        ui.set_form_fields(ModelRc::new(VecModel::from(Vec::<FormFieldRow>::new())));
+        ui.set_form_field_count(0);
+        return;
+    }
+    let widgets = engine.widgets(doc.id).unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    let mut cache = Vec::new();
+    for w in widgets {
+        if !seen.insert(w.field.clone()) {
+            continue;
+        }
+        let val = w.value.unwrap_or_default();
+        rows.push(FormFieldRow {
+            name: w.field.clone().into(),
+            kind: w.kind.clone().into(),
+            page: w.page as i32,
+            value: val.clone().into(),
+            checked: w.on,
+            read_only: w.read_only,
+        });
+        cache.push((w.field, w.kind, w.page, val, w.on, w.read_only));
+    }
+    let count = rows.len() as i32;
+    state.form_widgets = cache;
+    ui.set_form_fields(ModelRc::new(VecModel::from(rows)));
+    ui.set_form_field_count(count);
 }
 
 fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
@@ -654,12 +1191,71 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
         .iter()
         .filter_map(|&idx| {
             let r = state.layout.pages.get(idx as usize)?;
+            let page_info = state.doc_pages.get(idx as usize);
             let img = state.page_cache.best_image(doc_id, idx, target_bucket);
-            let label = state
-                .doc_pages
-                .get(idx as usize)
+            let label = page_info
                 .map(|p| p.label.clone())
                 .unwrap_or_else(|| (idx + 1).to_string());
+            // Compute pixel-accurate canvas highlight rectangles for search hits on this page
+            let pw = page_info.map(|p| p.width.max(1.0)).unwrap_or(612.0);
+            let ph = page_info.map(|p| p.height.max(1.0)).unwrap_or(792.0);
+            let sx = r.w / pw;
+            let sy = r.h / ph;
+            let mut highlights = Vec::new();
+            for (hidx, hit) in state.search_hits.iter().enumerate() {
+                if hit.range.page != idx {
+                    continue;
+                }
+                let is_active = hidx as i32 == state.active_hit_idx;
+                for chunk in hit.rects.chunks_exact(4) {
+                    let (x0, y0, x1, y1) = (chunk[0], chunk[1], chunk[2], chunk[3]);
+                    if x1 > x0 && y1 > y0 {
+                        highlights.push(HighlightRect {
+                            x: x0 * sx,
+                            y: y0 * sy,
+                            width: ((x1 - x0) * sx).max(3.0),
+                            height: ((y1 - y0) * sy).max(3.0),
+                            is_active,
+                        });
+                    }
+                }
+            }
+            let mut selections = Vec::new();
+            if state.sel_page == Some(idx) {
+                for rct in &state.sel_rects {
+                    selections.push(HighlightRect {
+                        x: rct[0] * sx,
+                        y: rct[1] * sy,
+                        width: ((rct[2] - rct[0]) * sx).max(2.0),
+                        height: ((rct[3] - rct[1]) * sy).max(2.0),
+                        is_active: true,
+                    });
+                }
+            }
+            let pending_markups: Vec<MarkupOverlayRect> = state
+                .pending_markups
+                .iter()
+                .filter(|(d, p, _, _)| *d == doc_id && *p == idx)
+                .map(|(_, _, rct, tint)| MarkupOverlayRect {
+                    x: rct[0] * sx,
+                    y: rct[1] * sy,
+                    width: ((rct[2] - rct[0]) * sx).max(2.0),
+                    height: ((rct[3] - rct[1]) * sy).max(1.5),
+                    tint: *tint,
+                })
+                .collect();
+            let (ink_preview, ink_preview_color, ink_preview_width) =
+                if state.ink_page == Some(idx) && state.ink_stroke.len() >= 2 {
+                    let cidx = ui.get_ink_color_idx();
+                    let widx = ui.get_ink_width_idx();
+                    (
+                        ink_stroke_to_svg(&state.ink_stroke, sx, sy),
+                        ink_color_slint(cidx),
+                        (ink_width_pt(widx) * sx).max(1.5),
+                    )
+                } else {
+                    (String::new(), slint::Color::from_rgb_u8(0x17, 0x20, 0x33), 2.0)
+                };
             Some(PageSliceData {
                 index: idx as i32,
                 x: r.x,
@@ -669,6 +1265,12 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                 has_image: img.is_some(),
                 image: img.unwrap_or_default(),
                 label: label.into(),
+                highlights: ModelRc::new(VecModel::from(highlights)),
+                selections: ModelRc::new(VecModel::from(selections)),
+                pending_markups: ModelRc::new(VecModel::from(pending_markups)),
+                ink_preview: ink_preview.into(),
+                ink_preview_color,
+                ink_preview_width,
             })
         })
         .collect();
@@ -709,8 +1311,8 @@ fn dispatch_visible_renders(
         worker.send(WorkerJob::LoadSheet {
             doc_id: doc.id,
             sheet: state.active_sheet,
-            rows: 60,
-            cols: 20,
+            rows: 0,
+            cols: 0,
         });
         return;
     }
@@ -945,7 +1547,12 @@ fn handle_worker_event(
         WorkerEvent::DialogPickedFile(path) => {
             if let Ok(abs) = std::fs::canonicalize(&path).or_else(|_| Ok::<PathBuf, ()>(path)) {
                 let p = abs.to_string_lossy().into_owned();
-                worker.send(WorkerJob::OpenFile { path: p, password: None });
+                if let Some(existing_idx) = st.open_docs.iter().position(|t| t.path == p) {
+                    save_active_doc_snapshot(&ui, &mut st);
+                    activate_doc_tab(&ui, &mut st, existing_idx, worker, req_counter);
+                } else {
+                    worker.send(WorkerJob::OpenFile { path: p, password: None });
+                }
             }
         }
         WorkerEvent::DialogPickedFolder(path) => {
@@ -994,51 +1601,41 @@ fn handle_worker_event(
                     max_side: 320,
                 });
             }
-            st.active_doc_path = Some(path);
-            st.doc_pages = info.pages.clone();
-            st.current_page = 0;
-            st.zoom_pct = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
-            st.zoom_f = st.zoom_pct as f32;
-            st.settle_render_timer.stop();
-            st.scroll_active = false;
-            st.scroll_timer.stop();
-            st.scroll_target_x = 0.0;
-            st.scroll_target_y = 0.0;
-            st.scroll_last_x = 0.0;
-            st.scroll_last_y = 0.0;
-            st.last_visible_key = None;
-            st.active_sheet = 0;
-            st.sheets = sheets.clone();
-            st.active_doc = Some(info.clone());
-
-            sync_doc_meta(&ui, &info);
-            sync_outline_and_comments(&ui, &outline, &comments);
+            // Snapshot currently active document before switching to the new tab
+            save_active_doc_snapshot(&ui, &mut st);
             sync_dashboard(&ui, &st);
-            ui.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
-            ui.set_search_query("".into());
-            ui.set_active_tab(1);
-            ui.set_zoom_pct(st.zoom_pct);
-            ui.set_current_page(0);
-            ui.set_page_text("".into());
-            ui.set_slide_notes("".into());
-            st.last_page_text.clear();
 
-            let sheet_tabs: Vec<SheetTabRow> = sheets
-                .iter()
-                .enumerate()
-                .map(|(i, s)| SheetTabRow {
-                    index: i as i32,
-                    name: s.name.clone().into(),
-                })
-                .collect();
-            ui.set_sheet_tabs(ModelRc::new(VecModel::from(sheet_tabs)));
-            ui.set_active_sheet(0);
-
-            recompute_layout(&ui, &mut st);
-            set_scroll_instant(&ui, &mut st, 0.0, 0.0);
-            sync_visible_slices(&ui, &mut st, true);
-            reveal_pill(&ui, &mut st);
-            dispatch_visible_renders(&ui, &mut st, worker, req_counter);
+            let default_zoom = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
+            let default_vm = if st.settings.reader_horizontal { 1 } else { 0 };
+            let new_idx = if let Some(pos) = st.open_docs.iter().position(|t| !path.is_empty() && t.path == path) {
+                pos
+            } else {
+                st.open_docs.push(OpenDocTab {
+                    info: info.clone(),
+                    path,
+                    pages: info.pages.clone(),
+                    outline,
+                    comments,
+                    sheets,
+                    active_sheet: 0,
+                    selected_row: 0,
+                    selected_col: 0,
+                    current_page: 0,
+                    zoom_pct: default_zoom,
+                    zoom_f: default_zoom as f32,
+                    scroll_x: 0.0,
+                    scroll_y: 0.0,
+                    view_mode: default_vm,
+                    search_query: String::new(),
+                    search_hits: Vec::new(),
+                    active_hit_idx: -1,
+                    last_page_text: String::new(),
+                    last_slide_notes: String::new(),
+                });
+                st.open_docs.len() - 1
+            };
+            activate_doc_tab(&ui, &mut st, new_idx, worker, req_counter);
+            sync_form_fields(&ui, &mut st, engine);
         }
         WorkerEvent::PageRendered {
             doc_id,
@@ -1070,6 +1667,8 @@ fn handle_worker_event(
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
+            // Swap out temporary highlight/markup preview now that the fresh raster arrived
+            st.pending_markups.retain(|(d, p, _, _)| !(*d == doc_id && *p == page));
             sync_visible_slices(&ui, &mut st, true);
             let target_bucket = zoom_bucket(st.zoom_pct);
             let still_missing = visible
@@ -1099,7 +1698,7 @@ fn handle_worker_event(
         WorkerEvent::SheetLoaded {
             doc_id,
             sheet,
-            info: _,
+            info,
             axes,
             cells,
         } => {
@@ -1141,45 +1740,68 @@ fn handle_worker_event(
             ui.set_grid_cols(ModelRc::new(VecModel::from(cols)));
             ui.set_grid_rows(ModelRc::new(VecModel::from(rows)));
             ui.set_active_sheet(sheet as i32);
+            ui.set_active_sheet_name(info.name.into());
+            ui.set_sheet_row_count(info.rows.max(nrows as u32) as i32);
+            ui.set_sheet_col_count(info.cols.max(ncols as u32) as i32);
             ui.set_selected_cell_ref(format!("{}{}", col_label(st.selected_col), st.selected_row + 1).into());
             if let Ok(val) = engine.sheet_input(doc_id, sheet, st.selected_row, st.selected_col) {
                 ui.set_formula_text(val.into());
             }
         }
-        WorkerEvent::SearchFinished { doc_id, query: _, hits } => {
+        WorkerEvent::SearchFinished { doc_id, query, hits } => {
+            if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                tab.search_query = query;
+                tab.search_hits = hits.clone();
+                tab.active_hit_idx = if hits.is_empty() { -1 } else { 0 };
+            }
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
-            let rows: Vec<SearchHitRow> = hits
-                .into_iter()
-                .map(|h| {
-                    let r = h.rects;
-                    SearchHitRow {
-                        page: h.range.page as i32,
-                        context: h.context.into(),
-                        x0: r.first().copied().unwrap_or(0.0),
-                        y0: r.get(1).copied().unwrap_or(0.0),
-                        x1: r.get(2).copied().unwrap_or(0.0),
-                        y1: r.get(3).copied().unwrap_or(0.0),
-                    }
-                })
-                .collect();
-            ui.set_search_hits(ModelRc::new(VecModel::from(rows)));
+            let active_idx = if hits.is_empty() { -1 } else { 0 };
+            st.search_hits = hits.clone();
+            st.active_hit_idx = active_idx;
+            ui.set_search_hits(ModelRc::new(VecModel::from(search_hit_rows(&hits))));
+            ui.set_active_hit_idx(active_idx);
+            sync_visible_slices(&ui, &mut st, true);
+            if let Some(first) = hits.first() {
+                if let Some((tx, ty)) = target_scroll_for_page(&st, first.range.page) {
+                    set_scroll_instant(&ui, &mut st, tx, ty);
+                    dispatch_visible_renders(&ui, &mut st, worker, req_counter);
+                }
+            }
         }
         WorkerEvent::DocRefreshed {
             info,
             outline,
             comments,
         } => {
+            if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == info.id) {
+                tab.info = info.clone();
+                tab.pages = info.pages.clone();
+                tab.outline = outline.clone();
+                tab.comments = comments.clone();
+            }
             if st.active_doc.as_ref().map(|d| d.id) == Some(info.id) {
-                st.page_cache.clear_doc(info.id);
+                // Keep existing cached bitmaps displayed continuously when page count is unchanged
+                // (e.g. highlight/underline/strikeout) to completely eliminate document flashing.
+                if st.doc_pages.len() == info.pages.len() {
+                    st.page_cache.invalidate_keep_stale(info.id, None);
+                } else {
+                    st.page_cache.clear_doc(info.id);
+                    st.pending_markups.retain(|(d, _, _, _)| *d != info.id);
+                }
                 st.doc_pages = info.pages.clone();
+                st.doc_outline = outline.clone();
+                st.doc_comments = comments.clone();
                 if !st.doc_pages.is_empty() && st.current_page >= st.doc_pages.len() as u32 {
                     st.current_page = st.doc_pages.len() as u32 - 1;
                 }
                 sync_doc_meta(&ui, &info);
                 sync_outline_and_comments(&ui, &outline, &comments);
                 st.active_doc = Some(info);
+                sync_form_fields(&ui, &mut st, engine);
+                sync_added_text_items(&ui, &mut st, engine);
+                sync_open_docs(&ui, &st);
                 recompute_layout(&ui, &mut st);
                 sync_visible_slices(&ui, &mut st, true);
                 dispatch_visible_renders(&ui, &mut st, worker, req_counter);
@@ -1192,13 +1814,57 @@ fn handle_worker_event(
         } => {
             show_toast(&ui, &mut st, message, false);
             if let Ok(info) = engine.document(doc_id) {
-                sync_doc_meta(&ui, &info);
-                st.active_doc = Some(info);
-                st.active_doc_path = Some(path);
+                if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                    tab.info = info.clone();
+                    tab.path = path.clone();
+                }
+                if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
+                    sync_doc_meta(&ui, &info);
+                    st.active_doc = Some(info);
+                    st.active_doc_path = Some(path);
+                }
+                sync_open_docs(&ui, &st);
             }
         }
         WorkerEvent::Exported { message, .. } => {
             show_toast(&ui, &mut st, message, false);
+        }
+        WorkerEvent::MergeCompleted { out_path } => {
+            show_toast(&ui, &mut st, "Merged PDF saved — opening...", false);
+            worker.send(WorkerJob::OpenFile {
+                path: out_path,
+                password: None,
+            });
+        }
+        WorkerEvent::SplitCompleted { out_dir } => {
+            show_toast(&ui, &mut st, format!("Split PDF saved to {out_dir}"), false);
+        }
+        WorkerEvent::ExtractCompleted { out_path } => {
+            show_toast(&ui, &mut st, "Extracted pages — opening...", false);
+            worker.send(WorkerJob::OpenFile {
+                path: out_path,
+                password: None,
+            });
+        }
+        WorkerEvent::SignatureAdded => {
+            show_toast(&ui, &mut st, "Signature placed", false);
+            if let Some(d) = st.active_doc.as_ref() {
+                let bucket = zoom_bucket(st.zoom_pct);
+                let (pw, ph) = st
+                    .doc_pages
+                    .get(st.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                let scale = raster_scale_for_page(bucket, pw, ph);
+                let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                worker.send(WorkerJob::RefreshDocState {
+                    doc_id: d.id,
+                    page: st.current_page,
+                    scale,
+                    zoom_bucket: bucket,
+                    request_id: req_id,
+                });
+            }
         }
         WorkerEvent::Error { message } => {
             show_toast(&ui, &mut st, message, true);
@@ -1242,10 +1908,30 @@ fn main() -> Result<(), slint::PlatformError> {
         settings,
         library,
         thumbs: HashMap::new(),
+        open_docs: Vec::new(),
+        active_doc_idx: None,
         active_doc: None,
         active_doc_path: None,
         pending_password_path: None,
         doc_pages: Vec::new(),
+        doc_outline: Vec::new(),
+        doc_comments: Vec::new(),
+        search_query: String::new(),
+        search_hits: Vec::new(),
+        active_hit_idx: -1,
+        page_manager_selected: HashSet::new(),
+        sel_page: None,
+        sel_anchor_glyph: None,
+        sel_end_glyph: None,
+        sel_rects: Vec::new(),
+        sel_text: String::new(),
+        pending_markups: Vec::new(),
+        ink_page: None,
+        ink_stroke: Vec::new(),
+        pdf_text_pos: None,
+        added_texts: Vec::new(),
+        sig_strokes: Vec::new(),
+        form_widgets: Vec::new(),
         layout: DocLayout::default(),
         page_cache: PageCache::default(),
         view_mode: initial_view_mode,
@@ -1283,7 +1969,7 @@ fn main() -> Result<(), slint::PlatformError> {
         toast_timer: Timer::default(),
     }));
 
-    // Select first task by default so the inspector feels alive right away
+    // Initialize Notes & Lists cleanly with no popup modal open on launch
     {
         let mut st = state.borrow_mut();
         st.notes_active_list_id = st
@@ -1292,10 +1978,8 @@ fn main() -> Result<(), slint::PlatformError> {
             .first()
             .map(|l| l.id.clone())
             .unwrap_or_default();
-        if let Some(first_task) = st.library.tasks.iter().find(|t| !t.archived) {
-            st.active_task_id = Some(first_task.id.clone());
-            st.inspector_kind = 1;
-        }
+        st.inspector_kind = 0;
+        st.active_task_id = None;
         st.zoom_pct = st.settings.default_zoom_pct;
         st.zoom_f = st.zoom_pct as f32;
         sync_workspaces(&ui, &st);
@@ -1368,12 +2052,103 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
+        let st = state.clone();
         let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
         ui.on_open_file_path(move |p| {
-            w.send(WorkerJob::OpenFile {
-                path: p.to_string(),
-                password: None,
-            });
+            let target = p.to_string();
+            let existing = st.borrow().open_docs.iter().position(|t| t.path == target);
+            if let Some(idx) = existing {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    save_active_doc_snapshot(&u, &mut s);
+                    activate_doc_tab(&u, &mut s, idx, &w, &rc);
+                }
+            } else {
+                w.send(WorkerJob::OpenFile {
+                    path: target,
+                    password: None,
+                });
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_select_open_doc(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let i = idx.max(0) as usize;
+            let mut s = st.borrow_mut();
+            if i >= s.open_docs.len() {
+                return;
+            }
+            if s.active_doc_idx != Some(i) {
+                save_active_doc_snapshot(&u, &mut s);
+                activate_doc_tab(&u, &mut s, i, &w, &rc);
+            } else {
+                u.set_active_tab(1);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_close_open_doc(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let i = idx.max(0) as usize;
+            let mut s = st.borrow_mut();
+            if i >= s.open_docs.len() {
+                return;
+            }
+            let closed = s.open_docs.remove(i);
+            let _ = eng.close(closed.info.id, true);
+            s.page_cache.clear_doc(closed.info.id);
+            u.set_page_manager_open(false);
+
+            if s.open_docs.is_empty() {
+                s.active_doc_idx = None;
+                s.active_doc = None;
+                s.active_doc_path = None;
+                s.doc_pages.clear();
+                s.doc_outline.clear();
+                s.doc_comments.clear();
+                s.search_hits.clear();
+                s.search_query.clear();
+                s.active_hit_idx = -1;
+                s.last_visible_key = None;
+                u.set_doc_open(false);
+                u.set_doc_name("".into());
+                u.set_visible_pages(ModelRc::new(VecModel::from(Vec::<PageSliceData>::new())));
+                u.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
+                u.set_outline(ModelRc::new(VecModel::from(Vec::<OutlineRow>::new())));
+                u.set_comments(ModelRc::new(VecModel::from(Vec::<CommentRow>::new())));
+                sync_open_docs(&u, &s);
+                if u.get_active_tab() == 1 {
+                    u.set_active_tab(0);
+                }
+            } else {
+                let prev_active = s.active_doc_idx.unwrap_or(0);
+                let next_active = if i == prev_active {
+                    i.min(s.open_docs.len() - 1)
+                } else if i < prev_active {
+                    prev_active - 1
+                } else {
+                    prev_active
+                };
+                s.active_doc_idx = Some(next_active);
+                if i == prev_active {
+                    activate_doc_tab(&u, &mut s, next_active, &w, &rc);
+                } else {
+                    sync_open_docs(&u, &s);
+                }
+            }
+            show_toast(&u, &mut s, format!("Closed {}", closed.info.name), false);
         });
     }
     {
@@ -1608,29 +2383,14 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ---- Notes & Lists 3-Pane Workspace + Sticky Wall Callbacks ----
+    // ---- Notes & Lists Unified Card Grid + Sticky Wall Callbacks ----
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_notes_select_view(move |mode| {
             let mut s = st.borrow_mut();
-            s.notes_view_mode = mode;
-            if mode == 3 {
-                s.inspector_kind = 0;
-            } else if mode == 4 {
-                if let Some(nid) = s
-                    .library
-                    .notes
-                    .iter()
-                    .find(|n| n.kind == NoteKind::Text && !n.is_sticky)
-                    .map(|n| n.id.clone())
-                {
-                    s.active_note_id = Some(nid);
-                    s.inspector_kind = 2;
-                } else {
-                    s.inspector_kind = 0;
-                }
-            }
+            s.notes_view_mode = if mode == 4 { 3 } else { mode };
+            s.inspector_kind = 0;
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
@@ -1679,7 +2439,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1700,12 +2460,15 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if s.notes_view_mode == 6 && s.notes_active_list_id == lid.as_str() {
                 s.notes_view_mode = 0;
-                s.notes_active_list_id = fallback;
+                s.notes_active_list_id = fallback.clone();
             }
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
+                if u.get_active_task_list_id().as_str() == lid.as_str() {
+                    u.set_active_task_list_id(fallback.into());
+                }
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1724,7 +2487,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1744,7 +2507,80 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
+                sync_active_task_collections(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_add_list(move |name| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            let lid = if let Some(existing) = s
+                .library
+                .task_lists
+                .iter()
+                .find(|l| l.name.eq_ignore_ascii_case(trimmed))
+            {
+                existing.id.clone()
+            } else {
+                let color_idx = s.library.task_lists.len() as i32;
+                let list = TaskList::new(trimmed, color_idx);
+                let id = list.id.clone();
+                s.library.task_lists.push(list);
+                id
+            };
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.list_id = lid.clone();
+                    t.touch();
+                }
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_active_task_list_id(lid.into());
+                u.set_active_note_dirty(true);
+                sync_notes_workspace(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_add_tag(move |name| {
+            let trimmed = name.trim().trim_start_matches('#');
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut s = st.borrow_mut();
+            let canonical = if let Some(existing) = s
+                .library
+                .tags
+                .iter()
+                .find(|t| t.eq_ignore_ascii_case(trimmed))
+            {
+                existing.clone()
+            } else {
+                s.library.tags.push(trimmed.to_string());
+                trimmed.to_string()
+            };
+            if let Some(tid) = s.active_task_id.clone() {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    if !t.tags.iter().any(|x| x == &canonical) {
+                        t.tags.push(canonical);
+                    }
+                    t.touch();
+                }
+            }
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_active_note_dirty(true);
+                sync_notes_workspace(&u, &s);
+                sync_active_task_collections(&u, &s);
             }
         });
     }
@@ -1789,6 +2625,39 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let ui_w = ui_weak.clone();
+        ui.on_task_new(move || {
+            let mut s = st.borrow_mut();
+            let list_id = if s.notes_view_mode == 6 && !s.notes_active_list_id.is_empty() {
+                s.notes_active_list_id.clone()
+            } else {
+                s.library
+                    .task_lists
+                    .first()
+                    .map(|l| l.id.clone())
+                    .unwrap_or_default()
+            };
+            let due_date = match s.notes_view_mode {
+                1 => today_iso(),
+                _ => String::new(),
+            };
+            let mut task = TaskItem::new("", list_id, due_date);
+            if s.notes_view_mode == 7 && !s.notes_active_tag.is_empty() {
+                task.tags.push(s.notes_active_tag.clone());
+            }
+            let tid = task.id.clone();
+            s.library.tasks.insert(0, task);
+            s.active_task_id = Some(tid);
+            s.inspector_kind = 1;
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_notes_workspace(&u, &s);
+                sync_inspector(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
         ui.on_task_select(move |tid| {
             let mut s = st.borrow_mut();
             s.active_task_id = Some(tid.to_string());
@@ -1803,15 +2672,52 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_task_toggle_done(move |tid| {
             let mut s = st.borrow_mut();
+            let mut now_done = false;
+            let mut found = false;
             if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid.as_str()) {
                 t.done = !t.done;
+                t.archived = t.done;
+                now_done = t.done;
+                found = true;
                 t.touch();
             }
-            let _ = s.paths.save_library(&s.library);
-            if let Some(u) = ui_w.upgrade() {
-                sync_notes_workspace(&u, &s);
-                if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
-                    sync_inspector(&u, &s);
+            if found {
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
+                        sync_active_task_collections(&u, &s);
+                    }
+                    show_toast(
+                        &u,
+                        &mut s,
+                        if now_done { "Completed task" } else { "Restored task" },
+                        false,
+                    );
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_task_restore_by_id(move |tid| {
+            let mut s = st.borrow_mut();
+            let mut found = false;
+            if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid.as_str()) {
+                t.archived = false;
+                t.done = false;
+                t.touch();
+                found = true;
+            }
+            if found {
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
+                        sync_active_task_collections(&u, &s);
+                    }
+                    show_toast(&u, &mut s, "Restored task", false);
                 }
             }
         });
@@ -1829,6 +2735,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     t.due_date = due.trim().to_string();
                     t.touch();
                 }
+                s.inspector_kind = 0;
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
@@ -1855,8 +2762,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    u.set_active_note_dirty(true);
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                 }
             }
         });
@@ -1880,6 +2788,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_task_due(due.into());
+                    u.set_active_note_dirty(true);
                     sync_notes_workspace(&u, &s);
                 }
             }
@@ -1902,7 +2811,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                 }
             }
         });
@@ -1922,7 +2831,33 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_card_subtask_toggle(move |tid, sid| {
+            let mut s = st.borrow_mut();
+            let mut found = false;
+            if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid.as_str()) {
+                if let Some(sub) = t.subtasks.iter_mut().find(|x| x.id == sid.as_str()) {
+                    sub.done = !sub.done;
+                    found = true;
+                }
+                if found {
+                    t.touch();
+                }
+            }
+            if found {
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_notes_workspace(&u, &s);
+                    if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
+                        sync_active_task_collections(&u, &s);
+                    }
                 }
             }
         });
@@ -1940,7 +2875,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                 }
             }
         });
@@ -1962,7 +2897,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
-                    show_toast(&u, &mut s, "Archived task", false);
+                    show_toast(&u, &mut s, "Completed task", false);
                 }
             }
         });
@@ -1981,7 +2916,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     sync_notes_workspace(&u, &s);
-                    sync_inspector(&u, &s);
+                    sync_active_task_collections(&u, &s);
                     show_toast(&u, &mut s, "Restored task", false);
                 }
             }
@@ -2070,11 +3005,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_new_note(move || {
             let mut s = st.borrow_mut();
-            let note = Note::new_text("Untitled Note", "");
+            let tone = ((s.library.notes.len() % 7) + 1) as i32;
+            let note = Note::new_sticky("Sticky Note", "", tone);
             let id = note.id.clone();
             s.library.notes.insert(0, note);
             s.active_note_id = Some(id);
-            s.notes_view_mode = 4;
+            s.notes_view_mode = 3;
             s.inspector_kind = 2;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
@@ -2117,7 +3053,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .first()
                 .map(|l| l.id.clone())
                 .unwrap_or_default();
-            let task = TaskItem::new("New task", list_id, today_iso());
+            let task = TaskItem::new("", list_id, today_iso());
             let tid = task.id.clone();
             s.library.tasks.insert(0, task);
             s.active_task_id = Some(tid);
@@ -2136,20 +3072,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_open_note(move |id| {
             let mut s = st.borrow_mut();
-            let is_sticky = s
-                .library
-                .notes
-                .iter()
-                .find(|n| n.id == id.as_str())
-                .map(|n| n.is_sticky)
-                .unwrap_or(false);
             s.active_note_id = Some(id.to_string());
             s.inspector_kind = 2;
-            if is_sticky {
-                s.notes_view_mode = 3;
-            } else {
-                s.notes_view_mode = 4;
-            }
+            s.notes_view_mode = 3;
             if let Some(u) = ui_w.upgrade() {
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
@@ -2162,26 +3087,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_note_save(move |title, body, tone| {
             let mut s = st.borrow_mut();
-            let mut is_sticky = false;
             if let Some(id) = s.active_note_id.clone() {
                 if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
                     n.title = title.to_string();
                     n.body = body.to_string();
                     n.tone = tone.clamp(0, 7);
-                    is_sticky = n.is_sticky;
+                    n.is_sticky = true;
                     n.touch();
                 }
-                if is_sticky {
-                    s.inspector_kind = 0;
-                }
+                s.inspector_kind = 0;
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
                     sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
-                    if is_sticky {
-                        sync_inspector(&u, &s);
-                    }
+                    sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Saved note", false);
                 }
             }
@@ -2364,6 +3284,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.current_page = page;
                 u.set_current_page(page as i32);
+                u.set_doc_page_size(format_page_size(s.doc_pages.get(page as usize)).into());
                 reveal_pill(&u, &mut s);
                 let Some((tx, ty)) = target_scroll_for_page(&s, page) else {
                     return;
@@ -2644,19 +3565,14 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_open_find(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            if u.get_is_fullscreen() {
-                u.window().set_fullscreen(false);
-                u.set_is_fullscreen(false);
-                let mut s = st.borrow_mut();
-                recompute_layout(&u, &mut s);
-                sync_visible_slices(&u, &mut s, true);
+            if u.get_doc_kind_id() == 3 {
+                return;
             }
-            u.set_viewer_left_open(true);
-            u.set_viewer_left_tab(2);
+            u.set_viewer_search_open(true);
+            u.set_viewer_comments_open(false);
         });
     }
     {
@@ -2867,25 +3783,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
-        ui.on_viewer_delete_page(move || {
-            let (doc_id, p) = {
-                let mut s = st.borrow_mut();
-                let Some((doc_id, page_count)) =
-                    s.active_doc.as_ref().map(|d| (d.id, d.pages.len() as u32))
-                else {
-                    return;
-                };
-                let p = s.current_page + 1;
-                if s.current_page > 0 && s.current_page + 1 >= page_count {
-                    s.current_page -= 1;
-                }
-                (doc_id, p)
+        ui.on_viewer_insert_blank_page(move || {
+            let (doc_id, at_1based) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                (d.id, s.current_page + 2)
             };
-            match eng.delete_page(doc_id, p) {
+            match eng.insert_blank_page(doc_id, at_1based) {
                 Ok(_) => {
                     rf();
                     if let Some(u) = ui_w.upgrade() {
-                        show_toast(&u, &mut st.borrow_mut(), "Page deleted", false);
+                        show_toast(&u, &mut st.borrow_mut(), "Added blank page", false);
                     }
                 }
                 Err(e) => {
@@ -2893,6 +3801,888 @@ fn main() -> Result<(), slint::PlatformError> {
                         show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
                     }
                 }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_open_page_manager(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.doc_pages.len() <= 1 {
+                show_toast(&u, &mut s, "Cannot delete the only page", true);
+                return;
+            }
+            s.page_manager_selected.clear();
+            sync_page_manager(&u, &mut s);
+            u.set_page_manager_open(true);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_toggle(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            if idx < 0 {
+                return;
+            }
+            let p = idx as u32;
+            let mut s = st.borrow_mut();
+            if !s.page_manager_selected.remove(&p) {
+                s.page_manager_selected.insert(p);
+            }
+            sync_page_manager(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_select_all(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.page_manager_selected = (0..s.doc_pages.len() as u32).collect();
+            sync_page_manager(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_clear(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.page_manager_selected.clear();
+            sync_page_manager(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_delete_selected(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let (doc_id, pages_1based, count) = {
+                let mut s = st.borrow_mut();
+                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let total = s.doc_pages.len();
+                let sel_count = s.page_manager_selected.len();
+                if sel_count == 0 {
+                    return;
+                }
+                if sel_count >= total {
+                    show_toast(&u, &mut s, "Keep at least 1 page in the document", true);
+                    return;
+                }
+                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
+                pages.sort_unstable();
+                s.page_manager_selected.clear();
+                (doc_id, pages, sel_count)
+            };
+            match eng.delete_pages(doc_id, &pages_1based) {
+                Ok(_) => {
+                    u.set_page_manager_open(false);
+                    rf();
+                    show_toast(
+                        &u,
+                        &mut st.borrow_mut(),
+                        format!("Deleted {count} page(s)"),
+                        false,
+                    );
+                }
+                Err(e) => {
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_rotate(move |deg| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let (doc_id, pages_1based) = {
+                let s = st.borrow();
+                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
+                pages.sort_unstable();
+                if pages.is_empty() { return; }
+                (doc_id, pages)
+            };
+            match eng.rotate_pages(doc_id, &pages_1based, deg) {
+                Ok(_) => {
+                    rf();
+                    let mut s = st.borrow_mut();
+                    s.page_cache.clear_doc(doc_id);
+                    sync_page_manager(&u, &mut s);
+                    show_toast(&u, &mut s, format!("Rotated {} page(s)", pages_1based.len()), false);
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_move(move |delta| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let (doc_id, pages_1based, to_1based, next_sel) = {
+                let s = st.borrow();
+                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let total = s.doc_pages.len() as i32;
+                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
+                pages.sort_unstable();
+                if pages.is_empty() || total <= 1 { return; }
+                let first = pages[0] as i32;
+                let last = *pages.last().unwrap() as i32;
+                let target = if delta < 0 {
+                    if first <= 1 { return; }
+                    (first - 1) as u32
+                } else {
+                    if last >= total { return; }
+                    (first + 1) as u32
+                };
+                let new_sel: HashSet<u32> = pages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| (target as usize + i).saturating_sub(1) as u32)
+                    .collect();
+                (doc_id, pages, target, new_sel)
+            };
+            match eng.move_pages(doc_id, &pages_1based, to_1based) {
+                Ok(_) => {
+                    if let Ok(info) = eng.document(doc_id) {
+                        let mut s = st.borrow_mut();
+                        s.doc_pages = info.pages.clone();
+                        s.active_doc = Some(info);
+                        s.page_manager_selected = next_sel;
+                        sync_page_manager(&u, &mut s);
+                    }
+                    rf();
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_drag_move(move |from_idx, to_idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            if from_idx == to_idx || from_idx < 0 || to_idx < 0 {
+                return;
+            }
+            let (doc_id, from_1, to_1) = {
+                let s = st.borrow();
+                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let total = s.doc_pages.len() as i32;
+                if from_idx >= total || to_idx >= total {
+                    return;
+                }
+                (doc_id, from_idx as u32 + 1, to_idx as u32 + 1)
+            };
+            match eng.move_pages(doc_id, &[from_1], to_1) {
+                Ok(_) => {
+                    if let Ok(info) = eng.document(doc_id) {
+                        let mut s = st.borrow_mut();
+                        s.doc_pages = info.pages.clone();
+                        s.active_doc = Some(info);
+                        s.page_cache.clear_doc(doc_id);
+                        s.page_manager_selected.clear();
+                        sync_page_manager(&u, &mut s);
+                        show_toast(
+                            &u,
+                            &mut s,
+                            format!("Moved page {} to position {}", from_1, to_1),
+                            false,
+                        );
+                    }
+                    rf();
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        ui.on_page_manager_extract(move || {
+            let s = st.borrow();
+            let Some(d) = s.active_doc.as_ref() else { return };
+            let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
+            pages.sort_unstable();
+            if pages.is_empty() { return; }
+            let stem = doc_stem(&d.name);
+            w.send(WorkerJob::PickExtractDestination {
+                doc_id: d.id,
+                pages_1based: pages,
+                suggested_name: format!("{stem}_extracted.pdf"),
+                preferred_folder: doc_preferred_folder(&s),
+            });
+        });
+    }
+    // ---- Merge PDF (always uses the currently open PDF as base) ----
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_open_merge_pdfs(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let merge_args = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let base_path = s
+                    .active_doc_path
+                    .clone()
+                    .or_else(|| d.path.clone())
+                    .unwrap_or_default();
+                if base_path.is_empty() {
+                    None
+                } else {
+                    Some((base_path, doc_stem(&d.name), doc_preferred_folder(&s)))
+                }
+            };
+            let Some((base_path, base_stem, folder)) = merge_args else {
+                show_toast(&u, &mut st.borrow_mut(), "Save this PDF first before merging", true);
+                return;
+            };
+            w.send(WorkerJob::PickMergeDocuments {
+                base_path,
+                base_stem,
+                current_folder: folder,
+            });
+        });
+    }
+    {
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_open_split_pdf(move || {
+            if let Some(u) = ui_w.upgrade() {
+                u.set_split_every_pages("1".into());
+                u.set_split_modal_open(true);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        ui.on_viewer_run_split(move |every| {
+            let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else { return };
+            w.send(WorkerJob::PickSplitFolder {
+                doc_id,
+                every: every.max(1) as u32,
+            });
+        });
+    }
+    // ---- On-Canvas Text Selection & Markup ----
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_select_text_begin(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                if let Ok(Some(glyph)) = eng.nearest_glyph(doc_id, page, px, py) {
+                    s.sel_page = Some(page);
+                    s.sel_anchor_glyph = Some(glyph);
+                    s.sel_end_glyph = Some(glyph);
+                    update_selection_rects(&u, &mut s, &eng);
+                    return;
+                }
+            }
+            clear_selection(&u, &mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_select_text_move(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let (Some(doc_id), Some(sel_page)) = (s.active_doc.as_ref().map(|d| d.id), s.sel_page) else {
+                return;
+            };
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                if page == sel_page {
+                    if let Ok(Some(glyph)) = eng.nearest_glyph(doc_id, page, px, py) {
+                        if s.sel_end_glyph != Some(glyph) {
+                            s.sel_end_glyph = Some(glyph);
+                            update_selection_rects(&u, &mut s, &eng);
+                        }
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_select_text_end(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.sel_text.trim().is_empty() {
+                clear_selection(&u, &mut s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_clear_selection(move || {
+            if let Some(u) = ui_w.upgrade() {
+                clear_selection(&u, &mut st.borrow_mut());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_copy_selection(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.sel_text.is_empty() {
+                return;
+            }
+            let ok = copy_to_clipboard(&s.sel_text);
+            show_toast(
+                &u,
+                &mut s,
+                if ok { "Copied selected text" } else { "Clipboard unavailable" },
+                !ok,
+            );
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_share_doc(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let path = {
+                let s = st.borrow();
+                s.active_doc_path
+                    .clone()
+                    .or_else(|| s.active_doc.as_ref().and_then(|d| d.path.clone()))
+                    .unwrap_or_default()
+            };
+            if path.is_empty() {
+                show_toast(&u, &mut st.borrow_mut(), "Save this document first to share", true);
+                return;
+            }
+            match portal::share_or_reveal_file(&path) {
+                Ok(()) => show_toast(&u, &mut st.borrow_mut(), "Opened in file manager to share", false),
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e, true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_markup_selection(move |kind| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target = {
+                let s = st.borrow();
+                let (Some(d), Some(page)) = (s.active_doc.as_ref(), s.sel_page) else {
+                    drop(s);
+                    show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
+                    return;
+                };
+                if s.sel_rects.is_empty() {
+                    drop(s);
+                    show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
+                    return;
+                }
+                (d.id, page, page + 1, s.sel_rects.clone())
+            };
+            let hl_idx = u.get_highlight_color_idx();
+            let color = match kind.as_str() {
+                "underline" => "#2563EB",
+                "strikeout" => "#DC2626",
+                _ => highlight_color_hex(hl_idx),
+            };
+            match eng.add_markup_quads(target.0, target.2, kind.as_str(), &target.3, color) {
+                Ok(_) => {
+                    let overlay_tint = markup_overlay_color(hl_idx, kind.as_str());
+                    {
+                        let mut s = st.borrow_mut();
+                        for r in &target.3 {
+                            let overlay_rect = match kind.as_str() {
+                                "underline" => [r[0], r[3] - 1.5, r[2], r[3]],
+                                "strikeout" => {
+                                    let mid = (r[1] + r[3]) * 0.5;
+                                    [r[0], mid - 0.75, r[2], mid + 0.75]
+                                }
+                                _ => *r,
+                            };
+                            s.pending_markups
+                                .push((target.0, target.1, overlay_rect, overlay_tint));
+                        }
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1));
+                        clear_selection(&u, &mut s);
+                    }
+                    rf();
+                    let label = match kind.as_str() {
+                        "underline" => "Underline added",
+                        "strikeout" => "Strikethrough added",
+                        _ => "Highlight added",
+                    };
+                    show_toast(&u, &mut st.borrow_mut(), label, false);
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    // ---- Freehand Pencil Draw on PDF Canvas ----
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_ink_begin(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                s.ink_page = Some(page);
+                s.ink_stroke.clear();
+                s.ink_stroke.push([px, py]);
+                sync_visible_slices(&u, &mut s, true);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_ink_move(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(ink_page) = s.ink_page else { return };
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                if page == ink_page {
+                    let far_enough = s
+                        .ink_stroke
+                        .last()
+                        .map(|last| (px - last[0]).hypot(py - last[1]) >= 1.5)
+                        .unwrap_or(true);
+                    if far_enough {
+                        s.ink_stroke.push([px, py]);
+                        sync_visible_slices(&u, &mut s, true);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_ink_end(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let commit = {
+                let mut s = st.borrow_mut();
+                let page = s.ink_page.take();
+                let stroke = std::mem::take(&mut s.ink_stroke);
+                let doc_id = s.active_doc.as_ref().map(|d| d.id);
+                sync_visible_slices(&u, &mut s, true);
+                match (doc_id, page) {
+                    (Some(id), Some(p)) if stroke.len() >= 2 => Some((id, p + 1, stroke)),
+                    _ => None,
+                }
+            };
+            if let Some((doc_id, page_1, stroke)) = commit {
+                let color = ink_color_hex(u.get_ink_color_idx());
+                let width = ink_width_pt(u.get_ink_width_idx());
+                match eng.add_ink_stroke(doc_id, page_1, vec![stroke], color, width) {
+                    Ok(_) => rf(),
+                    Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+                }
+            }
+        });
+    }
+    // ---- Insert / Edit / Delete Added PDF Text ----
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_pick_point(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                s.pdf_text_pos = Some((page, px, py));
+                u.set_pdf_text_place_label(format!("p.{} · {:.0},{:.0}", page + 1, px, py).into());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_refresh(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.pdf_text_pos.is_none() {
+                let p = s.current_page;
+                s.pdf_text_pos = Some((p, 72.0, 96.0));
+                u.set_pdf_text_place_label(format!("p.{} · 72,96", p + 1).into());
+            }
+            sync_added_text_items(&u, &mut s, &eng);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_apply(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let text = u.get_pdf_text_input().trim().to_string();
+            if text.is_empty() {
+                show_toast(&u, &mut st.borrow_mut(), "Enter some text first", true);
+                return;
+            }
+            let size = u.get_pdf_text_size().clamp(6, 144) as f32;
+            let bold = u.get_pdf_text_bold();
+            let italic = u.get_pdf_text_italic();
+            let color = pdf_text_color_hex(u.get_pdf_text_color_idx());
+            let edit_idx = u.get_pdf_text_edit_index();
+            let (doc_id, page_0, x, y) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let (p, px, py) = s.pdf_text_pos.unwrap_or((s.current_page, 72.0, 96.0));
+                (d.id, p, px, py)
+            };
+            let res = if edit_idx > 0 {
+                eng.update_page_text(doc_id, page_0 + 1, edit_idx as u32, &text, size, bold, italic, color)
+            } else {
+                eng.add_page_text(doc_id, page_0 + 1, &text, [x, y], 240.0, size, bold, italic, color)
+            };
+            match res {
+                Ok(_) => {
+                    u.set_pdf_text_input("".into());
+                    u.set_pdf_text_edit_index(-1);
+                    let mut s = st.borrow_mut();
+                    sync_added_text_items(&u, &mut s, &eng);
+                    show_toast(
+                        &u,
+                        &mut s,
+                        if edit_idx > 0 { "Text updated" } else { "Text added" },
+                        false,
+                    );
+                    drop(s);
+                    rf();
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_edit_item(move |page, index| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let found = st
+                .borrow()
+                .added_texts
+                .iter()
+                .find(|it| it.page == page as u32 && it.index == index as u32)
+                .map(|it| (it.text.clone(), it.size.round() as i32, it.bold, it.italic, it.rect));
+            if let Some((text, size, bold, italic, rect)) = found {
+                u.set_pdf_text_input(text.into());
+                u.set_pdf_text_size(size.clamp(6, 144));
+                u.set_pdf_text_bold(bold);
+                u.set_pdf_text_italic(italic);
+                u.set_pdf_text_edit_index(index);
+                u.set_pdf_text_place_label(format!("p.{} · {:.0},{:.0}", page + 1, rect[0], rect[1]).into());
+                st.borrow_mut().pdf_text_pos = Some((page as u32, rect[0], rect[1]));
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_delete_item(move |page, index| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else { return };
+            match eng.delete_page_content(doc_id, page as u32 + 1, index as u32) {
+                Ok(_) => {
+                    if u.get_pdf_text_edit_index() == index {
+                        u.set_pdf_text_edit_index(-1);
+                        u.set_pdf_text_input("".into());
+                    }
+                    let mut s = st.borrow_mut();
+                    sync_added_text_items(&u, &mut s, &eng);
+                    show_toast(&u, &mut s, "Text deleted", false);
+                    drop(s);
+                    rf();
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_cancel_edit(move || {
+            if let Some(u) = ui_w.upgrade() {
+                u.set_pdf_text_edit_index(-1);
+                u.set_pdf_text_input("".into());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_comment_selection(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let txt = st.borrow().sel_text.clone();
+            if !txt.trim().is_empty() {
+                u.set_new_comment_text(format!("\"{}\" — ", txt.trim()).into());
+            }
+            u.set_viewer_comments_open(true);
+            u.set_viewer_search_open(false);
+        });
+    }
+    // ---- Signatures (Draw / Type / Image) ----
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_open_signature_modal(move || {
+            if let Some(u) = ui_w.upgrade() {
+                st.borrow_mut().sig_strokes.clear();
+                u.set_sig_path_preview("".into());
+                u.set_sig_mode(0);
+                u.set_signature_modal_open(true);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sig_draw_begin(move |nx, ny| {
+            let mut s = st.borrow_mut();
+            s.sig_strokes.push(vec![[nx.clamp(0.0, 1.0), ny.clamp(0.0, 1.0)]]);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_sig_path_preview(sig_strokes_to_svg(&s.sig_strokes).into());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sig_draw_move(move |nx, ny| {
+            let mut s = st.borrow_mut();
+            if let Some(last) = s.sig_strokes.last_mut() {
+                last.push([nx.clamp(0.0, 1.0), ny.clamp(0.0, 1.0)]);
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_sig_path_preview(sig_strokes_to_svg(&s.sig_strokes).into());
+                }
+            }
+        });
+    }
+    ui.on_sig_draw_end(|| {});
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sig_clear(move || {
+            st.borrow_mut().sig_strokes.clear();
+            if let Some(u) = ui_w.upgrade() {
+                u.set_sig_path_preview("".into());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sig_apply_drawn(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let placement = u.get_sig_placement();
+            let (doc_id, page_1based, strokes) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let (pw, ph) = s
+                    .doc_pages
+                    .get(s.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                let [x0, y0, x1, y1] = sig_placement_rect(pw, ph, placement);
+                let mapped: Vec<Vec<[f32; 2]>> = s
+                    .sig_strokes
+                    .iter()
+                    .filter(|st_pts| st_pts.len() >= 2)
+                    .map(|st_pts| {
+                        st_pts
+                            .iter()
+                            .map(|&[nx, ny]| [x0 + nx * (x1 - x0), y0 + ny * (y1 - y0)])
+                            .collect()
+                    })
+                    .collect();
+                if mapped.is_empty() {
+                    return;
+                }
+                (d.id, s.current_page + 1, mapped)
+            };
+            match eng.add_ink_signature(doc_id, page_1based, strokes, "#172033") {
+                Ok(_) => {
+                    u.set_signature_modal_open(false);
+                    st.borrow_mut().sig_strokes.clear();
+                    u.set_sig_path_preview("".into());
+                    rf();
+                    show_toast(&u, &mut st.borrow_mut(), "Signature placed", false);
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sig_apply_typed(move |name| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let placement = u.get_sig_placement();
+            let (doc_id, page_1based, rect) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let (pw, ph) = s
+                    .doc_pages
+                    .get(s.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                (d.id, s.current_page + 1, sig_placement_rect(pw, ph, placement))
+            };
+            match eng.add_text_signature(doc_id, page_1based, trimmed, rect, 22.0) {
+                Ok(_) => {
+                    u.set_signature_modal_open(false);
+                    rf();
+                    show_toast(&u, &mut st.borrow_mut(), "Signature placed", false);
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sig_pick_image(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let placement = u.get_sig_placement();
+            let (doc_id, page_1based, rect) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let (pw, ph) = s
+                    .doc_pages
+                    .get(s.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                (d.id, s.current_page + 1, sig_placement_rect(pw, ph, placement))
+            };
+            w.send(WorkerJob::PickSignatureImage {
+                doc_id,
+                page_1based,
+                rect,
+            });
+        });
+    }
+    // ---- Interactive PDF Form Filling ----
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_open_forms_modal(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            sync_form_fields(&u, &mut st.borrow_mut(), &eng);
+            u.set_forms_modal_open(true);
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_form_field_set_text(move |idx, text| {
+            let mut s = st.borrow_mut();
+            if let Some(entry) = s.form_widgets.get_mut(idx.max(0) as usize) {
+                entry.3 = text.to_string();
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_form_field_toggle(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let i = idx.max(0) as usize;
+            if let Some(entry) = s.form_widgets.get_mut(i) {
+                entry.4 = !entry.4;
+                let rows: Vec<FormFieldRow> = s
+                    .form_widgets
+                    .iter()
+                    .map(|(name, kind, page, val, checked, ro)| FormFieldRow {
+                        name: name.clone().into(),
+                        kind: kind.clone().into(),
+                        page: *page as i32,
+                        value: val.clone().into(),
+                        checked: *checked,
+                        read_only: *ro,
+                    })
+                    .collect();
+                u.set_form_fields(ModelRc::new(VecModel::from(rows)));
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_form_apply_all(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let (doc_id, values) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let mut map = serde_json::Map::new();
+                for (name, kind, _, val, checked, ro) in &s.form_widgets {
+                    if *ro || kind == "signature" || kind == "button" {
+                        continue;
+                    }
+                    if kind == "checkbox" {
+                        map.insert(name.clone(), serde_json::Value::Bool(*checked));
+                    } else {
+                        map.insert(name.clone(), serde_json::Value::String(val.clone()));
+                    }
+                }
+                (d.id, serde_json::Value::Object(map))
+            };
+            match eng.fill_form(doc_id, values) {
+                Ok(_) => {
+                    u.set_forms_modal_open(false);
+                    rf();
+                    show_toast(&u, &mut st.borrow_mut(), "Form fields updated", false);
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
             }
         });
     }
@@ -2923,7 +4713,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ---- Save & Export ----
+    // ---- Save & Export (Save = direct in-place save; Save As = native dialog) ----
     {
         let st = state.clone();
         let w = worker.clone();
@@ -2931,13 +4721,25 @@ fn main() -> Result<(), slint::PlatformError> {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
             let path = s.active_doc_path.clone().unwrap_or_default();
-            if path.is_empty() {
+            // Slides export cleanly via Save Copy As dialog; PDF/Word/Sheets save directly in-place
+            if path.is_empty() || d.kind == DocumentKind::Slides {
+                let ext = std::path::Path::new(&d.name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_string())
+                    .or_else(|| (d.kind == DocumentKind::Slides).then(|| "pptx".to_string()));
                 w.send(WorkerJob::PickSaveDocument {
-                    title: "Save Document".into(),
+                    title: if d.kind == DocumentKind::Slides {
+                        "Export Presentation".into()
+                    } else {
+                        "Save Document".into()
+                    },
                     suggested_name: d.name.clone(),
+                    preferred_folder: doc_preferred_folder(&s),
+                    extension: ext,
                     doc_id: d.id,
                     kind: d.kind,
-                    export_format: None,
+                    export_format: (d.kind == DocumentKind::Slides).then(|| "pptx".to_string()),
                 });
             } else {
                 w.send(WorkerJob::RunSave {
@@ -2955,9 +4757,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_save_as(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
+            let ext = std::path::Path::new(&d.name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_string());
             w.send(WorkerJob::PickSaveDocument {
                 title: "Save Copy As".into(),
                 suggested_name: d.name.clone(),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: ext,
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: None,
@@ -2970,9 +4778,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_export_highlights(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
+            let stem = doc_stem(&d.name);
             w.send(WorkerJob::PickSaveDocument {
                 title: "Export Highlights as Markdown".into(),
-                suggested_name: format!("{}-highlights.md", d.name),
+                suggested_name: format!("{stem}_highlights.md"),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: Some("md".into()),
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: Some("md".into()),
@@ -2985,9 +4796,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_export_text(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
+            let stem = doc_stem(&d.name);
             w.send(WorkerJob::PickSaveDocument {
                 title: "Export Extracted Text".into(),
-                suggested_name: format!("{}.txt", d.name),
+                suggested_name: format!("{stem}.txt"),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: Some("txt".into()),
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: Some("txt".into()),
@@ -3000,13 +4814,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_export_pdf(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
-            let stem = std::path::Path::new(&d.name)
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| d.name.clone());
+            let stem = doc_stem(&d.name);
             w.send(WorkerJob::PickSaveDocument {
                 title: "Export as PDF".into(),
                 suggested_name: format!("{stem}.pdf"),
+                preferred_folder: doc_preferred_folder(&s),
+                extension: Some("pdf".into()),
                 doc_id: d.id,
                 kind: d.kind,
                 export_format: Some("pdf".into()),
@@ -3029,6 +4842,22 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_copy_any(move |text| {
+            let mut s = st.borrow_mut();
+            let ok = copy_to_clipboard(text.as_str());
+            if let Some(u) = ui_w.upgrade() {
+                show_toast(
+                    &u,
+                    &mut s,
+                    if ok { "Copied to clipboard" } else { "Clipboard unavailable" },
+                    !ok,
+                );
+            }
+        });
+    }
 
     // ---- Search, Comments & Highlights ----
     {
@@ -3036,11 +4865,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_search(move |q| {
-            let s = st.borrow();
-            let Some(d) = s.active_doc.as_ref() else { return };
+            let mut s = st.borrow_mut();
+            let Some(d) = s.active_doc.clone() else { return };
+            s.search_query = q.to_string();
             if q.trim().is_empty() {
+                s.search_hits.clear();
+                s.active_hit_idx = -1;
+                if let Some(idx) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(idx) {
+                        tab.search_query.clear();
+                        tab.search_hits.clear();
+                        tab.active_hit_idx = -1;
+                    }
+                }
                 if let Some(u) = ui_w.upgrade() {
                     u.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
+                    u.set_active_hit_idx(-1);
+                    sync_visible_slices(&u, &mut s, true);
                 }
                 return;
             }
@@ -3050,6 +4891,162 @@ fn main() -> Result<(), slint::PlatformError> {
                 query: q.to_string(),
                 case_sensitive: false,
             });
+        });
+    }
+    {
+        let st = state.clone();
+        let go = smooth_goto_page.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_select_search_hit(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target_page = {
+                let mut s = st.borrow_mut();
+                if idx < 0 || idx as usize >= s.search_hits.len() {
+                    return;
+                }
+                s.active_hit_idx = idx;
+                if let Some(ti) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(ti) {
+                        tab.active_hit_idx = idx;
+                    }
+                }
+                let p = s.search_hits[idx as usize].range.page;
+                u.set_active_hit_idx(idx);
+                sync_visible_slices(&u, &mut s, true);
+                p
+            };
+            go(target_page);
+        });
+    }
+    {
+        let st = state.clone();
+        let go = smooth_goto_page.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_prev_search_hit(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target_page = {
+                let mut s = st.borrow_mut();
+                let len = s.search_hits.len() as i32;
+                if len == 0 {
+                    return;
+                }
+                let next = if s.active_hit_idx <= 0 {
+                    len - 1
+                } else {
+                    s.active_hit_idx - 1
+                };
+                s.active_hit_idx = next;
+                if let Some(ti) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(ti) {
+                        tab.active_hit_idx = next;
+                    }
+                }
+                let p = s.search_hits[next as usize].range.page;
+                u.set_active_hit_idx(next);
+                sync_visible_slices(&u, &mut s, true);
+                p
+            };
+            go(target_page);
+        });
+    }
+    {
+        let st = state.clone();
+        let go = smooth_goto_page.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_next_search_hit(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target_page = {
+                let mut s = st.borrow_mut();
+                let len = s.search_hits.len() as i32;
+                if len == 0 {
+                    return;
+                }
+                let next = if s.active_hit_idx < 0 || s.active_hit_idx + 1 >= len {
+                    0
+                } else {
+                    s.active_hit_idx + 1
+                };
+                s.active_hit_idx = next;
+                if let Some(ti) = s.active_doc_idx {
+                    if let Some(tab) = s.open_docs.get_mut(ti) {
+                        tab.active_hit_idx = next;
+                    }
+                }
+                let p = s.search_hits[next as usize].range.page;
+                u.set_active_hit_idx(next);
+                sync_visible_slices(&u, &mut s, true);
+                p
+            };
+            go(target_page);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_highlight_active_hit(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let idx = s.active_hit_idx;
+                if idx < 0 || idx as usize >= s.search_hits.len() {
+                    return;
+                }
+                let h = &s.search_hits[idx as usize];
+                let r = &h.rects;
+                if r.len() < 4 {
+                    return;
+                }
+                (d.id, h.range.page + 1, [r[0], r[1], r[2], r[3]])
+            };
+            let hl_idx = u.get_highlight_color_idx();
+            let color = highlight_color_hex(hl_idx);
+            match eng.add_highlight_on_search(target.0, target.1, target.2, color) {
+                Ok(_) => {
+                    let tint = markup_overlay_color(hl_idx, "highlight");
+                    {
+                        let mut s = st.borrow_mut();
+                        s.pending_markups
+                            .push((target.0, target.1 - 1, target.2, tint));
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1 - 1));
+                        sync_visible_slices(&u, &mut s, true);
+                    }
+                    rf();
+                    show_toast(&u, &mut st.borrow_mut(), "Highlight added", false);
+                }
+                Err(e) => {
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_highlight_text_on_page(move |phrase| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let needle = phrase.trim();
+            if needle.is_empty() {
+                return;
+            }
+            let (doc_id, page) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                (d.id, s.current_page + 1)
+            };
+            match eng.add_highlight_find(doc_id, page, needle, true, "yellow") {
+                Ok(_) => {
+                    rf();
+                    show_toast(&u, &mut st.borrow_mut(), "Highlighted text", false);
+                }
+                Err(e) => {
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                }
+            }
         });
     }
     {
@@ -3167,8 +5164,8 @@ fn main() -> Result<(), slint::PlatformError> {
             w.send(WorkerJob::LoadSheet {
                 doc_id,
                 sheet: s.active_sheet,
-                rows: 60,
-                cols: 20,
+                rows: 0,
+                cols: 0,
             });
         });
     }
@@ -3210,8 +5207,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     w.send(WorkerJob::LoadSheet {
                         doc_id,
                         sheet,
-                        rows: 60,
-                        cols: 20,
+                        rows: 0,
+                        cols: 0,
                     });
                     if let Ok(info) = eng.document(doc_id) {
                         if let Some(u) = ui_w.upgrade() {

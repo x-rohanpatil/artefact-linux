@@ -7,7 +7,7 @@ use std::sync::Arc;
 use artefact::{
     CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, MobileSession,
     OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, TextRange, ToolInfo,
-    WordCaret, WordParagraph,
+    WidgetInfo, WordCaret, WordParagraph,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
@@ -106,6 +106,22 @@ impl EngineBridge {
         self.session.text_of(doc, range)
     }
 
+    pub fn nearest_glyph(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<u32>, MobileError> {
+        self.session.nearest_glyph(doc, page, x, y)
+    }
+
+    pub fn text_rects(&self, doc: u64, range: TextRange) -> Result<Vec<f32>, MobileError> {
+        self.session.text_rects(doc, range)
+    }
+
+    pub fn widgets(&self, doc: u64) -> Result<Vec<WidgetInfo>, MobileError> {
+        self.session.widgets(doc)
+    }
+
+    pub fn fill_form(&self, doc: u64, values: Value) -> Result<String, MobileError> {
+        self.execute("form_fill", json!({ "doc": doc, "values": values }))
+    }
+
     pub fn execute(&self, name: &str, args: Value) -> Result<String, MobileError> {
         self.session.execute(name.to_string(), args.to_string())
     }
@@ -150,19 +166,55 @@ impl EngineBridge {
         }
     }
 
-    pub fn rotate_page(&self, doc: u64, page_1based: u32, degrees: i32) -> Result<String, MobileError> {
+    pub fn rotate_pages(&self, doc: u64, pages_1based: &[u32], degrees: i32) -> Result<String, MobileError> {
         self.execute(
             "page_rotate",
-            json!({ "doc": doc, "pages": [page_1based], "degrees": degrees }),
+            json!({ "doc": doc, "pages": pages_1based, "degrees": degrees }),
         )
     }
 
-    pub fn delete_page(&self, doc: u64, page_1based: u32) -> Result<String, MobileError> {
-        self.execute("page_delete", json!({ "doc": doc, "pages": [page_1based] }))
+    pub fn rotate_page(&self, doc: u64, page_1based: u32, degrees: i32) -> Result<String, MobileError> {
+        self.rotate_pages(doc, &[page_1based], degrees)
+    }
+
+    pub fn move_pages(&self, doc: u64, pages_1based: &[u32], to_1based: u32) -> Result<String, MobileError> {
+        self.execute(
+            "page_move",
+            json!({ "doc": doc, "pages": pages_1based, "to": to_1based }),
+        )
+    }
+
+    pub fn extract_pages(&self, doc: u64, pages_1based: &[u32], out_path: &str) -> Result<String, MobileError> {
+        self.execute(
+            "page_extract",
+            json!({ "doc": doc, "pages": pages_1based, "out": out_path, "open": false }),
+        )
+    }
+
+    pub fn combine_pdfs(&self, paths: &[String], out_path: &str) -> Result<String, MobileError> {
+        self.execute(
+            "doc_combine",
+            json!({ "paths": paths, "out": out_path, "open": false }),
+        )
+    }
+
+    pub fn split_pdf(&self, doc: u64, every: u32, out_dir: &str) -> Result<String, MobileError> {
+        self.execute(
+            "doc_split",
+            json!({ "doc": doc, "every": every.max(1), "out_dir": out_dir }),
+        )
+    }
+
+    pub fn delete_pages(&self, doc: u64, pages_1based: &[u32]) -> Result<String, MobileError> {
+        self.execute("page_delete", json!({ "doc": doc, "pages": pages_1based }))
     }
 
     pub fn duplicate_page(&self, doc: u64, page_1based: u32) -> Result<String, MobileError> {
         self.execute("page_duplicate", json!({ "doc": doc, "pages": [page_1based] }))
+    }
+
+    pub fn insert_blank_page(&self, doc: u64, at_1based: u32) -> Result<String, MobileError> {
+        self.execute("page_insert_blank", json!({ "doc": doc, "at": at_1based.max(1) }))
     }
 
     pub fn add_comment(
@@ -180,11 +232,37 @@ impl EngineBridge {
             json!({
                 "doc": doc,
                 "page": page_1based,
-                "kind": "note",
+                "type": "note",
                 "contents": text,
                 "author": author,
                 "color": color,
-                "rect": [x, y, x + 28.0, y + 28.0]
+                "at": [x, y]
+            }),
+        )
+    }
+
+    pub fn add_markup_quads(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        markup_type: &str, // "highlight" | "underline" | "strikeout"
+        rects: &[[f32; 4]],
+        color: &str,
+    ) -> Result<String, MobileError> {
+        let quads: Vec<[f32; 8]> = rects
+            .iter()
+            .map(|&[x0, y0, x1, y1]| [x0, y0, x1, y0, x0, y1, x1, y1])
+            .collect();
+        let opacity = if markup_type == "highlight" { 0.34 } else { 0.85 };
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "type": markup_type,
+                "color": color,
+                "opacity": opacity,
+                "quads": quads
             }),
         )
     }
@@ -196,14 +274,221 @@ impl EngineBridge {
         rect: [f32; 4],
         color: &str,
     ) -> Result<String, MobileError> {
+        self.add_markup_quads(doc, page_1based, "highlight", &[rect], color)
+    }
+
+    pub fn add_ink_stroke(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        strokes: Vec<Vec<[f32; 2]>>,
+        color: &str,
+        width: f32,
+    ) -> Result<String, MobileError> {
         self.execute(
             "comment_add",
             json!({
                 "doc": doc,
                 "page": page_1based,
-                "kind": "highlight",
+                "type": "ink",
                 "color": color,
-                "rect": [rect[0], rect[1], rect[2], rect[3]]
+                "width": width,
+                "strokes": strokes
+            }),
+        )
+    }
+
+    pub fn list_added_text(&self, doc: u64) -> Result<Vec<AddedTextItem>, MobileError> {
+        let raw = self.execute("content_list", json!({ "doc": doc }))?;
+        let val: Value = serde_json::from_str(&raw).map_err(|e| MobileError::Command(e.to_string()))?;
+        let Some(items) = val.get("items").and_then(|x| x.as_array()) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for it in items {
+            if it.get("type").and_then(|t| t.as_str()) != Some("text") {
+                continue;
+            }
+            let page_1 = it.get("page").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+            let index = it.get("index").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+            let text = it.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let size = it.get("size").and_then(|v| v.as_f64()).unwrap_or(14.0) as f32;
+            let bold = it.get("bold").and_then(|v| v.as_bool()).unwrap_or(false);
+            let italic = it.get("italic").and_then(|v| v.as_bool()).unwrap_or(false);
+            let font = it.get("font").and_then(|v| v.as_str()).unwrap_or("helvetica").to_string();
+            let rect = it
+                .get("rect")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    [
+                        arr.first().and_then(|x| x.as_f64()).unwrap_or(72.0) as f32,
+                        arr.get(1).and_then(|x| x.as_f64()).unwrap_or(72.0) as f32,
+                        arr.get(2).and_then(|x| x.as_f64()).unwrap_or(272.0) as f32,
+                        arr.get(3).and_then(|x| x.as_f64()).unwrap_or(92.0) as f32,
+                    ]
+                })
+                .unwrap_or([72.0, 72.0, 272.0, 92.0]);
+            out.push(AddedTextItem {
+                page: page_1.saturating_sub(1),
+                index,
+                text,
+                rect,
+                font,
+                size,
+                bold,
+                italic,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn add_page_text(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        text: &str,
+        at: [f32; 2],
+        width: f32,
+        size: f32,
+        bold: bool,
+        italic: bool,
+        color: &str,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "page_add_text",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "text": text,
+                "at": at,
+                "width": width,
+                "font": "helvetica",
+                "size": size.clamp(6.0, 144.0),
+                "bold": bold,
+                "italic": italic,
+                "color": color
+            }),
+        )
+    }
+
+    pub fn update_page_text(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        index: u32,
+        text: &str,
+        size: f32,
+        bold: bool,
+        italic: bool,
+        color: &str,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "content_update",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "index": index,
+                "text": text,
+                "size": size.clamp(6.0, 144.0),
+                "bold": bold,
+                "italic": italic,
+                "color": color
+            }),
+        )
+    }
+
+    pub fn delete_page_content(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        index: u32,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "content_delete",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "index": index
+            }),
+        )
+    }
+
+    pub fn add_ink_signature(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        strokes: Vec<Vec<[f32; 2]>>,
+        color: &str,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "type": "ink",
+                "color": color,
+                "strokes": strokes
+            }),
+        )
+    }
+
+    pub fn add_text_signature(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        text: &str,
+        rect: [f32; 4],
+        font_size: f32,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "type": "textbox",
+                "contents": text,
+                "rect": rect,
+                "font_size": font_size,
+                "color": "#172033"
+            }),
+        )
+    }
+
+    pub fn add_image_signature(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        image_path: &str,
+        rect: [f32; 4],
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "stamp_custom",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "path": image_path,
+                "rect": rect
+            }),
+        )
+    }
+
+    pub fn add_highlight_find(
+        &self,
+        doc: u64,
+        page_1based: u32,
+        needle: &str,
+        all: bool,
+        color: &str,
+    ) -> Result<String, MobileError> {
+        self.execute(
+            "comment_add",
+            json!({
+                "doc": doc,
+                "page": page_1based,
+                "type": "highlight",
+                "find": needle,
+                "all": all,
+                "color": color
             }),
         )
     }
@@ -224,7 +509,29 @@ impl EngineBridge {
         if let Some(p) = page_1based {
             args["pages"] = json!([p]);
         }
-        self.execute("text_extract", args)
+        let raw = self.execute("text_extract", args)?;
+        // Parse structured JSON output from `text_extract` into clean readable plain text
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(pages) = val.get("pages").and_then(|p| p.as_array()) {
+                let mut out = String::new();
+                for (i, entry) in pages.iter().enumerate() {
+                    let page_num = entry
+                        .get("page")
+                        .and_then(|n| n.as_u64())
+                        .unwrap_or((i + 1) as u64);
+                    let txt = entry.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                    if pages.len() > 1 {
+                        if !out.is_empty() {
+                            out.push_str("\n\n");
+                        }
+                        out.push_str(&format!("--- Page {page_num} ---\n"));
+                    }
+                    out.push_str(txt.trim_end());
+                }
+                return Ok(out);
+            }
+        }
+        Ok(raw)
     }
 
     pub fn set_metadata(&self, doc: u64, key: &str, value: &str) -> Result<String, MobileError> {
@@ -378,6 +685,17 @@ impl EngineBridge {
         self.session.release_memory();
         self.photo.release();
     }
+}
+
+pub struct AddedTextItem {
+    pub page: u32,   // 0-based
+    pub index: u32,  // 1-based per page
+    pub text: String,
+    pub rect: [f32; 4],
+    pub font: String,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
 }
 
 pub struct SimpleMdBlock {

@@ -1,8 +1,37 @@
 // Unified Document Workbench: PDF, Word (.docx/.doc/.odt/.rtf), Slides (.pptx/.ppt), Excel (.xlsx/.csv).
+// Clean direct top header controls + centered floating frosted editing pill over a full-width canvas,
+// strictly content-fitted popovers/dropdowns, and read-only Document Properties popover.
 
+import { ListView } from "std-widgets.slint";
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, CandyPill, IconBtn, KindBadge, SearchBox, DeskChip } from "components.slint";
+import { CandyPill, IconBtn, KindBadge, DeskChip } from "components.slint";
+import { OpenDocTabRow } from "sidebar.slint";
+
+export struct HighlightRect {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    is-active: bool,
+}
+
+export struct PageManagerItem {
+    index: int,
+    label: string,
+    selected: bool,
+    has-thumb: bool,
+    thumb: image,
+}
+
+export struct FormFieldRow {
+    name: string,
+    kind: string,
+    page: int,
+    value: string,
+    checked: bool,
+    read-only: bool,
+}
 
 export struct OutlineRow {
     title: string,
@@ -16,6 +45,15 @@ export struct CommentRow {
     kind: string,
     author: string,
     contents: string,
+}
+
+export struct AddedTextRow {
+    page: int,
+    index: int,
+    text: string,
+    size: int,
+    bold: bool,
+    italic: bool,
 }
 
 export struct SearchHitRow {
@@ -50,6 +88,14 @@ export struct GridColHeader {
     label: string,
 }
 
+export struct MarkupOverlayRect {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    tint: color,
+}
+
 export struct PageSliceData {
     index: int,
     x: length,
@@ -59,13 +105,170 @@ export struct PageSliceData {
     has-image: bool,
     image: image,
     label: string,
+    highlights: [HighlightRect],
+    selections: [HighlightRect],
+    pending-markups: [MarkupOverlayRect],
+    ink-preview: string,
+    ink-preview-color: color,
+    ink-preview-width: length,
+}
+
+component DropdownRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> badge: "";
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <color> icon-tint: danger ? Candy.tomato : Theme.ink-soft;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 8px;
+    background: active
+        ? (Theme.dark ? #FFFFFF1A : #1720330E)
+        : (dr-touch.has-hover ? Theme.glass-hover : transparent);
+    animate background { duration: 100ms; }
+
+    dr-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+
+        HorizontalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: 9px;
+            padding-right: 9px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    data: root.icon;
+                    icon-size: 14.5px;
+                    tint: root.active ? Candy.sky : root.icon-tint;
+                }
+            }
+
+            Text {
+                text: root.label;
+                font-family: Theme.font-sans;
+                font-size: 12.2px;
+                font-weight: root.active ? 600 : 500;
+                color: root.danger ? Candy.tomato : Theme.ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+
+            if root.badge != "": Text {
+                text: root.badge;
+                font-family: Theme.font-mono;
+                font-size: 10px;
+                color: Theme.ink-faint;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component ToolbarDropBtn inherits Rectangle {
+    in property <string> icon: "";
+    in property <string> label: "";
+    in property <bool> open: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 9px;
+    background: open
+        ? (Theme.dark ? #FFFFFF22 : #17203314)
+        : (td-touch.has-hover ? Theme.glass-hover : transparent);
+    border-width: open ? 1px : 0px;
+    border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+    animate background { duration: 110ms; }
+
+    td-touch := TouchArea {
+        width: 100%;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+
+        HorizontalLayout {
+            padding-left: label != "" ? 10px : 7px;
+            padding-right: 7px;
+            spacing: 4px;
+            alignment: center;
+
+            if root.icon != "": VerticalLayout {
+                alignment: center;
+                Icon {
+                    data: root.icon;
+                    icon-size: 15px;
+                    tint: Theme.ink;
+                }
+            }
+
+            if root.label != "": Text {
+                text: root.label;
+                font-family: Theme.font-sans;
+                font-size: 12.2px;
+                font-weight: 500;
+                color: Theme.ink;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    data: Icons.chevron-down;
+                    icon-size: 11px;
+                    tint: Theme.ink-soft;
+                }
+            }
+        }
+    }
+}
+
+component SwatchDot inherits Rectangle {
+    in property <color> swatch-color;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    background: transparent;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.ink : (st.has-hover ? Theme.ink-soft : transparent);
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 15px;
+        height: 15px;
+        border-radius: 7.5px;
+        background: root.swatch-color;
+        border-width: 1px;
+        border-color: #00000024;
+    }
+
+    st := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 export component ViewerView inherits VerticalLayout {
+    // Open document tabs
+    in property <[OpenDocTabRow]> open-docs;
+
     // Doc metadata
     in property <bool> doc-open: false;
     in property <string> doc-name: "";
-    in property <string> doc-kind: "PDF"; // PDF, DOCX, PPTX, XLSX, etc.
+    in property <string> doc-path: "";
+    in property <string> doc-kind: "PDF";
     in property <int> doc-kind-id: 0; // 0=Pdf, 1=Word, 2=Slides, 3=Sheets
     in property <bool> doc-dirty: false;
     in property <bool> can-undo: false;
@@ -73,12 +276,13 @@ export component ViewerView inherits VerticalLayout {
     in property <string> doc-title: "";
     in property <string> doc-author: "";
     in property <string> doc-size: "";
+    in property <string> doc-page-size: "";
     in property <string> doc-version: "";
     in property <bool> doc-encrypted: false;
     in property <bool> rendering: false;
 
     // Navigation & zoom
-    in property <int> current-page: 0; // 0-based
+    in property <int> current-page: 0;
     in property <int> page-count: 0;
     in property <int> zoom-pct: 100;
     in property <int> view-mode: 0; // 0=Vertical Continuous, 1=Horizontal Strip
@@ -92,23 +296,45 @@ export component ViewerView inherits VerticalLayout {
     in property <string> page-text: "";
     in property <string> slide-notes: "";
 
-    // Panels
-    in-out property <bool> left-panel-open: true;
-    in-out property <int> left-tab: 0; // 0=Outline, 1=Comments, 2=Search
-    in-out property <bool> right-panel-open: false;
+    // Reader interaction mode & text selection
+    // 0=Select Text, 1=Hand Pan, 2=Freehand Draw (Pencil), 3=Insert / Edit Text
+    in-out property <int> reader-tool: 0;
+    in property <bool> has-text-selection: false;
+
+    // Active highlight & draw colors
+    in-out property <int> highlight-color-idx: 0; // 0=Yellow, 1=Green, 2=Blue, 3=Pink, 4=Orange
+    in-out property <int> ink-color-idx: 0;       // 0=Slate, 1=Blue, 2=Red, 3=Green, 4=Amber
+    in-out property <int> ink-width-idx: 1;       // 0=Fine (1.5), 1=Med (2.5), 2=Bold (4.5)
+
+    // PDF Insert / Edit Text popover state
+    in-out property <bool> text-editor-open: false;
+    in-out property <string> pdf-text-input: "";
+    in-out property <int> pdf-text-size: 14;
+    in-out property <bool> pdf-text-bold: false;
+    in-out property <bool> pdf-text-italic: false;
+    in-out property <int> pdf-text-color-idx: 0;
+    in property <int> pdf-text-edit-index: -1; // -1=new text, >=1=editing existing added item on page
+    in property <string> pdf-text-place-label: "";
+    in property <[AddedTextRow]> added-text-items;
+
+    // Dropdowns & floating popovers
+    in-out property <int> open-menu: 0; // 0=none, 1=Highlight Swatches, 2=Pages
+    in-out property <bool> search-open: false;
+    in-out property <bool> props-open: false; // Read-only Document Properties popover
     in property <bool> is-fullscreen: false;
 
     // Data lists
-    in property <[OutlineRow]> outline;
-    in property <[CommentRow]> comments;
     in property <[SearchHitRow]> search-hits;
+    in property <int> active-hit-idx: -1;
     in-out property <string> search-query: "";
-    in-out property <string> new-comment-text: "";
     in-out property <string> word-insert-text: "";
 
-    // Sheets state
+    // Sheets state & stats
     in property <[SheetTabRow]> sheet-tabs;
     in property <int> active-sheet: 0;
+    in property <string> active-sheet-name: "";
+    in property <int> sheet-row-count: 0;
+    in property <int> sheet-col-count: 0;
     in property <[GridColHeader]> grid-cols;
     in property <[GridRowData]> grid-rows;
     in property <int> selected-row: 0;
@@ -118,6 +344,8 @@ export component ViewerView inherits VerticalLayout {
 
     // Callbacks
     callback back-to-desk();
+    callback select-open-doc(int);
+    callback close-open-doc(int);
     callback toggle-fullscreen();
     callback prev-page();
     callback next-page();
@@ -131,29 +359,45 @@ export component ViewerView inherits VerticalLayout {
     callback toggle-dark-canvas();
     callback open-shortcuts();
     callback open-find();
+    callback share-doc();
     callback hud-hover-changed(bool);
     callback viewport-resized(float, float);
     callback pan-begin();
     callback pan-delta(float, float);
     callback pan-end();
+    callback select-text-begin(float, float);
+    callback select-text-move(float, float);
+    callback select-text-end();
+    callback clear-text-selection();
+    callback copy-selected-text();
+    callback markup-selected-text(string); // "highlight" | "underline" | "strikeout"
+    callback ink-begin(float, float);
+    callback ink-move(float, float);
+    callback ink-end();
+    callback pdf-text-pick-point(float, float);
+    callback pdf-text-apply();
+    callback pdf-text-edit-item(int, int);   // (page, index)
+    callback pdf-text-delete-item(int, int); // (page, index)
+    callback pdf-text-cancel-edit();
+    callback pdf-text-refresh();
     callback reveal-pill();
     callback scrollbar-jump(float);
     callback rotate-cw();
     callback rotate-ccw();
     callback duplicate-page();
-    callback delete-page();
+    callback insert-blank-page();
+    callback open-page-manager();
+    callback open-merge-pdfs();
     callback undo();
     callback redo();
     callback save();
     callback save-as();
-    callback export-highlights-md();
-    callback export-text();
     callback export-pdf();
-    callback copy-page-text();
     callback run-search(string);
-    callback highlight-hit(int, float, float, float, float);
-    callback add-comment(string);
-    callback delete-comment(int, int);
+    callback select-search-hit(int);
+    callback prev-search-hit();
+    callback next-search-hit();
+    callback highlight-active-hit();
     callback word-insert(string);
     callback word-toggle-bold();
     callback select-sheet(int);
@@ -162,9 +406,11 @@ export component ViewerView inherits VerticalLayout {
 
     spacing: 0px;
 
-    // Top glass toolbar
+    // ==================== 1. CLEAN TOP HEADER BAR ====================
+    // Left: Back, Badge, Filename, i (Document Properties)
+    // Right: Pages ▾, Layout, Dark Canvas, Shortcuts, Fullscreen | (Export PDF) Save As, Save
     if !root.is-fullscreen: Rectangle {
-        height: 54px;
+        height: 52px;
         background: Theme.frost;
 
         Rectangle {
@@ -177,154 +423,245 @@ export component ViewerView inherits VerticalLayout {
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
-            spacing: 6px;
-            alignment: start;
+            spacing: 8px;
 
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.chevron-left;
-                    clicked => { root.back-to-desk(); }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.sidebar;
-                    active: root.left-panel-open;
-                    clicked => { root.left-panel-open = !root.left-panel-open; }
-                }
-            }
-
-            Rectangle { width: 4px; }
-
-            VerticalLayout {
-                alignment: center;
-                KindBadge { kind: root.doc-kind; }
-            }
-
-            Text {
-                text: root.doc-name + (root.doc-dirty ? " •" : "");
-                font-family: Theme.font-sans;
-                font-size: 14px;
-                font-weight: 600;
-                color: Theme.ink;
-                vertical-alignment: center;
-                overflow: elide;
+            // LEFT: Back + Kind Badge + Filename + Document Properties (`i`)
+            HorizontalLayout {
                 horizontal-stretch: 1;
-            }
+                min-width: 140px;
+                spacing: 7px;
+                alignment: start;
 
-            // Edit & Page Controls (PDF & Word)
-            if root.doc-kind-id == 0 || root.doc-kind-id == 1 || root.doc-kind-id == 3: HorizontalLayout {
-                spacing: 2px;
                 VerticalLayout {
                     alignment: center;
-                    IconBtn { icon: Icons.undo; disabled: !root.can-undo; clicked => { root.undo(); } }
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.chevron-left;
+                        clicked => { root.back-to-desk(); }
+                    }
                 }
+
                 VerticalLayout {
                     alignment: center;
-                    IconBtn { icon: Icons.redo; disabled: !root.can-redo; clicked => { root.redo(); } }
+                    KindBadge { kind: root.doc-kind; }
                 }
-            }
 
-            if root.doc-kind-id == 0: HorizontalLayout {
-                spacing: 2px;
-                Rectangle { width: 1px; height: 22px; background: Theme.line; y: 16px; }
+                Text {
+                    text: root.doc-name + (root.doc-dirty ? " •" : "");
+                    font-family: Theme.font-sans;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 420px;
+                }
+
                 VerticalLayout {
                     alignment: center;
-                    IconBtn { icon: Icons.rotate-ccw; clicked => { root.rotate-ccw(); } }
+                    IconBtn {
+                        btn-size: 26px;
+                        icon: Icons.info;
+                        active: root.props-open;
+                        icon-tint: root.props-open ? Candy.sky : Theme.ink-soft;
+                        clicked => {
+                            root.props-open = !root.props-open;
+                            root.open-menu = 0;
+                            root.search-open = false;
+                            root.text-editor-open = false;
+                        }
+                    }
                 }
+
                 VerticalLayout {
                     alignment: center;
-                    IconBtn { icon: Icons.rotate-cw; clicked => { root.rotate-cw(); } }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn { icon: Icons.copy; clicked => { root.duplicate-page(); } }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn { icon: Icons.trash; danger: true; disabled: root.page-count <= 1; clicked => { root.delete-page(); } }
-                }
-            }
-
-            Rectangle { width: 6px; }
-
-            // Save button
-            if root.doc-kind-id != 2: VerticalLayout {
-                alignment: center;
-                CandyPill {
-                    pill-height: 32px;
-                    label: Theme.toolbar-labels ? "Save" : "";
-                    icon: Icons.save;
-                    tint: root.doc-dirty ? Candy.sky : Candy.mint;
-                    clicked => { root.save(); }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.view-vertical;
-                    active: root.view-mode == 0;
-                    clicked => { root.set-view-mode(0); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.view-horizontal;
-                    active: root.view-mode == 1;
-                    clicked => { root.set-view-mode(1); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.contrast;
-                    active: root.reader-dark-canvas;
-                    clicked => { root.toggle-dark-canvas(); }
-                }
-            }
-
-            Rectangle { width: 4px; }
-
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.search;
-                    active: root.left-panel-open && root.left-tab == 2;
-                    clicked => {
-                        root.left-panel-open = true;
-                        root.left-tab = 2;
+                    IconBtn {
+                        btn-size: 26px;
+                        icon: Icons.share;
+                        icon-tint: Theme.ink-soft;
+                        clicked => { root.share-doc(); }
                     }
                 }
             }
 
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.keyboard;
-                    clicked => { root.open-shortcuts(); }
+            // RIGHT: Direct single-click controls (no View dropdown, no Sign button)
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: end;
+
+                if root.doc-kind-id == 0: VerticalLayout {
+                    alignment: center;
+                    ToolbarDropBtn {
+                        label: "Pages";
+                        open: root.open-menu == 2;
+                        clicked => {
+                            root.open-menu = root.open-menu == 2 ? 0 : 2;
+                            root.search-open = false;
+                            root.props-open = false;
+                            root.text-editor-open = false;
+                        }
+                    }
+                }
+
+                if root.doc-kind-id != 3: VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: root.view-mode == 1 ? Icons.view-horizontal : Icons.view-vertical;
+                        active: root.view-mode == 1;
+                        icon-tint: root.view-mode == 1 ? Candy.sky : Theme.ink-soft;
+                        clicked => {
+                            root.set-view-mode(root.view-mode == 1 ? 0 : 1);
+                        }
+                    }
+                }
+
+                if root.doc-kind-id != 3: VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.contrast;
+                        active: root.reader-dark-canvas;
+                        icon-tint: root.reader-dark-canvas ? Candy.sky : Theme.ink-soft;
+                        clicked => { root.toggle-dark-canvas(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.keyboard;
+                        icon-tint: Theme.ink-soft;
+                        clicked => { root.open-shortcuts(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.maximize;
+                        icon-tint: Theme.ink-soft;
+                        clicked => { root.toggle-fullscreen(); }
+                    }
+                }
+
+                Rectangle { width: 1px; height: 20px; y: 16px; background: Theme.line; }
+
+                if root.doc-kind-id != 0: VerticalLayout {
+                    alignment: center;
+                    CandyPill {
+                        pill-height: 29px;
+                        label: Theme.toolbar-labels ? "Export PDF" : "";
+                        icon: Icons.download;
+                        filled: false;
+                        clicked => { root.open-menu = 0; root.export-pdf(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    CandyPill {
+                        pill-height: 29px;
+                        label: Theme.toolbar-labels ? "Save As" : "";
+                        icon: Icons.save-as;
+                        filled: false;
+                        clicked => { root.open-menu = 0; root.save-as(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    CandyPill {
+                        pill-height: 29px;
+                        label: Theme.toolbar-labels ? (root.doc-kind-id == 2 ? "Export" : "Save") : "";
+                        icon: Icons.save;
+                        tint: root.doc-dirty ? Candy.sky : Candy.mint;
+                        clicked => { root.open-menu = 0; root.save(); }
+                    }
                 }
             }
+        }
+    }
 
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.info;
-                    active: root.right-panel-open;
-                    clicked => { root.right-panel-open = !root.right-panel-open; }
-                }
-            }
+    // Compact Multi-Document Tab Strip (shown when 2+ documents are open)
+    if root.open-docs.length > 1 && !root.is-fullscreen: Rectangle {
+        height: 34px;
+        background: Theme.glass-strong;
+        Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
 
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: root.is-fullscreen ? Icons.minimize : Icons.maximize;
-                    active: root.is-fullscreen;
-                    clicked => { root.toggle-fullscreen(); }
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-width: tabs-row.preferred-width + 16px;
+            content-height: parent.height;
+
+            tabs-row := HorizontalLayout {
+                x: 0px;
+                y: 0px;
+                height: parent.height;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: start;
+
+                for dt in root.open-docs: Rectangle {
+                    height: 24px;
+                    y: 5px;
+                    border-radius: 7px;
+                    background: dt.active
+                        ? (Theme.dark ? #FFFFFF1F : #FFFFFF)
+                        : (tab-touch.has-hover ? Theme.glass-hover : transparent);
+                    border-width: 1px;
+                    border-color: dt.active
+                        ? (Theme.dark ? #FFFFFF33 : #1720331A)
+                        : transparent;
+                    animate background { duration: 110ms; }
+
+                    tab-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => { root.select-open-doc(dt.index); }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            Text {
+                                text: dt.name + (dt.dirty ? " •" : "");
+                                font-family: Theme.font-sans;
+                                font-size: 11.8px;
+                                font-weight: dt.active ? 600 : 500;
+                                color: dt.active ? Theme.ink : Theme.ink-soft;
+                                vertical-alignment: center;
+                                max-width: 200px;
+                                overflow: elide;
+                            }
+
+                            Rectangle {
+                                width: 17px;
+                                height: 17px;
+                                y: 3.5px;
+                                border-radius: 8.5px;
+                                background: tclose.has-hover ? Candy.tomato : transparent;
+                                Icon {
+                                    data: Icons.x;
+                                    icon-size: 10px;
+                                    tint: tclose.has-hover ? #FFFFFF : Theme.ink-faint;
+                                    x: 3.5px;
+                                    y: 3.5px;
+                                }
+                                tclose := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.close-open-doc(dt.index); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -421,583 +758,325 @@ export component ViewerView inherits VerticalLayout {
                     clicked => { root.word-toggle-bold(); }
                 }
             }
-
-            VerticalLayout {
-                alignment: center;
-                CandyPill {
-                    pill-height: 28px;
-                    label: "Export PDF";
-                    filled: false;
-                    clicked => { root.export-pdf(); }
-                }
-            }
         }
     }
 
-    // Main split workbench area
-    HorizontalLayout {
+    // ==================== FULL-WIDTH WORKBENCH AREA ====================
+    Rectangle {
         vertical-stretch: 1;
-        spacing: 0px;
+        background: transparent;
+        clip: true;
 
-        // Left collapsible sidebar: Outline / Comments / Search
-        if root.left-panel-open && root.doc-kind-id != 3 && !root.is-fullscreen: Rectangle {
-            width: 268px;
-            background: Theme.frost;
-
-            Rectangle {
-                x: parent.width - 1px;
-                width: 1px;
-                height: parent.height;
-                background: Theme.line;
-            }
-
-            VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
-
-                HorizontalLayout {
-                    spacing: 4px;
-                    DeskChip { label: "Outline"; selected: root.left-tab == 0; clicked => { root.left-tab = 0; } }
-                    DeskChip { label: "Notes"; selected: root.left-tab == 1; clicked => { root.left-tab = 1; } }
-                    DeskChip { label: "Find"; selected: root.left-tab == 2; clicked => { root.left-tab = 2; } }
-                }
-
-                Rectangle { height: 1px; background: Theme.line; }
-
-                // Outline tab
-                if root.left-tab == 0: Flickable {
-                    vertical-stretch: 1;
-                    content-height: ol.preferred-height + 16px;
-                    ol := VerticalLayout {
-                        width: parent.width;
-                        spacing: 3px;
-
-                        if root.outline.length == 0: Text {
-                            text: "No bookmarks in this document.";
-                            font-family: Theme.font-sans;
-                            font-size: 12.5px;
-                            color: Theme.ink-faint;
-                            wrap: word-wrap;
-                        }
-
-                        for entry in root.outline: Rectangle {
-                            height: 30px;
-                            border-radius: 8px;
-                            background: ot.has-hover ? Theme.glass-hover : transparent;
-
-                            HorizontalLayout {
-                                padding-left: 8px + entry.level * 12px;
-                                padding-right: 8px;
-                                spacing: 6px;
-
-                                Text {
-                                    text: entry.title;
-                                    font-family: Theme.font-sans;
-                                    font-size: 12.5px;
-                                    color: Theme.ink;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-                                }
-                                if entry.page >= 0: Text {
-                                    text: (entry.page + 1);
-                                    font-family: Theme.font-mono;
-                                    font-size: 11px;
-                                    color: Theme.ink-faint;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            ot := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    if entry.page >= 0 {
-                                        root.goto-page(entry.page);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Comments / Annotations tab
-                if root.left-tab == 1: VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 8px;
-
-                    if root.doc-kind-id == 0: VerticalLayout {
-                        spacing: 6px;
-                        Rectangle {
-                            height: 62px;
-                            border-radius: 10px;
-                            background: Theme.input-bg;
-                            border-width: comment-in.has-focus ? 1.5px : 1px;
-                            border-color: comment-in.has-focus ? Candy.tangerine.with-alpha(0.7) : Theme.rim;
-                            clip: true;
-
-                            TouchArea {
-                                width: 100%;
-                                height: 100%;
-                                mouse-cursor: MouseCursor.text;
-                                clicked => { comment-in.focus(); }
-                            }
-
-                            if root.new-comment-text == "": Text {
-                                x: 10px;
-                                y: 8px;
-                                width: parent.width - 20px;
-                                text: "Add a sticky note on page " + (root.current-page + 1) + "...";
-                                font-family: Theme.font-sans;
-                                font-size: 12px;
-                                color: Theme.ink-faint;
-                            }
-
-                            comment-in := TextInput {
-                                x: 10px;
-                                y: 8px;
-                                width: parent.width - 20px;
-                                height: parent.height - 16px;
-                                text <=> root.new-comment-text;
-                                font-family: Theme.font-sans;
-                                font-size: 12.5px;
-                                color: Theme.ink;
-                                wrap: word-wrap;
-                                single-line: false;
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            CandyPill {
-                                horizontal-stretch: 1;
-                                pill-height: 30px;
-                                label: "Add Comment";
-                                icon: Icons.comment;
-                                tint: Candy.tangerine;
-                                clicked => {
-                                    if root.new-comment-text != "" {
-                                        root.add-comment(root.new-comment-text);
-                                        root.new-comment-text = "";
-                                    }
-                                }
-                            }
-                            IconBtn {
-                                btn-size: 30px;
-                                icon: Icons.download;
-                                icon-tint: Candy.sky;
-                                clicked => { root.export-highlights-md(); }
-                            }
-                        }
-                    }
-
-                    Flickable {
-                        vertical-stretch: 1;
-                        content-height: clist.preferred-height + 16px;
-                        clist := VerticalLayout {
-                            width: parent.width;
-                            spacing: 8px;
-
-                            if root.comments.length == 0: Text {
-                                text: "No annotations yet.";
-                                font-family: Theme.font-sans;
-                                font-size: 12.5px;
-                                color: Theme.ink-faint;
-                            }
-
-                            for cm in root.comments: Rectangle {
-                                border-radius: 12px;
-                                background: Theme.input-bg;
-                                border-width: 1px;
-                                border-color: Theme.rim;
-
-                                VerticalLayout {
-                                    padding: 10px;
-                                    spacing: 4px;
-
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        Text {
-                                            text: cm.kind + " · p." + (cm.page + 1);
-                                            font-family: Theme.font-sans;
-                                            font-size: 11px;
-                                            font-weight: 700;
-                                            color: Candy.tangerine;
-                                            horizontal-stretch: 1;
-                                        }
-                                        IconBtn {
-                                            btn-size: 20px;
-                                            icon: Icons.x;
-                                            icon-tint: Theme.ink-faint;
-                                            clicked => { root.delete-comment(cm.page, cm.index); }
-                                        }
-                                    }
-
-                                    if cm.contents != "": Text {
-                                        text: cm.contents;
-                                        font-family: Theme.font-sans;
-                                        font-size: 12px;
-                                        color: Theme.ink;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                TouchArea {
-                                    y: 26px;
-                                    height: parent.height - 26px;
-                                    mouse-cursor: pointer;
-                                    clicked => { root.goto-page(cm.page); }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Search tab
-                if root.left-tab == 2: VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 8px;
-
-                    SearchBox {
-                        placeholder: "Find in document...";
-                        text <=> root.search-query;
-                        accepted(q) => { root.run-search(q); }
-                        edited(q) => { if q == "" { root.run-search(""); } }
-                    }
-
-                    Text {
-                        text: root.search-hits.length + " match(es)";
-                        font-family: Theme.font-sans;
-                        font-size: 11px;
-                        color: Theme.ink-faint;
-                    }
-
-                    Flickable {
-                        vertical-stretch: 1;
-                        content-height: sres.preferred-height + 16px;
-                        sres := VerticalLayout {
-                            width: parent.width;
-                            spacing: 6px;
-
-                            for hit in root.search-hits: Rectangle {
-                                border-radius: 10px;
-                                background: st.has-hover ? Theme.glass-hover : Theme.input-bg;
-                                border-width: 1px;
-                                border-color: Theme.rim;
-
-                                VerticalLayout {
-                                    padding: 9px;
-                                    spacing: 4px;
-                                    HorizontalLayout {
-                                        Text {
-                                            text: "Page " + (hit.page + 1);
-                                            font-family: Theme.font-sans;
-                                            font-size: 11px;
-                                            font-weight: 700;
-                                            color: Candy.sky;
-                                            horizontal-stretch: 1;
-                                        }
-                                        if root.doc-kind-id == 0: IconBtn {
-                                            btn-size: 20px;
-                                            icon: Icons.highlighter;
-                                            icon-tint: Candy.lemon;
-                                            clicked => { root.highlight-hit(hit.page, hit.x0, hit.y0, hit.x1, hit.y1); }
-                                        }
-                                    }
-                                    Text {
-                                        text: hit.context;
-                                        font-family: Theme.font-sans;
-                                        font-size: 11.5px;
-                                        color: Theme.ink;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                st := TouchArea {
-                                    y: 26px;
-                                    height: parent.height - 26px;
-                                    mouse-cursor: pointer;
-                                    clicked => { root.goto-page(hit.page); }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Center Canvas: PDF / Word / Slides (Virtualized continuous multi-page viewport)
+        // ---- PDF / Word / Slides Full-Width Canvas ----
         if root.doc-kind-id != 3: center-canvas := Rectangle {
-            horizontal-stretch: 1;
+            width: parent.width;
+            height: parent.height;
             background: Theme.reader-bg;
             clip: true;
 
-            property <bool> in-top-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y < 76px;
-            property <bool> in-bottom-zone: canvas-touch.has-hover && canvas-touch.mouse-y > reader-canvas.height - 96px;
+            property <bool> in-top-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y < 84px;
+            property <bool> in-bottom-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y > (self.height - 88px);
             property <bool> top-hovered: false;
             property <bool> bottom-hovered: false;
-            property <bool> hud-hovered: in-top-zone || in-bottom-zone || top-hovered || bottom-hovered;
+            property <bool> hud-hovered: !root.is-fullscreen || in-top-zone || in-bottom-zone || top-hovered || bottom-hovered || root.search-open || root.props-open || root.open-menu != 0;
             changed hud-hovered => { root.hud-hover-changed(self.hud-hovered); }
 
-            VerticalLayout {
+            reader-canvas := Rectangle {
                 width: parent.width;
                 height: parent.height;
+                background: Theme.reader-bg;
+                clip: true;
 
-                reader-canvas := Rectangle {
-                    vertical-stretch: 1;
-                    background: Theme.reader-bg;
+                changed width => { root.viewport-resized(self.width / 1px, self.height / 1px); }
+                changed height => { root.viewport-resized(self.width / 1px, self.height / 1px); }
+                init => { root.viewport-resized(self.width / 1px, self.height / 1px); }
+
+                // Visible page slices
+                for p in root.visible-pages: Rectangle {
+                    x: p.x + root.doc-content-x;
+                    y: p.y + root.doc-content-y;
+                    width: p.width;
+                    height: p.height;
+                    background: p.has-image ? #FFFFFF : Theme.reader-page-bg;
+                    border-radius: 3px;
                     clip: true;
+                    drop-shadow-blur: 22px;
+                    drop-shadow-color: Theme.reader-page-shadow;
+                    drop-shadow-offset-y: 6px;
 
-                    changed width => {
-                        root.viewport-resized(self.width / 1px, self.height / 1px);
-                    }
-                    changed height => {
-                        root.viewport-resized(self.width / 1px, self.height / 1px);
-                    }
-                    init => {
-                        root.viewport-resized(self.width / 1px, self.height / 1px);
-                    }
-
-                    // Visible page slices (only viewport + small neighbor buffer are instantiated)
-                    for p in root.visible-pages: Rectangle {
-                        x: p.x + root.doc-content-x;
-                        y: p.y + root.doc-content-y;
-                        width: p.width;
-                        height: p.height;
-                        background: p.has-image ? #FFFFFF : Theme.reader-page-bg;
-                        border-radius: 3px;
-                        clip: true;
-                        drop-shadow-blur: 22px;
-                        drop-shadow-color: Theme.reader-page-shadow;
-                        drop-shadow-offset-y: 6px;
-
-                        if p.has-image: Image {
-                            width: parent.width;
-                            height: parent.height;
-                            source: p.image;
-                            image-fit: fill;
-                            image-rendering: smooth;
-                        }
-
-                        if !p.has-image: Text {
-                            text: root.rendering ? ("Rendering page " + p.label + "...") : ("Page " + p.label);
-                            font-family: Theme.font-sans;
-                            font-size: 13px;
-                            color: Theme.reader-placeholder-ink;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
+                    if p.has-image: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: p.image;
+                        image-fit: fill;
+                        image-rendering: smooth;
                     }
 
-                    // Empty / loading state before pages are populated
-                    if root.visible-pages.length == 0 && root.page-count == 0: Text {
-                        text: root.rendering ? "Opening document..." : "No pages";
+                    // Borderless translucent search highlight fills
+                    for hl in p.highlights: Rectangle {
+                        x: hl.x;
+                        y: hl.y;
+                        width: hl.width;
+                        height: hl.height;
+                        border-radius: 2px;
+                        background: hl.is-active ? #FF9F0A66 : #FFE04A4D;
+                    }
+
+                    // Cursor text selection highlight spans
+                    for sel in p.selections: Rectangle {
+                        x: sel.x;
+                        y: sel.y;
+                        width: sel.width;
+                        height: sel.height;
+                        border-radius: 2px;
+                        background: #0A84FF44;
+                    }
+
+                    // Immediate translucent markup preview (eliminates highlight flicker until raster swaps in)
+                    for mk in p.pending-markups: Rectangle {
+                        x: mk.x;
+                        y: mk.y;
+                        width: mk.width;
+                        height: mk.height;
+                        border-radius: 2px;
+                        background: mk.tint;
+                    }
+
+                    // Live freehand pencil stroke preview overlay
+                    if p.ink-preview != "": Path {
+                        width: parent.width;
+                        height: parent.height;
+                        commands: p.ink-preview;
+                        fill: transparent;
+                        stroke: p.ink-preview-color;
+                        stroke-width: p.ink-preview-width;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                    }
+
+                    if !p.has-image: Text {
+                        text: root.rendering ? ("Rendering page " + p.label + "...") : ("Page " + p.label);
                         font-family: Theme.font-sans;
-                        font-size: 14px;
+                        font-size: 13px;
                         color: Theme.reader-placeholder-ink;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
+                }
 
-                    // Pointer layer: Ctrl+scroll cursor-centered zoom, smooth wheel/trackpad scroll,
-                    // click-and-drag panning, and top/bottom edge reveal for auto-hide HUD pills.
-                    canvas-touch := TouchArea {
-                        width: parent.width;
-                        height: parent.height;
-                        property <length> drag-last-x: 0px;
-                        property <length> drag-last-y: 0px;
-                        property <bool> dragging: false;
+                if root.visible-pages.length == 0 && root.page-count == 0: Text {
+                    text: root.rendering ? "Opening document..." : "No pages";
+                    font-family: Theme.font-sans;
+                    font-size: 14px;
+                    color: Theme.reader-placeholder-ink;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
 
-                        mouse-cursor: self.dragging
-                            ? grabbing
-                            : ((root.view-mode == 1 || root.doc-content-w > reader-canvas.width || root.doc-content-h > reader-canvas.height) ? grab : default);
+                // Pointer layer:
+                // tool 0 = Select Text, tool 1 = Hand Pan, tool 2 = Pencil Draw, tool 3 = Insert Text
+                canvas-touch := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    property <length> drag-last-x: 0px;
+                    property <length> drag-last-y: 0px;
+                    property <bool> dragging: false;
+                    property <bool> selecting: false;
+                    property <bool> drawing: false;
 
-                        pointer-event(ev) => {
-                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                                self.drag-last-x = self.mouse-x;
-                                self.drag-last-y = self.mouse-y;
+                    mouse-cursor: root.doc-kind-id == 0
+                        ? (root.reader-tool == 0
+                            ? MouseCursor.text
+                            : (root.reader-tool == 2 || root.reader-tool == 3
+                                ? crosshair
+                                : (self.dragging ? grabbing : grab)))
+                        : (self.dragging ? grabbing : grab);
+
+                    pointer-event(ev) => {
+                        if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                            if root.open-menu != 0 || root.props-open {
+                                root.open-menu = 0;
+                                root.props-open = false;
+                                return;
+                            }
+                            self.drag-last-x = self.mouse-x;
+                            self.drag-last-y = self.mouse-y;
+                            if root.doc-kind-id == 0 && root.reader-tool == 0 {
+                                self.selecting = true;
+                                root.select-text-begin(self.mouse-x / 1px, self.mouse-y / 1px);
+                            } else if root.doc-kind-id == 0 && root.reader-tool == 2 {
+                                self.drawing = true;
+                                root.ink-begin(self.mouse-x / 1px, self.mouse-y / 1px);
+                            } else if root.doc-kind-id == 0 && root.reader-tool == 3 {
+                                root.pdf-text-pick-point(self.mouse-x / 1px, self.mouse-y / 1px);
+                                root.text-editor-open = true;
+                            } else {
                                 self.dragging = true;
                                 root.pan-begin();
-                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
-                                if self.dragging {
-                                    self.dragging = false;
-                                    root.pan-end();
-                                }
                             }
-                        }
-
-                        moved => {
+                        } else if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.middle {
+                            self.drag-last-x = self.mouse-x;
+                            self.drag-last-y = self.mouse-y;
+                            self.dragging = true;
+                            root.pan-begin();
+                        } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                            if self.selecting {
+                                self.selecting = false;
+                                root.select-text-end();
+                            }
+                            if self.drawing {
+                                self.drawing = false;
+                                root.ink-end();
+                            }
                             if self.dragging {
-                                root.pan-delta(
-                                    (self.mouse-x - self.drag-last-x) / 1px,
-                                    (self.mouse-y - self.drag-last-y) / 1px,
-                                );
-                                self.drag-last-x = self.mouse-x;
-                                self.drag-last-y = self.mouse-y;
-                            }
-                            if self.mouse-y > reader-canvas.height - 96px || (root.is-fullscreen && self.mouse-y < 76px) {
-                                root.reveal-pill();
+                                self.dragging = false;
+                                root.pan-end();
                             }
                         }
+                    }
 
-                        scroll-event(event) => {
-                            if event.modifiers.control {
-                                root.zoom-at(
-                                    event.delta-y / 1px,
-                                    self.mouse-x / 1px,
-                                    self.mouse-y / 1px,
-                                    reader-canvas.width / 1px,
-                                    reader-canvas.height / 1px,
-                                );
-                                return accept;
-                            }
-                            if event.modifiers.shift {
-                                root.smooth-scroll(
-                                    event.delta-y / 1px,
-                                    event.delta-x / 1px,
-                                    reader-canvas.width / 1px,
-                                    reader-canvas.height / 1px,
-                                );
-                            } else if root.view-mode == 1 && event.delta-x == 0px && root.doc-content-h <= reader-canvas.height {
-                                // In horizontal mode with no vertical overflow, wheel scrolls sideways naturally
-                                root.smooth-scroll(
-                                    event.delta-y / 1px,
-                                    0,
-                                    reader-canvas.width / 1px,
-                                    reader-canvas.height / 1px,
-                                );
-                            } else {
-                                root.smooth-scroll(
-                                    event.delta-x / 1px,
-                                    event.delta-y / 1px,
-                                    reader-canvas.width / 1px,
-                                    reader-canvas.height / 1px,
-                                );
-                            }
+                    moved => {
+                        if self.selecting {
+                            root.select-text-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                        } else if self.drawing {
+                            root.ink-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                        } else if self.dragging {
+                            root.pan-delta(
+                                (self.mouse-x - self.drag-last-x) / 1px,
+                                (self.mouse-y - self.drag-last-y) / 1px,
+                            );
+                            self.drag-last-x = self.mouse-x;
+                            self.drag-last-y = self.mouse-y;
+                        }
+                        if root.is-fullscreen && (self.mouse-y < 84px || self.mouse-y > (parent.height - 88px)) {
+                            root.reveal-pill();
+                        }
+                    }
+
+                    scroll-event(event) => {
+                        if event.modifiers.control {
+                            root.zoom-at(
+                                event.delta-y / 1px,
+                                self.mouse-x / 1px,
+                                self.mouse-y / 1px,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
                             return accept;
                         }
-                    }
-
-                    // Thin translucent vertical scrollbar rail (Vertical Continuous Mode)
-                    if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: Rectangle {
-                        x: parent.width - 10px;
-                        y: 6px;
-                        width: 8px;
-                        height: parent.height - 12px;
-                        border-radius: 4px;
-                        background: vscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
-
-                        Rectangle {
-                            property <float> ratio: Math.clamp(reader-canvas.height / root.doc-content-h, 0.04, 1.0);
-                            property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
-                            property <float> frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
-                            width: vscroll-touch.has-hover ? 6px : 4px;
-                            x: parent.width - self.width - 1px;
-                            height: Math.max(28px, parent.height * ratio);
-                            y: (parent.height - self.height) * frac;
-                            border-radius: 3px;
-                            background: vscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
-                            animate width { duration: 120ms; }
-                            animate background { duration: 120ms; }
+                        if event.modifiers.shift {
+                            root.smooth-scroll(
+                                event.delta-y / 1px,
+                                event.delta-x / 1px,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
+                        } else if root.view-mode == 1 && event.delta-x == 0px && root.doc-content-h <= reader-canvas.height {
+                            root.smooth-scroll(
+                                event.delta-y / 1px,
+                                0,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
+                        } else {
+                            root.smooth-scroll(
+                                event.delta-x / 1px,
+                                event.delta-y / 1px,
+                                reader-canvas.width / 1px,
+                                reader-canvas.height / 1px,
+                            );
                         }
-
-                        vscroll-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.scrollbar-jump(Math.clamp(self.mouse-y / parent.height, 0.0, 1.0));
-                                root.reveal-pill();
-                            }
-                        }
-                    }
-
-                    // Thin translucent horizontal scrollbar rail (Horizontal Mode)
-                    if root.view-mode == 1 && root.doc-content-w > reader-canvas.width: Rectangle {
-                        x: 6px;
-                        y: parent.height - 10px;
-                        width: parent.width - 12px;
-                        height: 8px;
-                        border-radius: 4px;
-                        background: hscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
-
-                        Rectangle {
-                            property <float> ratio: Math.clamp(reader-canvas.width / root.doc-content-w, 0.04, 1.0);
-                            property <length> max-scroll: Math.max(1px, root.doc-content-w - reader-canvas.width);
-                            property <float> frac: Math.clamp(-root.doc-content-x / max-scroll, 0.0, 1.0);
-                            height: hscroll-touch.has-hover ? 6px : 4px;
-                            y: parent.height - self.height - 1px;
-                            width: Math.max(28px, parent.width * ratio);
-                            x: (parent.width - self.width) * frac;
-                            border-radius: 3px;
-                            background: hscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
-                            animate height { duration: 120ms; }
-                            animate background { duration: 120ms; }
-                        }
-
-                        hscroll-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.scrollbar-jump(Math.clamp(self.mouse-x / parent.width, 0.0, 1.0));
-                                root.reveal-pill();
-                            }
-                        }
+                        return accept;
                     }
                 }
 
-                // Slide speaker notes bar (PPTX/PPT)
-                if root.doc-kind-id == 2 && root.slide-notes != "": Rectangle {
-                    height: 82px;
-                    background: Theme.frost;
-                    Rectangle { height: 1px; width: parent.width; background: Theme.line; }
-                    Flickable {
-                        content-height: sn.preferred-height + 20px;
-                        sn := VerticalLayout {
-                            padding: 12px;
-                            spacing: 4px;
-                            Text {
-                                text: "SPEAKER NOTES";
-                                font-family: Theme.font-sans;
-                                font-size: 10px;
-                                font-weight: 700;
-                                letter-spacing: 0.9px;
-                                color: Candy.slide-orange;
-                            }
-                            Text {
-                                text: root.slide-notes;
-                                font-family: Theme.font-sans;
-                                font-size: 12.5px;
-                                color: Theme.ink;
-                                wrap: word-wrap;
-                            }
-                        }
+                // Thin vertical scrollbar rail
+                if root.view-mode == 0 && root.doc-content-h > reader-canvas.height: Rectangle {
+                    x: parent.width - 10px;
+                    y: 6px;
+                    width: 8px;
+                    height: parent.height - 12px;
+                    border-radius: 4px;
+                    background: vscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
+
+                    Rectangle {
+                        property <float> ratio: Math.clamp(reader-canvas.height / root.doc-content-h, 0.04, 1.0);
+                        property <length> max-scroll: Math.max(1px, root.doc-content-h - reader-canvas.height);
+                        property <float> frac: Math.clamp(-root.doc-content-y / max-scroll, 0.0, 1.0);
+                        width: vscroll-touch.has-hover ? 6px : 4px;
+                        x: parent.width - self.width - 1px;
+                        height: Math.max(28px, parent.height * ratio);
+                        y: (parent.height - self.height) * frac;
+                        border-radius: 3px;
+                        background: vscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
+                        animate width { duration: 120ms; }
+                        animate background { duration: 120ms; }
+                    }
+
+                    vscroll-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.scrollbar-jump(Math.clamp(self.mouse-y / parent.height, 0.0, 1.0)); }
+                    }
+                }
+
+                // Thin horizontal scrollbar rail
+                if root.view-mode == 1 && root.doc-content-w > reader-canvas.width: Rectangle {
+                    x: 6px;
+                    y: parent.height - 10px;
+                    width: parent.width - 12px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: hscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
+
+                    Rectangle {
+                        property <float> ratio: Math.clamp(reader-canvas.width / root.doc-content-w, 0.04, 1.0);
+                        property <length> max-scroll: Math.max(1px, root.doc-content-w - reader-canvas.width);
+                        property <float> frac: Math.clamp(-root.doc-content-x / max-scroll, 0.0, 1.0);
+                        height: hscroll-touch.has-hover ? 6px : 4px;
+                        y: parent.height - self.height - 1px;
+                        width: Math.max(28px, parent.width * ratio);
+                        x: (parent.width - self.width) * frac;
+                        border-radius: 3px;
+                        background: hscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
+                        animate height { duration: 120ms; }
+                        animate background { duration: 120ms; }
+                    }
+
+                    hscroll-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.scrollbar-jump(Math.clamp(self.mouse-x / parent.width, 0.0, 1.0)); }
                     }
                 }
             }
 
-            // Fullscreen Top Floating Pill (Kind badge + filename + Exit Fullscreen)
+            // ==================== 2A. FULLSCREEN TOP FILENAME + SHARE PILL ====================
             if root.is-fullscreen: Rectangle {
-                y: 14px;
+                y: 12px;
                 x: (parent.width - self.width) / 2;
-                height: 38px;
+                width: Math.min(fs-top-row.preferred-width, parent.width - 32px);
+                height: 40px;
                 border-radius: Theme.radius-pill;
-                background: Theme.reader-pill-bg;
+                background: Theme.dark ? #1B2133EB : #F7F9FDEB;
                 border-width: 1px;
-                border-color: Theme.reader-pill-rim;
-                drop-shadow-blur: 18px;
-                drop-shadow-color: #00000060;
-                drop-shadow-offset-y: 4px;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: Theme.dark ? #00000060 : #17203324;
+                drop-shadow-offset-y: 5px;
                 opacity: root.pill-visible ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: 220ms; easing: ease-out; }
+                animate opacity { duration: 200ms; easing: ease-out; }
 
-                top-pill-hover := TouchArea {
+                TouchArea {
                     enabled: root.pill-visible;
                     width: parent.width;
                     height: parent.height;
                     mouse-cursor: default;
                     changed has-hover => { center-canvas.top-hovered = self.has-hover; }
 
-                    HorizontalLayout {
+                    fs-top-row := HorizontalLayout {
+                        height: parent.height;
                         padding-left: 12px;
-                        padding-right: 6px;
+                        padding-right: 7px;
                         spacing: 8px;
                         alignment: center;
 
@@ -1011,20 +1090,34 @@ export component ViewerView inherits VerticalLayout {
                             font-family: Theme.font-sans;
                             font-size: 13px;
                             font-weight: 600;
-                            color: Theme.reader-pill-ink;
+                            color: Theme.ink;
+                            height: parent.height;
                             vertical-alignment: center;
                             overflow: elide;
-                            max-width: 480px;
+                            max-width: 420px;
                         }
 
-                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.share;
+                                icon-tint: Theme.ink-soft;
+                                clicked => { root.share-doc(); }
+                            }
+                        }
 
                         VerticalLayout {
                             alignment: center;
                             IconBtn {
                                 btn-size: 28px;
                                 icon: Icons.minimize;
-                                icon-tint: Theme.reader-pill-ink;
+                                icon-tint: Theme.ink-soft;
                                 clicked => { root.toggle-fullscreen(); }
                             }
                         }
@@ -1032,248 +1125,628 @@ export component ViewerView inherits VerticalLayout {
                 }
             }
 
-            // Compact auto-hiding floating dark glass bottom control pill (core viewer tools)
+            // ==================== 2B. CENTERED FLOATING EDITING PILL ====================
+            // Top of canvas in normal mode; bottom of canvas in F11 fullscreen mode.
             Rectangle {
-                y: parent.height - self.height - 14px - (root.doc-kind-id == 2 && root.slide-notes != "" ? 82px : 0px);
+                y: root.is-fullscreen ? (parent.height - self.height - 16px) : 12px;
                 x: (parent.width - self.width) / 2;
-                height: 38px;
+                width: float-pill-row.preferred-width;
+                height: 40px;
                 border-radius: Theme.radius-pill;
-                background: Theme.reader-pill-bg;
+                background: Theme.dark ? #1B2133EB : #F7F9FDEB;
                 border-width: 1px;
-                border-color: Theme.reader-pill-rim;
-                drop-shadow-blur: 18px;
-                drop-shadow-color: #00000060;
-                drop-shadow-offset-y: 4px;
-                opacity: root.pill-visible ? 1.0 : 0.0;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: Theme.dark ? #00000060 : #17203324;
+                drop-shadow-offset-y: 5px;
+                opacity: (!root.is-fullscreen || root.pill-visible) ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: 220ms; easing: ease-out; }
+                animate opacity { duration: 200ms; easing: ease-out; }
 
-                bottom-pill-hover := TouchArea {
-                    enabled: root.pill-visible;
+                pill-hover := TouchArea {
+                    enabled: !root.is-fullscreen || root.pill-visible;
                     width: parent.width;
                     height: parent.height;
                     mouse-cursor: default;
-                    changed has-hover => { center-canvas.bottom-hovered = self.has-hover; }
+                    changed has-hover => {
+                        if root.is-fullscreen {
+                            center-canvas.bottom-hovered = self.has-hover;
+                        } else {
+                            center-canvas.top-hovered = self.has-hover;
+                        }
+                    }
 
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        spacing: 2px;
+                    float-pill-row := HorizontalLayout {
+                        height: parent.height;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 3px;
                         alignment: center;
 
-                        // Undo / Redo
-                        if root.doc-kind-id == 0 || root.doc-kind-id == 1: HorizontalLayout {
-                            spacing: 1px;
-                            VerticalLayout {
-                                alignment: center;
-                                IconBtn {
-                                    btn-size: 28px;
-                                    icon: Icons.undo;
-                                    disabled: !root.can-undo;
-                                    icon-tint: Theme.reader-pill-ink;
-                                    clicked => { root.undo(); root.reveal-pill(); }
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                IconBtn {
-                                    btn-size: 28px;
-                                    icon: Icons.redo;
-                                    disabled: !root.can-redo;
-                                    icon-tint: Theme.reader-pill-ink;
-                                    clicked => { root.redo(); root.reveal-pill(); }
-                                }
-                            }
-                        }
-
-                        // PDF page actions
+                        // PDF selection & markup tools (Pencil & Text temporarily removed until upstream API audit)
                         if root.doc-kind-id == 0: HorizontalLayout {
-                            spacing: 1px;
+                            height: parent.height;
+                            spacing: 2px;
+                            alignment: center;
+
+                            // Select Text
                             VerticalLayout {
                                 alignment: center;
                                 IconBtn {
                                     btn-size: 28px;
-                                    icon: Icons.rotate-ccw;
-                                    icon-tint: Theme.reader-pill-ink;
-                                    clicked => { root.rotate-ccw(); root.reveal-pill(); }
+                                    icon: Icons.text-cursor;
+                                    active: root.reader-tool == 0;
+                                    clicked => {
+                                        root.reader-tool = 0;
+                                        root.text-editor-open = false;
+                                    }
+                                }
+                            }
+
+                            // Hand Pan
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.hand;
+                                    active: root.reader-tool == 1;
+                                    clicked => {
+                                        root.reader-tool = 1;
+                                        root.text-editor-open = false;
+                                        root.clear-text-selection();
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                            }
+
+                            // Highlight (soft pastel translucent) + swatch picker toggle
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.highlighter;
+                                    icon-tint: root.highlight-color-idx == 0 ? #C9AD2E
+                                        : (root.highlight-color-idx == 1 ? #38B068
+                                        : (root.highlight-color-idx == 2 ? #4B8FE2
+                                        : (root.highlight-color-idx == 3 ? #D46C9E : #DE8F45)));
+                                    clicked => {
+                                        root.open-menu = 0;
+                                        root.markup-selected-text("highlight");
+                                    }
                                 }
                             }
                             VerticalLayout {
                                 alignment: center;
-                                IconBtn {
-                                    btn-size: 28px;
-                                    icon: Icons.rotate-cw;
-                                    icon-tint: Theme.reader-pill-ink;
-                                    clicked => { root.rotate-cw(); root.reveal-pill(); }
+                                Rectangle {
+                                    width: 22px;
+                                    height: 26px;
+                                    border-radius: 6px;
+                                    background: root.open-menu == 1 ? Theme.glass-hover : (hlsw-t.has-hover ? Theme.glass-hover : transparent);
+                                    Rectangle {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 11px;
+                                        height: 11px;
+                                        border-radius: 5.5px;
+                                        background: root.highlight-color-idx == 0 ? #FFF066
+                                            : (root.highlight-color-idx == 1 ? #86EFAC
+                                            : (root.highlight-color-idx == 2 ? #93C5FD
+                                            : (root.highlight-color-idx == 3 ? #F9A8D4 : #FDBA74)));
+                                        border-width: 1px;
+                                        border-color: #00000028;
+                                    }
+                                    hlsw-t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.open-menu = root.open-menu == 1 ? 0 : 1;
+                                            root.search-open = false;
+                                            root.props-open = false;
+                                            root.text-editor-open = false;
+                                        }
+                                    }
                                 }
                             }
+
+                            // Underline
                             VerticalLayout {
                                 alignment: center;
                                 IconBtn {
                                     btn-size: 28px;
-                                    icon: Icons.copy;
-                                    icon-tint: Theme.reader-pill-ink;
-                                    clicked => { root.duplicate-page(); root.reveal-pill(); }
+                                    icon: Icons.underline;
+                                    clicked => {
+                                        root.open-menu = 0;
+                                        root.markup-selected-text("underline");
+                                    }
                                 }
                             }
+
+                            // Strikethrough
                             VerticalLayout {
                                 alignment: center;
                                 IconBtn {
                                     btn-size: 28px;
-                                    icon: Icons.trash;
-                                    danger: true;
-                                    disabled: root.page-count <= 1;
-                                    icon-tint: Candy.tomato;
-                                    clicked => { root.delete-page(); root.reveal-pill(); }
+                                    icon: Icons.strikethrough;
+                                    clicked => {
+                                        root.open-menu = 0;
+                                        root.markup-selected-text("strikeout");
+                                    }
                                 }
                             }
                         }
 
-                        // Save
-                        if root.doc-kind-id != 2: VerticalLayout {
+                        // Undo / Redo (PDF & Word)
+                        if root.doc-kind-id == 0 || root.doc-kind-id == 1: HorizontalLayout {
+                            height: parent.height;
+                            spacing: 2px;
                             alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.save;
-                                active: root.doc-dirty;
-                                icon-tint: root.doc-dirty ? Candy.sky : Candy.mint;
-                                clicked => { root.save(); root.reveal-pill(); }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn { btn-size: 28px; icon: Icons.undo; disabled: !root.can-undo; clicked => { root.undo(); } }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn { btn-size: 28px; icon: Icons.redo; disabled: !root.can-redo; clicked => { root.redo(); } }
                             }
                         }
 
-                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                        }
 
-                        // Layout & Dark Canvas toggles
+                        // Page Navigation (< 1 / N >)
                         VerticalLayout {
                             alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.view-vertical;
-                                active: root.view-mode == 0;
-                                icon-tint: root.view-mode == 0 ? Candy.sky : Theme.reader-pill-ink-soft;
-                                clicked => { root.set-view-mode(0); root.reveal-pill(); }
+                            IconBtn { btn-size: 26px; icon: Icons.chevron-left; disabled: root.current-page <= 0; clicked => { root.prev-page(); } }
+                        }
+                        Text {
+                            text: root.page-count > 0 ? ((root.current-page + 1) + " / " + root.page-count) : "0 / 0";
+                            font-family: Theme.font-mono;
+                            font-size: 11.2px;
+                            color: Theme.ink;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            min-width: 52px;
+                            horizontal-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn { btn-size: 26px; icon: Icons.chevron-right; disabled: root.current-page + 1 >= root.page-count; clicked => { root.next-page(); } }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                        }
+
+                        // Zoom Controls (- 100% +)
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn { btn-size: 26px; icon: Icons.zoom-out; clicked => { root.zoom-out(); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 44px;
+                                height: 24px;
+                                border-radius: 7px;
+                                background: zt.has-hover ? Theme.glass-hover : transparent;
+                                Text {
+                                    text: root.zoom-pct + "%";
+                                    font-family: Theme.font-mono;
+                                    font-size: 10.8px;
+                                    color: Theme.ink;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                zt := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.zoom-reset(); }
+                                }
                             }
                         }
                         VerticalLayout {
                             alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.view-horizontal;
-                                active: root.view-mode == 1;
-                                icon-tint: root.view-mode == 1 ? Candy.sky : Theme.reader-pill-ink-soft;
-                                clicked => { root.set-view-mode(1); root.reveal-pill(); }
-                            }
+                            IconBtn { btn-size: 26px; icon: Icons.zoom-in; clicked => { root.zoom-in(); } }
                         }
+
                         VerticalLayout {
                             alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.contrast;
-                                active: root.reader-dark-canvas;
-                                icon-tint: root.reader-dark-canvas ? Candy.sky : Theme.reader-pill-ink-soft;
-                                clicked => { root.toggle-dark-canvas(); root.reveal-pill(); }
-                            }
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
                         }
+
+                        // Search trigger (`Ctrl+F`)
                         VerticalLayout {
                             alignment: center;
                             IconBtn {
                                 btn-size: 28px;
                                 icon: Icons.search;
-                                active: !root.is-fullscreen && root.left-panel-open && root.left-tab == 2;
-                                icon-tint: Theme.reader-pill-ink;
-                                clicked => { root.open-find(); }
+                                active: root.search-open;
+                                clicked => {
+                                    root.search-open = !root.search-open;
+                                    root.open-menu = 0;
+                                    root.props-open = false;
+                                    root.text-editor-open = false;
+                                }
                             }
                         }
+                    }
+                }
+            }
 
-                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+            // ---- Click-outside scrim when a dropdown is open ----
+            if root.open-menu != 0: TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { root.open-menu = 0; }
+            }
 
-                        // Page navigation
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.chevron-left;
-                                disabled: root.current-page <= 0;
-                                icon-tint: Theme.reader-pill-ink;
-                                clicked => { root.prev-page(); root.reveal-pill(); }
-                            }
-                        }
+            // ---- POPOVER 1: Soft Pastel Highlight Swatches (opens above bottom pill in fullscreen) ----
+            if root.open-menu == 1 && root.doc-kind-id == 0: Rectangle {
+                x: Math.max(12px, (parent.width - self.width) / 2 - 110px);
+                y: root.is-fullscreen ? (parent.height - 102px) : 58px;
+                width: 174px;
+                height: 38px;
+                border-radius: 19px;
+                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000038;
+                drop-shadow-offset-y: 5px;
 
+                TouchArea { width: 100%; height: 100%; }
+
+                HorizontalLayout {
+                    width: parent.width;
+                    height: parent.height;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    alignment: center;
+
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FFF066; selected: root.highlight-color-idx == 0; clicked => { root.highlight-color-idx = 0; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #86EFAC; selected: root.highlight-color-idx == 1; clicked => { root.highlight-color-idx = 1; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #93C5FD; selected: root.highlight-color-idx == 2; clicked => { root.highlight-color-idx = 2; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #F9A8D4; selected: root.highlight-color-idx == 3; clicked => { root.highlight-color-idx = 3; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FDBA74; selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                }
+            }
+
+            // ---- DROPDOWN 2: Pages Menu (strictly content-fitted height!) ----
+            if root.open-menu == 2 && root.doc-kind-id == 0: Rectangle {
+                x: Math.max(12px, parent.width - self.width - 210px);
+                y: 6px;
+                width: 196px;
+                height: pages-menu-col.preferred-height;
+                border-radius: 13px;
+                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 22px;
+                drop-shadow-color: #00000040;
+                drop-shadow-offset-y: 8px;
+                clip: true;
+
+                TouchArea { width: 100%; height: 100%; }
+
+                pages-menu-col := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    padding: 6px;
+                    spacing: 2px;
+                    DropdownRow { icon: Icons.rotate-ccw; label: "Rotate 90° Left"; clicked => { root.open-menu = 0; root.rotate-ccw(); } }
+                    DropdownRow { icon: Icons.rotate-cw; label: "Rotate 90° Right"; clicked => { root.open-menu = 0; root.rotate-cw(); } }
+                    DropdownRow { icon: Icons.copy; label: "Duplicate Page"; clicked => { root.open-menu = 0; root.duplicate-page(); } }
+                    DropdownRow { icon: Icons.plus; label: "Add Blank Page"; clicked => { root.open-menu = 0; root.insert-blank-page(); } }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    DropdownRow { icon: Icons.layers; label: "Organize Pages..."; badge: root.page-count + "p"; clicked => { root.open-menu = 0; root.open-page-manager(); } }
+                    DropdownRow { icon: Icons.merge; icon-tint: Candy.sky; label: "Merge PDF..."; clicked => { root.open-menu = 0; root.open-merge-pdfs(); } }
+                }
+            }
+
+            // ---- Compact Freehand Draw Bar (visible while Pencil tool is active) ----
+            if root.doc-kind-id == 0 && root.reader-tool == 2 && !root.search-open: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 58px;
+                width: ink-bar-row.preferred-width;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.dark ? #1B2133F5 : #FFFFFFFA;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: #00000038;
+                drop-shadow-offset-y: 5px;
+
+                TouchArea { width: 100%; height: 100%; }
+
+                ink-bar-row := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    SwatchDot { swatch-color: #172033; selected: root.ink-color-idx == 0; clicked => { root.ink-color-idx = 0; } }
+                    SwatchDot { swatch-color: #2563EB; selected: root.ink-color-idx == 1; clicked => { root.ink-color-idx = 1; } }
+                    SwatchDot { swatch-color: #DC2626; selected: root.ink-color-idx == 2; clicked => { root.ink-color-idx = 2; } }
+                    SwatchDot { swatch-color: #059669; selected: root.ink-color-idx == 3; clicked => { root.ink-color-idx = 3; } }
+                    SwatchDot { swatch-color: #D97706; selected: root.ink-color-idx == 4; clicked => { root.ink-color-idx = 4; } }
+
+                    Rectangle { width: 1px; height: 16px; background: Theme.line; y: 10px; }
+
+                    for sz[idx] in ["S", "M", "L"]: Rectangle {
+                        width: 24px;
+                        height: 22px;
+                        y: 7px;
+                        border-radius: 6px;
+                        background: root.ink-width-idx == idx ? Theme.pill-active-bg : transparent;
+                        border-width: root.ink-width-idx == idx ? 1px : 0px;
+                        border-color: Theme.pill-active-border;
                         Text {
-                            text: root.page-count > 0 ? ((root.current-page + 1) + " / " + root.page-count) : "0 / 0";
-                            font-family: Theme.font-mono;
-                            font-size: 11.5px;
-                            color: Theme.reader-pill-ink;
-                            vertical-alignment: center;
-                            width: 62px;
+                            text: sz;
+                            font-family: Theme.font-sans;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: root.ink-width-idx == idx ? Theme.pill-active-ink : Theme.ink-soft;
                             horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.ink-width-idx = idx; } }
+                    }
 
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.chevron-right;
-                                disabled: root.current-page + 1 >= root.page-count;
-                                icon-tint: Theme.reader-pill-ink;
-                                clicked => { root.next-page(); root.reveal-pill(); }
+                    Rectangle { width: 1px; height: 16px; background: Theme.line; y: 10px; }
+                    IconBtn { btn-size: 24px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.reader-tool = 0; } }
+                }
+            }
+
+            // ---- Floating Browser-Style Search Popover (`Ctrl+F`) ----
+            if root.search-open: Rectangle {
+                x: Math.max(12px, (parent.width - self.width) / 2);
+                y: root.is-fullscreen ? (parent.height - 108px) : 58px;
+                width: Math.min(396px, parent.width - 28px);
+                height: 42px;
+                border-radius: 13px;
+                background: Theme.dark ? #1B2133F5 : #FFFFFFFA;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 22px;
+                drop-shadow-color: #00000040;
+                drop-shadow-offset-y: 6px;
+
+                TouchArea { width: 100%; height: 100%; }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 4px;
+
+                    VerticalLayout { alignment: center; Icon { data: Icons.search; icon-size: 14px; tint: Theme.ink-faint; } }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 100%;
+                        clip: true;
+                        TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { float-find-in.focus(); } }
+                        if root.search-query == "": Text {
+                            x: 4px; width: parent.width - 8px; height: parent.height;
+                            text: "Find in document...";
+                            font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink-faint;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        float-find-in := TextInput {
+                            x: 4px; width: parent.width - 8px; height: parent.height;
+                            text <=> root.search-query;
+                            font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink;
+                            vertical-alignment: center;
+                            init => { self.focus(); }
+                            edited => { if root.search-query == "" { root.run-search(""); } }
+                            accepted => {
+                                if root.search-hits.length > 0 && root.search-query != "" {
+                                    root.next-search-hit();
+                                } else {
+                                    root.run-search(root.search-query);
+                                }
                             }
                         }
+                    }
 
-                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+                    Text {
+                        text: root.search-hits.length > 0 ? ((root.active-hit-idx + 1) + "/" + root.search-hits.length) : (root.search-query != "" ? "0" : "");
+                        font-family: Theme.font-mono; font-size: 11px; color: Theme.ink-faint;
+                        vertical-alignment: center; min-width: 28px; horizontal-alignment: right;
+                    }
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-left; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.prev-search-hit(); } } }
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-right; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.next-search-hit(); } } }
+                    if root.doc-kind-id == 0: VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; disabled: root.search-hits.length == 0; icon-tint: root.search-hits.length > 0 ? Candy.tangerine : Theme.ink-faint; clicked => { root.highlight-active-hit(); } } }
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.search-open = false; } } }
+                }
+            }
 
-                        // Zoom controls
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.zoom-out;
-                                icon-tint: Theme.reader-pill-ink;
-                                clicked => { root.zoom-out(); root.reveal-pill(); }
-                            }
-                        }
+            // ---- Floating Insert / Edit Text Popover (PDF, strictly content-fitted!) ----
+            if root.text-editor-open && root.doc-kind-id == 0: Rectangle {
+                x: Math.max(12px, (parent.width - self.width) / 2);
+                y: 58px;
+                width: Math.min(340px, parent.width - 28px);
+                height: Math.min(text-ed-col.preferred-height, parent.height - 76px);
+                border-radius: 15px;
+                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000048;
+                drop-shadow-offset-y: 8px;
+                clip: true;
 
-                        Rectangle {
-                            width: 48px;
-                            height: 26px;
-                            y: 6px;
-                            border-radius: 13px;
-                            background: zt.has-hover ? #FFFFFF1F : transparent;
+                TouchArea { width: 100%; height: 100%; }
+
+                Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.width;
+                    content-height: text-ed-col.preferred-height;
+
+                    text-ed-col := VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        padding: 13px;
+                        spacing: 9px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
                             Text {
-                                text: root.zoom-pct + "%";
+                                text: root.pdf-text-edit-index > 0 ? "EDIT TEXT" : "INSERT TEXT";
+                                font-family: Theme.font-sans;
+                                font-size: 10px;
+                                font-weight: 700;
+                                letter-spacing: 1.0px;
+                                color: Theme.ink-faint;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if root.pdf-text-place-label != "": Text {
+                                text: root.pdf-text-place-label;
                                 font-family: Theme.font-mono;
-                                font-size: 11px;
-                                color: Theme.reader-pill-ink;
-                                horizontal-alignment: center;
+                                font-size: 10px;
+                                color: Candy.sky;
                                 vertical-alignment: center;
                             }
-                            zt := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.zoom-reset(); root.reveal-pill(); }
+                            IconBtn {
+                                btn-size: 22px;
+                                icon: Icons.x;
+                                icon-tint: Theme.ink-soft;
+                                clicked => {
+                                    root.text-editor-open = false;
+                                    root.reader-tool = 0;
+                                }
                             }
                         }
 
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.zoom-in;
-                                icon-tint: Theme.reader-pill-ink;
-                                clicked => { root.zoom-in(); root.reveal-pill(); }
+                        // Text input box
+                        Rectangle {
+                            height: 60px;
+                            border-radius: 9px;
+                            background: Theme.input-bg;
+                            border-width: ptxt-in.has-focus ? 1.5px : 1px;
+                            border-color: ptxt-in.has-focus ? Candy.sky : Theme.rim;
+                            clip: true;
+                            TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { ptxt-in.focus(); } }
+                            if root.pdf-text-input == "": Text {
+                                x: 9px; y: 7px; width: parent.width - 18px;
+                                text: "Type text (or click page to position)...";
+                                font-family: Theme.font-sans; font-size: 11.8px; color: Theme.ink-faint;
+                            }
+                            ptxt-in := TextInput {
+                                x: 9px; y: 7px; width: parent.width - 18px; height: parent.height - 14px;
+                                text <=> root.pdf-text-input;
+                                font-family: Theme.font-sans; font-size: 12px; color: Theme.ink;
+                                wrap: word-wrap; single-line: false;
                             }
                         }
 
-                        Rectangle { width: 1px; height: 18px; background: #FFFFFF22; y: 10px; }
+                        // Font size, Bold, Italic
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                height: 28px;
+                                border-radius: 8px;
+                                background: Theme.input-bg;
+                                border-width: 1px;
+                                border-color: Theme.rim;
+                                HorizontalLayout {
+                                    padding-left: 4px; padding-right: 4px; spacing: 4px; alignment: center;
+                                    IconBtn { btn-size: 20px; icon: Icons.chevron-left; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-size = Math.max(8, root.pdf-text-size - 1); } }
+                                    Text { text: root.pdf-text-size + "pt"; font-family: Theme.font-mono; font-size: 11px; color: Theme.ink; min-width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                                    IconBtn { btn-size: 20px; icon: Icons.chevron-right; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-size = Math.min(72, root.pdf-text-size + 1); } }
+                                }
+                            }
+                            Rectangle {
+                                width: 28px; height: 28px; border-radius: 7px;
+                                background: root.pdf-text-bold ? Theme.pill-active-bg : Theme.input-bg;
+                                border-width: 1px;
+                                border-color: root.pdf-text-bold ? Theme.pill-active-border : Theme.rim;
+                                Icon { data: Icons.bold; icon-size: 13px; tint: root.pdf-text-bold ? Theme.pill-active-ink : Theme.ink; x: 7.5px; y: 7.5px; }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.pdf-text-bold = !root.pdf-text-bold; } }
+                            }
+                            Rectangle {
+                                width: 28px; height: 28px; border-radius: 7px;
+                                background: root.pdf-text-italic ? Theme.pill-active-bg : Theme.input-bg;
+                                border-width: 1px;
+                                border-color: root.pdf-text-italic ? Theme.pill-active-border : Theme.rim;
+                                Icon { data: Icons.italic; icon-size: 13px; tint: root.pdf-text-italic ? Theme.pill-active-ink : Theme.ink; x: 7.5px; y: 7.5px; }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.pdf-text-italic = !root.pdf-text-italic; } }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
 
-                        // Fullscreen toggle
-                        VerticalLayout {
+                        // Color swatches + Apply / Cancel
+                        HorizontalLayout {
+                            spacing: 6px;
                             alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: root.is-fullscreen ? Icons.minimize : Icons.maximize;
-                                active: root.is-fullscreen;
-                                icon-tint: root.is-fullscreen ? Candy.sky : Theme.reader-pill-ink;
-                                clicked => { root.toggle-fullscreen(); root.reveal-pill(); }
+                            SwatchDot { swatch-color: #172033; selected: root.pdf-text-color-idx == 0; clicked => { root.pdf-text-color-idx = 0; } }
+                            SwatchDot { swatch-color: #2563EB; selected: root.pdf-text-color-idx == 1; clicked => { root.pdf-text-color-idx = 1; } }
+                            SwatchDot { swatch-color: #DC2626; selected: root.pdf-text-color-idx == 2; clicked => { root.pdf-text-color-idx = 2; } }
+                            SwatchDot { swatch-color: #059669; selected: root.pdf-text-color-idx == 3; clicked => { root.pdf-text-color-idx = 3; } }
+                            SwatchDot { swatch-color: #D97706; selected: root.pdf-text-color-idx == 4; clicked => { root.pdf-text-color-idx = 4; } }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.pdf-text-edit-index > 0: CandyPill {
+                                pill-height: 27px; label: "Cancel"; filled: false;
+                                clicked => { root.pdf-text-cancel-edit(); }
+                            }
+                            CandyPill {
+                                pill-height: 27px;
+                                label: root.pdf-text-edit-index > 0 ? "Update" : "Add";
+                                tint: Candy.sky;
+                                clicked => { root.pdf-text-apply(); }
+                            }
+                        }
+
+                        // Existing added text boxes on this page
+                        if root.added-text-items.length > 0: VerticalLayout {
+                            spacing: 4px;
+                            Rectangle { height: 1px; background: Theme.line; }
+                            Text {
+                                text: "ON THIS PAGE (" + root.added-text-items.length + ")";
+                                font-family: Theme.font-sans; font-size: 9.5px; font-weight: 700; letter-spacing: 0.9px; color: Theme.ink-faint;
+                            }
+                            for it in root.added-text-items: Rectangle {
+                                height: 30px;
+                                border-radius: 7px;
+                                background: it.index == root.pdf-text-edit-index
+                                    ? Theme.pill-active-bg
+                                    : (ait.has-hover ? Theme.glass-hover : Theme.input-bg);
+                                border-width: 1px;
+                                border-color: it.index == root.pdf-text-edit-index ? Theme.pill-active-border : Theme.rim;
+                                ait := TouchArea {
+                                    width: 100%; height: 100%;
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 4px; spacing: 4px;
+                                        Text {
+                                            text: it.text;
+                                            font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink;
+                                            vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            IconBtn { btn-size: 22px; icon: Icons.edit; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-edit-item(it.page, it.index); } }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            IconBtn { btn-size: 22px; icon: Icons.trash; danger: true; icon-tint: Candy.tomato; clicked => { root.pdf-text-delete-item(it.page, it.index); } }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1281,12 +1754,12 @@ export component ViewerView inherits VerticalLayout {
             }
         }
 
-        // Center Canvas: Excel Spreadsheet Grid (XLSX/XLSB/XLS/ODS/CSV)
+        // ---- Excel / CSV Virtualized Spreadsheet Grid ----
         if root.doc-kind-id == 3: VerticalLayout {
-            horizontal-stretch: 1;
+            width: parent.width;
+            height: parent.height;
             spacing: 0px;
 
-            // Formula bar
             Rectangle {
                 height: 44px;
                 background: Theme.glass-strong;
@@ -1298,163 +1771,79 @@ export component ViewerView inherits VerticalLayout {
                     spacing: 8px;
 
                     Rectangle {
-                        width: 54px;
-                        height: 28px;
-                        y: 8px;
-                        border-radius: 6px;
+                        width: 54px; height: 28px; y: 8px; border-radius: 6px;
                         background: Candy.sheet-green.with-alpha(0.16);
-                        Text {
-                            text: root.selected-cell-ref;
-                            font-family: Theme.font-mono;
-                            font-size: 12px;
-                            font-weight: 700;
-                            color: Candy.sheet-green;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
+                        Text { text: root.selected-cell-ref; font-family: Theme.font-mono; font-size: 12px; font-weight: 700; color: Candy.sheet-green; horizontal-alignment: center; vertical-alignment: center; }
                     }
 
-                    Text {
-                        text: "fx";
-                        font-family: Theme.font-serif;
-                        font-italic: true;
-                        font-size: 15px;
-                        color: Theme.ink-soft;
-                        vertical-alignment: center;
-                    }
+                    Text { text: "fx"; font-family: Theme.font-serif; font-italic: true; font-size: 15px; color: Theme.ink-soft; vertical-alignment: center; }
 
                     Rectangle {
-                        horizontal-stretch: 1;
-                        height: 30px;
-                        y: 7px;
-                        border-radius: 8px;
+                        horizontal-stretch: 1; height: 30px; y: 7px; border-radius: 8px;
                         background: Theme.input-bg;
                         border-width: formula-in.has-focus ? 1.5px : 1px;
                         border-color: formula-in.has-focus ? Candy.sheet-green.with-alpha(0.7) : Theme.rim;
-
-                        TouchArea {
-                            width: 100%;
-                            height: 100%;
-                            mouse-cursor: MouseCursor.text;
-                            clicked => { formula-in.focus(); }
-                        }
-
+                        TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { formula-in.focus(); } }
                         formula-in := TextInput {
-                            x: 10px;
-                            width: parent.width - 20px;
-                            height: parent.height;
-                            text <=> root.formula-text;
-                            font-family: Theme.font-mono;
-                            font-size: 12.5px;
-                            color: Theme.ink;
-                            vertical-alignment: center;
-                            accepted => { root.commit-cell(root.formula-text); }
+                            x: 10px; width: parent.width - 20px; height: parent.height;
+                            text <=> root.formula-text; font-family: Theme.font-mono; font-size: 12.5px; color: Theme.ink;
+                            vertical-alignment: center; accepted => { root.commit-cell(root.formula-text); }
                         }
                     }
 
                     VerticalLayout {
                         alignment: center;
-                        CandyPill {
-                            pill-height: 28px;
-                            label: "Set";
-                            tint: Candy.sheet-green;
-                            clicked => { root.commit-cell(root.formula-text); }
-                        }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        CandyPill {
-                            pill-height: 28px;
-                            label: "Export PDF";
-                            filled: false;
-                            clicked => { root.export-pdf(); }
-                        }
+                        CandyPill { pill-height: 28px; label: "Set"; tint: Candy.sheet-green; clicked => { root.commit-cell(root.formula-text); } }
                     }
                 }
             }
 
-            // Grid viewport
             Rectangle {
                 vertical-stretch: 1;
                 background: Theme.dark ? #111328 : #FFFFFF;
                 clip: true;
 
+                property <length> grid-total-w: 48px + root.grid-cols.length * 116px;
+
                 Flickable {
-                    content-width: grid-body.preferred-width + 24px;
-                    content-height: grid-body.preferred-height + 24px;
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: Math.max(self.width, parent.grid-total-w);
+                    content-height: self.height;
 
-                    grid-body := VerticalLayout {
-                        spacing: 0px;
+                    Rectangle {
+                        x: 0px; y: 0px;
+                        width: Math.max(parent.width, 48px + root.grid-cols.length * 116px);
+                        height: parent.height;
 
-                        // Column headers
                         HorizontalLayout {
-                            height: 26px;
-                            Rectangle {
-                                width: 46px;
-                                background: Theme.frost;
-                                border-width: 0.5px;
-                                border-color: Theme.line;
-                            }
+                            x: 0px; y: 0px; width: parent.width; height: 28px; spacing: 0px;
+                            Rectangle { width: 48px; background: Theme.frost; border-width: 0.5px; border-color: Theme.line; }
                             for col in root.grid-cols: Rectangle {
-                                width: 112px;
+                                width: 116px;
                                 background: col.index == root.selected-col ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
-                                border-width: 0.5px;
-                                border-color: Theme.line;
-                                Text {
-                                    text: col.label;
-                                    font-family: Theme.font-sans;
-                                    font-size: 11px;
-                                    font-weight: 700;
-                                    color: col.index == root.selected-col ? Candy.sheet-green : Theme.ink-soft;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
+                                border-width: 0.5px; border-color: Theme.line;
+                                Text { text: col.label; font-family: Theme.font-sans; font-size: 11px; font-weight: 700; color: col.index == root.selected-col ? Candy.sheet-green : Theme.ink-soft; horizontal-alignment: center; vertical-alignment: center; }
                             }
                         }
 
-                        // Rows
-                        for grow in root.grid-rows: HorizontalLayout {
-                            height: 28px;
-
-                            Rectangle {
-                                width: 46px;
-                                background: grow.row-index == root.selected-row ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
-                                border-width: 0.5px;
-                                border-color: Theme.line;
-                                Text {
-                                    text: grow.label;
-                                    font-family: Theme.font-mono;
-                                    font-size: 11px;
-                                    color: grow.row-index == root.selected-row ? Candy.sheet-green : Theme.ink-soft;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                        ListView {
+                            x: 0px; y: 28px; width: parent.width; height: parent.height - 28px;
+                            for grow in root.grid-rows: HorizontalLayout {
+                                height: 28px; spacing: 0px;
+                                Rectangle {
+                                    width: 48px;
+                                    background: grow.row-index == root.selected-row ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
+                                    border-width: 0.5px; border-color: Theme.line;
+                                    Text { text: grow.label; font-family: Theme.font-mono; font-size: 11px; color: grow.row-index == root.selected-row ? Candy.sheet-green : Theme.ink-soft; horizontal-alignment: center; vertical-alignment: center; }
                                 }
-                            }
-
-                            for cell in grow.cells: Rectangle {
-                                width: 112px;
-                                background: (cell.row == root.selected-row && cell.col == root.selected-col)
-                                    ? Candy.sheet-green.with-alpha(0.16)
-                                    : transparent;
-                                border-width: (cell.row == root.selected-row && cell.col == root.selected-col) ? 1.5px : 0.5px;
-                                border-color: (cell.row == root.selected-row && cell.col == root.selected-col) ? Candy.sheet-green : Theme.line;
-
-                                Text {
-                                    x: 6px;
-                                    width: parent.width - 12px;
-                                    height: parent.height;
-                                    text: cell.text;
-                                    font-family: Theme.font-sans;
-                                    font-size: 12px;
-                                    font-weight: cell.bold ? 700 : 400;
-                                    color: Theme.ink;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-
-                                TouchArea {
-                                    clicked => { root.select-cell(cell.row, cell.col); }
+                                for cell in grow.cells: Rectangle {
+                                    width: 116px;
+                                    background: (cell.row == root.selected-row && cell.col == root.selected-col) ? Candy.sheet-green.with-alpha(0.16) : transparent;
+                                    border-width: (cell.row == root.selected-row && cell.col == root.selected-col) ? 1.5px : 0.5px;
+                                    border-color: (cell.row == root.selected-row && cell.col == root.selected-col) ? Candy.sheet-green : Theme.line;
+                                    Text { x: 6px; width: parent.width - 12px; height: parent.height; text: cell.text; font-family: Theme.font-sans; font-size: 12px; font-weight: cell.bold ? 700 : 400; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                                    TouchArea { clicked => { root.select-cell(cell.row, cell.col); } }
                                 }
                             }
                         }
@@ -1462,112 +1851,68 @@ export component ViewerView inherits VerticalLayout {
                 }
             }
 
-            // Sheet tabs bar
             Rectangle {
                 height: 36px;
                 background: Theme.frost;
                 Rectangle { height: 1px; width: parent.width; background: Theme.line; }
-
                 HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 6px;
-                    alignment: start;
-
-                    for st in root.sheet-tabs: DeskChip {
-                        label: st.name;
-                        selected: st.index == root.active-sheet;
-                        clicked => { root.select-sheet(st.index); }
-                    }
+                    padding-left: 10px; padding-right: 10px; spacing: 6px; alignment: start;
+                    for st in root.sheet-tabs: DeskChip { label: st.name; selected: st.index == root.active-sheet; clicked => { root.select-sheet(st.index); } }
                 }
             }
         }
 
-        // Right collapsible Inspector panel (Metadata, Export, Extracted Page Text)
-        if root.right-panel-open && !root.is-fullscreen: Rectangle {
-            width: 280px;
-            background: Theme.frost;
+        // ==================== READ-ONLY DOCUMENT PROPERTIES POPOVER (`i` beside filename) ====================
+        if root.props-open: Rectangle {
+            x: 16px;
+            y: 8px;
+            width: Math.min(320px, parent.width - 32px);
+            height: props-col.preferred-height;
+            border-radius: 15px;
+            background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+            border-width: 1px;
+            border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000048;
+            drop-shadow-offset-y: 8px;
+            clip: true;
 
-            Rectangle {
-                x: 0;
-                width: 1px;
-                height: parent.height;
-                background: Theme.line;
-            }
+            TouchArea { width: 100%; height: 100%; }
 
-            Flickable {
-                content-height: insp.preferred-height + 24px;
-                insp := VerticalLayout {
-                    width: parent.width;
-                    padding: 16px;
-                    spacing: 14px;
+            props-col := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                padding: 14px;
+                spacing: 8px;
 
+                HorizontalLayout {
                     Text {
-                        text: "DOCUMENT INFO";
+                        text: "DOCUMENT PROPERTIES";
                         font-family: Theme.font-sans;
-                        font-size: 10.5px;
+                        font-size: 10px;
                         font-weight: 700;
-                        letter-spacing: 1.1px;
+                        letter-spacing: 1.0px;
                         color: Theme.ink-faint;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
                     }
+                    IconBtn { btn-size: 22px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.props-open = false; } }
+                }
 
-                    VerticalLayout {
-                        spacing: 6px;
-                        if root.doc-title != "": Text { text: "Title: " + root.doc-title; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
-                        if root.doc-author != "": Text { text: "Author: " + root.doc-author; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
-                        Text { text: "Pages: " + root.page-count; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
-                        if root.doc-size != "": Text { text: "Size: " + root.doc-size; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
-                        if root.doc-version != "": Text { text: "PDF Version: " + root.doc-version; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
-                        Text { text: root.doc-encrypted ? "Protected: Yes" : "Protected: No"; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; }
-                    }
+                Rectangle { height: 1px; background: Theme.line; }
 
-                    Rectangle { height: 1px; background: Theme.line; }
-
-                    Text {
-                        text: "EXPORT";
-                        font-family: Theme.font-sans;
-                        font-size: 10.5px;
-                        font-weight: 700;
-                        letter-spacing: 1.1px;
-                        color: Theme.ink-faint;
-                    }
-
-                    VerticalLayout {
-                        spacing: 6px;
-                        CandyPill { pill-height: 32px; label: "Save As..."; icon: Icons.save; filled: false; clicked => { root.save-as(); } }
-                        if root.doc-kind-id == 0: CandyPill { pill-height: 32px; label: "Highlights → Markdown"; icon: Icons.highlighter; filled: false; clicked => { root.export-highlights-md(); } }
-                        if root.doc-kind-id == 0: CandyPill { pill-height: 32px; label: "Extract Text (.txt)"; icon: Icons.file-text; filled: false; clicked => { root.export-text(); } }
-                        if root.doc-kind-id != 0: CandyPill { pill-height: 32px; label: "Export as PDF"; icon: Icons.download; filled: false; clicked => { root.export-pdf(); } }
-                    }
-
-                    if root.doc-kind-id != 3: VerticalLayout {
-                        spacing: 6px;
-                        Rectangle { height: 1px; background: Theme.line; }
-                        Text {
-                            text: "PAGE TEXT";
-                            font-family: Theme.font-sans;
-                            font-size: 10.5px;
-                            font-weight: 700;
-                            letter-spacing: 1.1px;
-                            color: Theme.ink-faint;
-                        }
-                        Rectangle {
-                            border-radius: 10px;
-                            background: Theme.input-bg;
-                            border-width: 1px;
-                            border-color: Theme.rim;
-                            VerticalLayout {
-                                padding: 10px;
-                                Text {
-                                    text: root.page-text != "" ? root.page-text : "(No selectable text on this page)";
-                                    font-family: Theme.font-mono;
-                                    font-size: 11px;
-                                    color: Theme.ink-soft;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                    }
+                VerticalLayout {
+                    spacing: 5px;
+                    Text { text: root.doc-name; font-family: Theme.font-sans; font-size: 12.8px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                    if root.doc-author != "": Text { text: "Author: " + root.doc-author; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; wrap: word-wrap; }
+                    if root.doc-kind-id != 3: Text { text: "Format: " + root.doc-kind + (root.doc-version != "" ? (" · PDF " + root.doc-version) : ""); font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id != 3: Text { text: "Pages: " + root.page-count; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id != 3 && root.doc-page-size != "": Text { text: "Page Size: " + root.doc-page-size; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id == 3: Text { text: "Format: " + root.doc-kind + " · " + root.sheet-tabs.length + " sheet(s)"; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id == 3: Text { text: "Dimensions: " + root.sheet-row-count + " rows × " + root.sheet-col-count + " cols"; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-size != "": Text { text: "Size: " + root.doc-size + (root.doc-encrypted ? " · Protected" : ""); font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-path != "": Text { text: "Path: " + root.doc-path; font-family: Theme.font-mono; font-size: 10.2px; color: Theme.ink-faint; wrap: word-wrap; }
                 }
             }
         }

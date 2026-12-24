@@ -206,6 +206,7 @@ struct CachedPage {
 #[derive(Default)]
 pub struct PageCache {
     entries: HashMap<(u64, u32, i32), CachedPage>,
+    stale_keys: HashSet<(u64, u32, i32)>,
     in_flight: HashSet<(u64, u32, i32)>,
     page_texts: HashMap<(u64, u32), String>,
     slide_notes: HashMap<(u64, u32), String>,
@@ -239,6 +240,7 @@ impl PageCache {
                 last_used: self.tick,
             },
         );
+        self.stale_keys.remove(&key);
         self.page_texts.insert((doc_id, page), page_text);
         if !slide_notes.is_empty() {
             self.slide_notes.insert((doc_id, page), slide_notes);
@@ -247,7 +249,20 @@ impl PageCache {
     }
 
     pub fn has_exact(&self, doc_id: u64, page: u32, bucket: i32) -> bool {
-        self.entries.contains_key(&(doc_id, page, bucket))
+        let key = (doc_id, page, bucket);
+        self.entries.contains_key(&key) && !self.stale_keys.contains(&key)
+    }
+
+    /// Mark cached renders for `doc_id` (optionally limited to one page) as stale so they
+    /// re-render in the background while keeping the existing bitmap visible (zero flicker).
+    pub fn invalidate_keep_stale(&mut self, doc_id: u64, only_page: Option<u32>) {
+        for &key in self.entries.keys() {
+            if key.0 == doc_id && only_page.is_none_or(|p| p == key.1) {
+                self.stale_keys.insert(key);
+            }
+        }
+        self.in_flight
+            .retain(|&(d, p, _)| !(d == doc_id && only_page.is_none_or(|target| target == p)));
     }
 
     /// Return the exact rendered page for `target_bucket`, or the closest cached bucket
@@ -298,6 +313,7 @@ impl PageCache {
             }
         });
         self.total_bytes = self.total_bytes.saturating_sub(removed);
+        self.stale_keys.retain(|&(d, _, _)| d != doc_id);
         self.in_flight.retain(|&(d, _, _)| d != doc_id);
         self.page_texts.retain(|&(d, _), _| d != doc_id);
         self.slide_notes.retain(|&(d, _), _| d != doc_id);

@@ -10,6 +10,93 @@ export struct WorkspaceRow {
     path: string,
 }
 
+export struct OpenDocTabRow {
+    index: int,
+    name: string,
+    kind: string,
+    dirty: bool,
+    active: bool,
+}
+
+component OpenDocItem inherits Rectangle {
+    in property <OpenDocTabRow> doc;
+    in property <bool> collapsed: false;
+    callback select(int);
+    callback close(int);
+
+    height: 36px;
+    border-radius: Theme.radius-md;
+    background: doc.active
+        ? (Theme.dark ? Candy.sky.with-alpha(0.24) : #FFFFFFCC)
+        : (row-touch.has-hover ? Theme.glass-hover : transparent);
+    border-width: doc.active ? 1px : 0px;
+    border-color: doc.active ? (Theme.dark ? Candy.sky.with-alpha(0.45) : Theme.rim) : transparent;
+    animate background { duration: 120ms; }
+
+    row-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.select(root.doc.index); }
+
+        HorizontalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding-left: collapsed ? 0px : 11px;
+            padding-right: collapsed ? 0px : 4px;
+            spacing: 8px;
+            alignment: collapsed ? center : start;
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    data: Icons.file-text;
+                    icon-size: 16px;
+                    tint: root.doc.active ? Candy.tomato : Theme.ink-soft;
+                }
+            }
+
+            if !collapsed: Text {
+                text: root.doc.name + (root.doc.dirty ? " •" : "");
+                font-family: Theme.font-sans;
+                font-size: 12.8px;
+                font-weight: root.doc.active ? 600 : 500;
+                color: root.doc.active ? Theme.ink : Theme.ink-soft;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+
+            if !collapsed: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: close-touch.has-hover ? Candy.tomato : transparent;
+                    animate background { duration: 110ms; }
+
+                    Icon {
+                        data: Icons.x;
+                        icon-size: 12px;
+                        tint: close-touch.has-hover
+                            ? #FFFFFF
+                            : ((root.doc.active || row-touch.has-hover) ? Theme.ink-soft : Theme.ink-faint);
+                        x: 5px;
+                        y: 5px;
+                    }
+
+                    close-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.close(root.doc.index); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component NavItem inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -121,9 +208,12 @@ export component Sidebar inherits Rectangle {
     in property <bool> has-doc: false;
     in property <string> doc-name: "";
     in property <bool> collapsed: false;
+    in property <[OpenDocTabRow]> open-docs;
     in property <[WorkspaceRow]> workspaces;
 
     callback select-tab(int);
+    callback select-open-doc(int);
+    callback close-open-doc(int);
     callback toggle-collapse();
     callback open-file();
     callback new-note();
@@ -157,24 +247,34 @@ export component Sidebar inherits Rectangle {
 
         // Brand row
         HorizontalLayout {
-            height: 38px;
-            spacing: 8px;
+            height: 36px;
+            spacing: 9px;
             alignment: collapsed ? center : start;
 
             if !collapsed: Rectangle {
-                width: 28px;
-                height: 28px;
-                border-radius: 9px;
-                background: @linear-gradient(135deg, Candy.sky 0%, Candy.grape 100%);
+                width: 26px;
+                height: 26px;
+                border-radius: 7px;
+                background: Theme.dark ? #FFFFFF14 : #1720330D;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF22 : #1720331A;
                 y: 5px;
-                Text {
-                    text: "A";
-                    font-family: Theme.font-serif;
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: #FFFFFF;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+
+                Icon {
+                    data: Icons.app-mark-back;
+                    icon-size: 17px;
+                    stroke-width: 1.7px;
+                    tint: Theme.ink-faint;
+                    x: 4.5px;
+                    y: 4.5px;
+                }
+                Icon {
+                    data: Icons.app-mark-front;
+                    icon-size: 17px;
+                    stroke-width: 1.85px;
+                    tint: Theme.ink;
+                    x: 4.5px;
+                    y: 4.5px;
                 }
             }
 
@@ -184,8 +284,9 @@ export component Sidebar inherits Rectangle {
                 Text {
                     text: "Artefact";
                     font-family: Theme.font-sans;
-                    font-size: 16px;
-                    font-weight: 700;
+                    font-size: 14.5px;
+                    font-weight: 600;
+                    letter-spacing: -0.1px;
                     color: Theme.ink;
                 }
             }
@@ -239,108 +340,140 @@ export component Sidebar inherits Rectangle {
 
         Rectangle { height: 10px; }
 
-        // Core Navigation
-        NavItem {
-            icon: Icons.home;
-            label: "Desk";
-            active: root.active-tab == 0;
-            collapsed: root.collapsed;
-            accent: Candy.sky;
-            clicked => { root.select-tab(0); }
-        }
+        // Middle scrollable navigation area — keeps Desk, OPEN, QUICK CREATE, and WORKSPACES packed naturally at top
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: nav-col.preferred-height + 8px;
 
-        if root.has-doc: NavItem {
-            icon: Icons.file-text;
-            label: root.doc-name;
-            active: root.active-tab == 1;
-            collapsed: root.collapsed;
-            accent: Candy.tomato;
-            clicked => { root.select-tab(1); }
-        }
+            nav-col := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                spacing: 4px;
+                alignment: start;
 
-        NavItem {
-            icon: Icons.notebook;
-            label: "Notes & Lists";
-            active: root.active-tab == 2;
-            collapsed: root.collapsed;
-            accent: Candy.mint;
-            clicked => { root.select-tab(2); }
-        }
-
-        NavItem {
-            icon: Icons.wrench;
-            label: "Tools";
-            active: root.active-tab == 3;
-            collapsed: root.collapsed;
-            accent: Candy.tangerine;
-            clicked => { root.select-tab(3); }
-        }
-
-        // Quick Create section
-        if !collapsed: VerticalLayout {
-            padding-top: 14px;
-            spacing: 4px;
-
-            Text {
-                text: "QUICK CREATE";
-                font-family: Theme.font-sans;
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 1.1px;
-                color: Theme.ink-faint;
-            }
-
-            Rectangle { height: 2px; }
-
-            NavItem {
-                icon: Icons.plus;
-                label: "New Note";
-                collapsed: false;
-                accent: Candy.grape;
-                clicked => { root.new-note(); }
-            }
-
-            NavItem {
-                icon: Icons.checklist;
-                label: "New Checklist";
-                collapsed: false;
-                accent: Candy.lime;
-                clicked => { root.new-checklist(); }
-            }
-        }
-
-        // Pinned Workspaces
-        if !collapsed: VerticalLayout {
-            padding-top: 14px;
-            spacing: 4px;
-
-            HorizontalLayout {
-                Text {
-                    text: "WORKSPACES";
-                    font-family: Theme.font-sans;
-                    font-size: 10px;
-                    font-weight: 700;
-                    letter-spacing: 1.1px;
-                    color: Theme.ink-faint;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
+                // Core Navigation
+                NavItem {
+                    icon: Icons.home;
+                    label: "Desk";
+                    active: root.active-tab == 0;
+                    collapsed: root.collapsed;
+                    accent: Candy.sky;
+                    clicked => { root.select-tab(0); }
                 }
-                IconBtn {
-                    btn-size: 24px;
-                    icon: Icons.folder-plus;
-                    icon-tint: Theme.ink-soft;
-                    clicked => { root.pin-workspace(); }
+
+                NavItem {
+                    icon: Icons.notebook;
+                    label: "Notes & Lists";
+                    active: root.active-tab == 2;
+                    collapsed: root.collapsed;
+                    accent: Candy.mint;
+                    clicked => { root.select-tab(2); }
+                }
+
+                NavItem {
+                    icon: Icons.wrench;
+                    label: "Tools";
+                    active: root.active-tab == 3;
+                    collapsed: root.collapsed;
+                    accent: Candy.tangerine;
+                    clicked => { root.select-tab(3); }
+                }
+
+                // Open Documents list (expands dynamically as more documents are opened)
+                if root.open-docs.length > 0: VerticalLayout {
+                    padding-top: 12px;
+                    spacing: 3px;
+                    vertical-stretch: 0;
+
+                    if !collapsed: Text {
+                        text: "OPEN (" + root.open-docs.length + ")";
+                        font-family: Theme.font-sans;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1.1px;
+                        color: Theme.ink-faint;
+                    }
+
+                    if !collapsed: Rectangle { height: 1px; }
+
+                    for d in root.open-docs: OpenDocItem {
+                        doc: d;
+                        collapsed: root.collapsed;
+                        select(idx) => { root.select-open-doc(idx); }
+                        close(idx) => { root.close-open-doc(idx); }
+                    }
+                }
+
+                // Quick Create section
+                if !collapsed: VerticalLayout {
+                    padding-top: 14px;
+                    spacing: 3px;
+                    vertical-stretch: 0;
+
+                    Text {
+                        text: "QUICK CREATE";
+                        font-family: Theme.font-sans;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1.1px;
+                        color: Theme.ink-faint;
+                    }
+
+                    Rectangle { height: 1px; }
+
+                    NavItem {
+                        icon: Icons.plus;
+                        label: "New Note";
+                        collapsed: false;
+                        accent: Candy.grape;
+                        clicked => { root.new-note(); }
+                    }
+
+                    NavItem {
+                        icon: Icons.checklist;
+                        label: "New Checklist";
+                        collapsed: false;
+                        accent: Candy.lime;
+                        clicked => { root.new-checklist(); }
+                    }
+                }
+
+                // Pinned Workspaces
+                if !collapsed: VerticalLayout {
+                    padding-top: 14px;
+                    spacing: 3px;
+                    vertical-stretch: 0;
+
+                    HorizontalLayout {
+                        height: 24px;
+                        Text {
+                            text: "WORKSPACES";
+                            font-family: Theme.font-sans;
+                            font-size: 10px;
+                            font-weight: 700;
+                            letter-spacing: 1.1px;
+                            color: Theme.ink-faint;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        IconBtn {
+                            btn-size: 24px;
+                            icon: Icons.folder-plus;
+                            icon-tint: Theme.ink-soft;
+                            clicked => { root.pin-workspace(); }
+                        }
+                    }
+
+                    for ws in root.workspaces: WorkspaceItem {
+                        ws: ws;
+                        open(p) => { root.open-workspace(p); }
+                        remove(id) => { root.remove-workspace(id); }
+                    }
                 }
             }
-
-            for ws in root.workspaces: WorkspaceItem {
-                ws: ws;
-                open(p) => { root.open-workspace(p); }
-                remove(id) => { root.remove-workspace(id); }
-            }
         }
-
-        Rectangle { vertical-stretch: 1; }
 
         Rectangle { height: 1px; background: Theme.line; }
         Rectangle { height: 4px; }
