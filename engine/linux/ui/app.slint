@@ -12,11 +12,11 @@ import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow, OpenDocTabRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem, FormFieldRow } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem, FormFieldRow } from "viewer.slint";
 import { NotesView, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow, WorkspacePalette } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
+export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -132,6 +132,7 @@ export component MainWindow inherits Window {
     // Viewer
     in property <bool> doc-open: false;
     in property <string> doc-name: "";
+    in property <string> doc-path: "";
     in property <string> doc-kind: "PDF";
     in property <int> doc-kind-id: 0;
     in property <bool> doc-dirty: false;
@@ -156,8 +157,20 @@ export component MainWindow inherits Window {
     in property <bool> pill-visible: true;
     in property <string> page-text: "";
     in property <string> slide-notes: "";
-    in-out property <int> reader-tool: 0; // 0=Select Text, 1=Hand Pan
+    in-out property <int> reader-tool: 0; // 0=Select Text, 1=Hand Pan, 2=Pencil Draw, 3=Insert/Edit Text
     in property <bool> has-text-selection: false;
+    in-out property <int> highlight-color-idx: 0;
+    in-out property <int> ink-color-idx: 0;
+    in-out property <int> ink-width-idx: 1;
+    in-out property <bool> viewer-text-editor-open: false;
+    in-out property <string> pdf-text-input: "";
+    in-out property <int> pdf-text-size: 14;
+    in-out property <bool> pdf-text-bold: false;
+    in-out property <bool> pdf-text-italic: false;
+    in-out property <int> pdf-text-color-idx: 0;
+    in property <int> pdf-text-edit-index: -1;
+    in property <string> pdf-text-place-label: "";
+    in property <[AddedTextRow]> added-text-items;
     in-out property <int> viewer-open-menu: 0;
     in-out property <bool> viewer-search-open: false;
     in-out property <bool> viewer-comments-open: false;
@@ -318,6 +331,15 @@ export component MainWindow inherits Window {
     callback viewer-copy-selection();
     callback viewer-markup-selection(string);
     callback viewer-comment-selection();
+    callback viewer-ink-begin(float, float);
+    callback viewer-ink-move(float, float);
+    callback viewer-ink-end();
+    callback viewer-pdf-text-pick-point(float, float);
+    callback viewer-pdf-text-apply();
+    callback viewer-pdf-text-edit-item(int, int);
+    callback viewer-pdf-text-delete-item(int, int);
+    callback viewer-pdf-text-cancel-edit();
+    callback viewer-pdf-text-refresh();
     callback viewer-reveal-pill();
     callback viewer-scrollbar-jump(float);
     callback viewer-rotate-cw();
@@ -345,6 +367,7 @@ export component MainWindow inherits Window {
     callback page-manager-clear();
     callback page-manager-rotate(int);
     callback page-manager-move(int);
+    callback page-manager-drag-move(int, int);
     callback page-manager-extract();
     callback page-manager-delete-selected();
     callback viewer-undo();
@@ -418,7 +441,8 @@ export component MainWindow inherits Window {
                     if root.doc-open && root.doc-kind-id != 3 {
                         root.active-tab = 1;
                         root.viewer-search-open = true;
-                        root.viewer-comments-open = false;
+                        root.viewer-text-editor-open = false;
+                        root.viewer-right-open = false;
                         root.viewer-open-menu = 0;
                     }
                     return accept;
@@ -491,11 +515,12 @@ export component MainWindow inherits Window {
                     root.shortcuts-modal-open = false;
                     return accept;
                 }
-                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-comments-open || root.viewer-right-open || root.has-text-selection) {
+                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-text-editor-open || root.viewer-right-open || root.has-text-selection || root.reader-tool == 2) {
                     root.viewer-open-menu = 0;
                     root.viewer-search-open = false;
-                    root.viewer-comments-open = false;
+                    root.viewer-text-editor-open = false;
                     root.viewer-right-open = false;
+                    if root.reader-tool == 2 { root.reader-tool = 0; }
                     root.viewer-clear-selection();
                     return accept;
                 }
@@ -634,6 +659,7 @@ export component MainWindow inherits Window {
                         open-docs: root.open-docs;
                         doc-open: root.doc-open;
                         doc-name: root.doc-name;
+                        doc-path: root.doc-path;
                         doc-kind: root.doc-kind;
                         doc-kind-id: root.doc-kind-id;
                         doc-dirty: root.doc-dirty;
@@ -661,19 +687,25 @@ export component MainWindow inherits Window {
                         slide-notes: root.slide-notes;
                         reader-tool <=> root.reader-tool;
                         has-text-selection: root.has-text-selection;
-                        form-field-count: root.form-field-count;
+                        highlight-color-idx <=> root.highlight-color-idx;
+                        ink-color-idx <=> root.ink-color-idx;
+                        ink-width-idx <=> root.ink-width-idx;
+                        text-editor-open <=> root.viewer-text-editor-open;
+                        pdf-text-input <=> root.pdf-text-input;
+                        pdf-text-size <=> root.pdf-text-size;
+                        pdf-text-bold <=> root.pdf-text-bold;
+                        pdf-text-italic <=> root.pdf-text-italic;
+                        pdf-text-color-idx <=> root.pdf-text-color-idx;
+                        pdf-text-edit-index: root.pdf-text-edit-index;
+                        pdf-text-place-label: root.pdf-text-place-label;
+                        added-text-items: root.added-text-items;
                         open-menu <=> root.viewer-open-menu;
                         search-open <=> root.viewer-search-open;
-                        comments-open <=> root.viewer-comments-open;
-                        right-panel-open <=> root.viewer-right-open;
+                        props-open <=> root.viewer-right-open;
                         is-fullscreen: root.is-fullscreen;
-                        outline: root.outline;
-                        comments: root.comments;
                         search-hits: root.search-hits;
                         active-hit-idx: root.active-hit-idx;
                         search-query <=> root.search-query;
-                        new-comment-text <=> root.new-comment-text;
-                        quick-highlight-text <=> root.quick-highlight-text;
                         word-insert-text <=> root.word-insert-text;
                         sheet-tabs: root.sheet-tabs;
                         active-sheet: root.active-sheet;
@@ -713,7 +745,15 @@ export component MainWindow inherits Window {
                         clear-text-selection => { root.viewer-clear-selection(); }
                         copy-selected-text => { root.viewer-copy-selection(); }
                         markup-selected-text(kind) => { root.viewer-markup-selection(kind); }
-                        comment-selected-text => { root.viewer-comment-selection(); }
+                        ink-begin(sx, sy) => { root.viewer-ink-begin(sx, sy); }
+                        ink-move(sx, sy) => { root.viewer-ink-move(sx, sy); }
+                        ink-end => { root.viewer-ink-end(); }
+                        pdf-text-pick-point(sx, sy) => { root.viewer-pdf-text-pick-point(sx, sy); }
+                        pdf-text-apply => { root.viewer-pdf-text-apply(); }
+                        pdf-text-edit-item(p, idx) => { root.viewer-pdf-text-edit-item(p, idx); }
+                        pdf-text-delete-item(p, idx) => { root.viewer-pdf-text-delete-item(p, idx); }
+                        pdf-text-cancel-edit => { root.viewer-pdf-text-cancel-edit(); }
+                        pdf-text-refresh => { root.viewer-pdf-text-refresh(); }
                         reveal-pill => { root.viewer-reveal-pill(); }
                         scrollbar-jump(frac) => { root.viewer-scrollbar-jump(frac); }
                         rotate-cw => { root.viewer-rotate-cw(); }
@@ -722,27 +762,16 @@ export component MainWindow inherits Window {
                         insert-blank-page => { root.viewer-insert-blank-page(); }
                         open-page-manager => { root.viewer-open-page-manager(); }
                         open-merge-pdfs => { root.viewer-open-merge-pdfs(); }
-                        open-split-pdf => { root.viewer-open-split-pdf(); }
-                        open-signature-modal => { root.viewer-open-signature-modal(); }
-                        open-forms-modal => { root.viewer-open-forms-modal(); }
                         undo => { root.viewer-undo(); }
                         redo => { root.viewer-redo(); }
                         save => { root.viewer-save(); }
                         save-as => { root.viewer-save-as(); }
-                        export-highlights-md => { root.viewer-export-highlights(); }
-                        export-text => { root.viewer-export-text(); }
                         export-pdf => { root.viewer-export-pdf(); }
-                        copy-page-text => { root.viewer-copy-text(); }
-                        copy-text(t) => { root.viewer-copy-any(t); }
                         run-search(q) => { root.viewer-search(q); }
                         select-search-hit(idx) => { root.viewer-select-search-hit(idx); }
                         prev-search-hit => { root.viewer-prev-search-hit(); }
                         next-search-hit => { root.viewer-next-search-hit(); }
                         highlight-active-hit => { root.viewer-highlight-active-hit(); }
-                        highlight-text-on-page(t) => { root.viewer-highlight-text-on-page(t); }
-                        highlight-hit(p, x0, y0, x1, y1) => { root.viewer-highlight-hit(p, x0, y0, x1, y1); }
-                        add-comment(t) => { root.viewer-add-comment(t); }
-                        delete-comment(p, i) => { root.viewer-delete-comment(p, i); }
                         word-insert(t) => { root.viewer-word-insert(t); }
                         word-toggle-bold => { root.viewer-word-bold(); }
                         select-sheet(s) => { root.viewer-select-sheet(s); }
@@ -992,14 +1021,14 @@ export component MainWindow inherits Window {
                                 spacing: 2px;
                                 horizontal-stretch: 1;
                                 Text {
-                                    text: "Manage / Delete Pages";
+                                    text: "Organize Pages";
                                     font-family: Theme.font-sans;
                                     font-size: 18px;
                                     font-weight: 700;
                                     color: Theme.ink;
                                 }
                                 Text {
-                                    text: root.page-manager-selected-count + " of " + root.page-count + " page(s) selected · keep at least 1 page";
+                                    text: "Drag pages to reorder · Click to select · " + root.page-manager-selected-count + " of " + root.page-count + " selected";
                                     font-family: Theme.font-sans;
                                     font-size: 12px;
                                     color: Theme.ink-soft;
@@ -1053,21 +1082,59 @@ export component MainWindow inherits Window {
                                 property <length> gap: 10px;
                                 property <length> card-h: 114px;
                                 property <length> card-w: (self.width - (pm-flick.pm-cols - 1) * self.gap) / pm-flick.pm-cols;
+                                property <bool> is-dragging: false;
+                                property <int> drag-from: -1;
+                                property <int> drag-to: -1;
+                                property <length> drag-ox: 0px;
+                                property <length> drag-oy: 0px;
+                                property <length> drag-cur-x: 0px;
+                                property <length> drag-cur-y: 0px;
+
+                                // Live drop-slot highlight indicator while dragging
+                                if self.is-dragging && self.drag-to >= 0: Rectangle {
+                                    property <int> slot-row: Math.floor(pm-grid.drag-to / pm-flick.pm-cols);
+                                    property <int> slot-col: Math.mod(pm-grid.drag-to, pm-flick.pm-cols);
+                                    x: self.slot-col * (pm-grid.card-w + pm-grid.gap);
+                                    y: self.slot-row * (pm-grid.card-h + pm-grid.gap);
+                                    width: pm-grid.card-w;
+                                    height: pm-grid.card-h;
+                                    border-radius: 12px;
+                                    background: Candy.sky.with-alpha(Theme.dark ? 0.16 : 0.10);
+                                    border-width: 2px;
+                                    border-color: Candy.sky.with-alpha(0.7);
+                                }
 
                                 for pg[idx] in root.page-manager-items: Rectangle {
-                                    property <int> grid-row: Math.floor(idx / pm-flick.pm-cols);
-                                    property <int> grid-col: Math.mod(idx, pm-flick.pm-cols);
-                                    x: self.grid-col * (pm-grid.card-w + pm-grid.gap);
-                                    y: self.grid-row * (pm-grid.card-h + pm-grid.gap);
+                                    property <bool> being-dragged: pm-grid.is-dragging && pm-grid.drag-from == idx;
+                                    property <int> vis-idx: (!pm-grid.is-dragging || idx == pm-grid.drag-from)
+                                        ? idx
+                                        : ((pm-grid.drag-from < pm-grid.drag-to && idx > pm-grid.drag-from && idx <= pm-grid.drag-to)
+                                            ? idx - 1
+                                            : ((pm-grid.drag-from > pm-grid.drag-to && idx >= pm-grid.drag-to && idx < pm-grid.drag-from)
+                                                ? idx + 1
+                                                : idx));
+                                    property <int> grid-row: Math.floor(self.vis-idx / pm-flick.pm-cols);
+                                    property <int> grid-col: Math.mod(self.vis-idx, pm-flick.pm-cols);
+                                    property <length> rest-x: self.grid-col * (pm-grid.card-w + pm-grid.gap);
+                                    property <length> rest-y: self.grid-row * (pm-grid.card-h + pm-grid.gap);
+                                    x: self.being-dragged ? pm-grid.drag-cur-x : self.rest-x;
+                                    y: self.being-dragged ? pm-grid.drag-cur-y : self.rest-y;
+                                    z: self.being-dragged ? 20 : 1;
                                     width: pm-grid.card-w;
                                     height: pm-grid.card-h;
                                     border-radius: 12px;
                                     background: pg.selected
                                         ? Candy.tomato.with-alpha(Theme.dark ? 0.24 : 0.12)
                                         : (pm-card-t.has-hover ? Theme.glass-hover : Theme.input-bg);
-                                    border-width: pg.selected ? 1.5px : 1px;
-                                    border-color: pg.selected ? Candy.tomato : Theme.rim;
+                                    border-width: self.being-dragged ? 2px : (pg.selected ? 1.5px : 1px);
+                                    border-color: self.being-dragged ? Candy.sky : (pg.selected ? Candy.tomato : Theme.rim);
+                                    drop-shadow-blur: self.being-dragged ? 20px : 0px;
+                                    drop-shadow-color: #00000044;
+                                    drop-shadow-offset-y: self.being-dragged ? 8px : 0px;
                                     clip: true;
+
+                                    animate x { duration: 110ms; easing: ease-out; }
+                                    animate y { duration: 110ms; easing: ease-out; }
 
                                     if pg.has-thumb: Image {
                                         x: 8px;
@@ -1132,8 +1199,56 @@ export component MainWindow inherits Window {
                                     }
 
                                     pm-card-t := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.page-manager-toggle(pg.index); }
+                                        property <bool> pressed-down: false;
+                                        property <length> down-mx: 0px;
+                                        property <length> down-my: 0px;
+                                        mouse-cursor: pm-grid.is-dragging && pm-grid.drag-from == idx ? grabbing : grab;
+
+                                        pointer-event(ev) => {
+                                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                                self.pressed-down = true;
+                                                self.down-mx = self.mouse-x;
+                                                self.down-my = self.mouse-y;
+                                                pm-grid.drag-from = idx;
+                                                pm-grid.drag-to = idx;
+                                                pm-grid.drag-ox = self.mouse-x;
+                                                pm-grid.drag-oy = self.mouse-y;
+                                                pm-grid.drag-cur-x = parent.rest-x;
+                                                pm-grid.drag-cur-y = parent.rest-y;
+                                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                                if self.pressed-down {
+                                                    self.pressed-down = false;
+                                                    if pm-grid.is-dragging && pm-grid.drag-from == idx {
+                                                        if pm-grid.drag-from != pm-grid.drag-to && pm-grid.drag-to >= 0 {
+                                                            root.page-manager-drag-move(pm-grid.drag-from, pm-grid.drag-to);
+                                                        }
+                                                    } else {
+                                                        root.page-manager-toggle(pg.index);
+                                                    }
+                                                    pm-grid.is-dragging = false;
+                                                    pm-grid.drag-from = -1;
+                                                    pm-grid.drag-to = -1;
+                                                }
+                                            }
+                                        }
+
+                                        moved => {
+                                            if self.pressed-down {
+                                                if !pm-grid.is-dragging && (Math.abs(self.mouse-x - self.down-mx) > 7px || Math.abs(self.mouse-y - self.down-my) > 7px) {
+                                                    pm-grid.is-dragging = true;
+                                                }
+                                                if pm-grid.is-dragging {
+                                                    pm-grid.drag-cur-x = Math.clamp(parent.x + self.mouse-x - pm-grid.drag-ox, 0px, pm-grid.width - pm-grid.card-w);
+                                                    pm-grid.drag-cur-y = Math.clamp(parent.y + self.mouse-y - pm-grid.drag-oy, 0px, Math.max(0px, pm-grid.height - pm-grid.card-h));
+                                                    pm-grid.drag-to = Math.clamp(
+                                                        Math.clamp(Math.floor((pm-grid.drag-cur-y + pm-grid.card-h * 0.5) / (pm-grid.card-h + pm-grid.gap)), 0, Math.max(0, pm-flick.pm-rows - 1)) * pm-flick.pm-cols
+                                                        + Math.clamp(Math.floor((pm-grid.drag-cur-x + pm-grid.card-w * 0.5) / (pm-grid.card-w + pm-grid.gap)), 0, pm-flick.pm-cols - 1),
+                                                        0,
+                                                        Math.max(0, root.page-manager-items.length - 1),
+                                                    );
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

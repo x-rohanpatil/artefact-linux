@@ -61,6 +61,8 @@ pub enum WorkerJob {
         current_folder: Option<PathBuf>,
     },
     PickMergeDocuments {
+        base_path: String,
+        base_stem: String,
         current_folder: Option<PathBuf>,
     },
     PickSignatureImage {
@@ -205,31 +207,32 @@ impl WorkerPool {
                                 }
                             });
                         }
-                        WorkerJob::PickMergeDocuments { current_folder } => {
+                        WorkerJob::PickMergeDocuments {
+                            base_path,
+                            base_stem,
+                            current_folder,
+                        } => {
                             let cb = on_event.clone();
                             let eng = engine.clone();
                             thread::spawn(move || {
-                                let picked = portal::open_multiple_pdfs_dialog(current_folder.clone());
-                                if picked.len() < 2 {
-                                    if !picked.is_empty() {
-                                        cb(WorkerEvent::Error {
-                                            message: "Select at least 2 files to merge".into(),
-                                        });
-                                    }
+                                let Some(append_path) =
+                                    portal::open_single_pdf_dialog(current_folder.clone())
+                                else {
                                     return;
-                                }
+                                };
+                                let suggested = format!("{base_stem}_merged.pdf");
                                 let Some(out) = portal::save_file_dialog(
                                     "Save Merged PDF",
-                                    "merged.pdf",
+                                    &suggested,
                                     current_folder,
                                     Some("pdf"),
                                 ) else {
                                     return;
                                 };
-                                let paths: Vec<String> = picked
-                                    .into_iter()
-                                    .map(|p| p.to_string_lossy().into_owned())
-                                    .collect();
+                                let paths = vec![
+                                    base_path,
+                                    append_path.to_string_lossy().into_owned(),
+                                ];
                                 let out_s = out.to_string_lossy().into_owned();
                                 match eng.combine_pdfs(&paths, &out_s) {
                                     Ok(_) => cb(WorkerEvent::MergeCompleted { out_path: out_s }),

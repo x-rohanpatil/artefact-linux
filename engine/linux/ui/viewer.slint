@@ -1,6 +1,6 @@
 // Unified Document Workbench: PDF, Word (.docx/.doc/.odt/.rtf), Slides (.pptx/.ppt), Excel (.xlsx/.csv).
-// Clean balanced top header + centered floating frosted toolbar pill over a full-width canvas,
-// compact content-fitted dropdown menus, and toggleable Info & Export popover (no persistent sidebars).
+// Clean direct top header controls + centered floating frosted editing pill over a full-width canvas,
+// strictly content-fitted popovers/dropdowns, and read-only Document Properties popover.
 
 import { ListView } from "std-widgets.slint";
 import { Theme, Candy } from "theme.slint";
@@ -26,7 +26,7 @@ export struct PageManagerItem {
 
 export struct FormFieldRow {
     name: string,
-    kind: string,   // "text", "checkbox", "radio", "combo", "list", "button", "signature"
+    kind: string,
     page: int,
     value: string,
     checked: bool,
@@ -45,6 +45,15 @@ export struct CommentRow {
     kind: string,
     author: string,
     contents: string,
+}
+
+export struct AddedTextRow {
+    page: int,
+    index: int,
+    text: string,
+    size: int,
+    bold: bool,
+    italic: bool,
 }
 
 export struct SearchHitRow {
@@ -90,6 +99,9 @@ export struct PageSliceData {
     label: string,
     highlights: [HighlightRect],
     selections: [HighlightRect],
+    ink-preview: string,
+    ink-preview-color: color,
+    ink-preview-width: length,
 }
 
 component DropdownRow inherits Rectangle {
@@ -149,15 +161,6 @@ component DropdownRow inherits Rectangle {
                 color: Theme.ink-faint;
                 vertical-alignment: center;
             }
-
-            if root.active: VerticalLayout {
-                alignment: center;
-                Icon {
-                    data: Icons.check;
-                    icon-size: 12.5px;
-                    tint: Candy.sky;
-                }
-            }
         }
     }
 }
@@ -166,7 +169,6 @@ component ToolbarDropBtn inherits Rectangle {
     in property <string> icon: "";
     in property <string> label: "";
     in property <bool> open: false;
-    in property <bool> show-more-dots: false;
     callback clicked();
 
     height: 30px;
@@ -185,8 +187,8 @@ component ToolbarDropBtn inherits Rectangle {
         clicked => { root.clicked(); }
 
         HorizontalLayout {
-            padding-left: label != "" ? 9px : 7px;
-            padding-right: 6px;
+            padding-left: label != "" ? 10px : 7px;
+            padding-right: 7px;
             spacing: 4px;
             alignment: center;
 
@@ -208,16 +210,7 @@ component ToolbarDropBtn inherits Rectangle {
                 vertical-alignment: center;
             }
 
-            if root.show-more-dots: VerticalLayout {
-                alignment: center;
-                Icon {
-                    data: Icons.more-horizontal;
-                    icon-size: 13px;
-                    tint: Theme.ink-soft;
-                }
-            }
-
-            if !root.show-more-dots: VerticalLayout {
+            VerticalLayout {
                 alignment: center;
                 Icon {
                     data: Icons.chevron-down;
@@ -229,6 +222,35 @@ component ToolbarDropBtn inherits Rectangle {
     }
 }
 
+component SwatchDot inherits Rectangle {
+    in property <color> swatch-color;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    background: transparent;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.ink : (st.has-hover ? Theme.ink-soft : transparent);
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.swatch-color;
+        border-width: 1px;
+        border-color: #00000022;
+    }
+
+    st := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component ViewerView inherits VerticalLayout {
     // Open document tabs
     in property <[OpenDocTabRow]> open-docs;
@@ -236,6 +258,7 @@ export component ViewerView inherits VerticalLayout {
     // Doc metadata
     in property <bool> doc-open: false;
     in property <string> doc-name: "";
+    in property <string> doc-path: "";
     in property <string> doc-kind: "PDF";
     in property <int> doc-kind-id: 0; // 0=Pdf, 1=Word, 2=Slides, 3=Sheets
     in property <bool> doc-dirty: false;
@@ -265,25 +288,36 @@ export component ViewerView inherits VerticalLayout {
     in property <string> slide-notes: "";
 
     // Reader interaction mode & text selection
-    in-out property <int> reader-tool: 0; // 0=Select Text, 1=Hand Pan
+    // 0=Select Text, 1=Hand Pan, 2=Freehand Draw (Pencil), 3=Insert / Edit Text
+    in-out property <int> reader-tool: 0;
     in property <bool> has-text-selection: false;
-    in property <int> form-field-count: 0;
 
-    // Dropdowns & floating popovers (replaces persistent right Inspector!)
-    in-out property <int> open-menu: 0; // 0=none, 1=Markup, 2=Pages, 3=Sign, 4=View & Layout
+    // Active highlight & draw colors
+    in-out property <int> highlight-color-idx: 0; // 0=Yellow, 1=Green, 2=Blue, 3=Pink, 4=Orange
+    in-out property <int> ink-color-idx: 0;       // 0=Slate, 1=Blue, 2=Red, 3=Green, 4=Amber
+    in-out property <int> ink-width-idx: 1;       // 0=Fine (1.5), 1=Med (2.5), 2=Bold (4.5)
+
+    // PDF Insert / Edit Text popover state
+    in-out property <bool> text-editor-open: false;
+    in-out property <string> pdf-text-input: "";
+    in-out property <int> pdf-text-size: 14;
+    in-out property <bool> pdf-text-bold: false;
+    in-out property <bool> pdf-text-italic: false;
+    in-out property <int> pdf-text-color-idx: 0;
+    in property <int> pdf-text-edit-index: -1; // -1=new text, >=1=editing existing added item on page
+    in property <string> pdf-text-place-label: "";
+    in property <[AddedTextRow]> added-text-items;
+
+    // Dropdowns & floating popovers
+    in-out property <int> open-menu: 0; // 0=none, 1=Highlight Swatches, 2=Pages
     in-out property <bool> search-open: false;
-    in-out property <bool> comments-open: false;
-    in-out property <bool> right-panel-open: false; // Now toggles the compact Info & Export popover!
+    in-out property <bool> props-open: false; // Read-only Document Properties popover
     in property <bool> is-fullscreen: false;
 
     // Data lists
-    in property <[OutlineRow]> outline;
-    in property <[CommentRow]> comments;
     in property <[SearchHitRow]> search-hits;
     in property <int> active-hit-idx: -1;
     in-out property <string> search-query: "";
-    in-out property <string> new-comment-text: "";
-    in-out property <string> quick-highlight-text: "";
     in-out property <string> word-insert-text: "";
 
     // Sheets state & stats
@@ -327,7 +361,15 @@ export component ViewerView inherits VerticalLayout {
     callback clear-text-selection();
     callback copy-selected-text();
     callback markup-selected-text(string); // "highlight" | "underline" | "strikeout"
-    callback comment-selected-text();
+    callback ink-begin(float, float);
+    callback ink-move(float, float);
+    callback ink-end();
+    callback pdf-text-pick-point(float, float);
+    callback pdf-text-apply();
+    callback pdf-text-edit-item(int, int);   // (page, index)
+    callback pdf-text-delete-item(int, int); // (page, index)
+    callback pdf-text-cancel-edit();
+    callback pdf-text-refresh();
     callback reveal-pill();
     callback scrollbar-jump(float);
     callback rotate-cw();
@@ -336,27 +378,16 @@ export component ViewerView inherits VerticalLayout {
     callback insert-blank-page();
     callback open-page-manager();
     callback open-merge-pdfs();
-    callback open-split-pdf();
-    callback open-signature-modal();
-    callback open-forms-modal();
     callback undo();
     callback redo();
     callback save();
     callback save-as();
-    callback export-highlights-md();
-    callback export-text();
     callback export-pdf();
-    callback copy-page-text();
-    callback copy-text(string);
     callback run-search(string);
     callback select-search-hit(int);
     callback prev-search-hit();
     callback next-search-hit();
     callback highlight-active-hit();
-    callback highlight-text-on-page(string);
-    callback highlight-hit(int, float, float, float, float);
-    callback add-comment(string);
-    callback delete-comment(int, int);
     callback word-insert(string);
     callback word-toggle-bold();
     callback select-sheet(int);
@@ -366,7 +397,8 @@ export component ViewerView inherits VerticalLayout {
     spacing: 0px;
 
     // ==================== 1. CLEAN TOP HEADER BAR ====================
-    // Left: Back, Badge, Filename   |   Right: Sign, Pages ⋯, [ ] ▾, Save
+    // Left: Back, Badge, Filename, i (Document Properties)
+    // Right: Pages ▾, Layout, Dark Canvas, Shortcuts, Fullscreen | (Export PDF) Save As, Save
     if !root.is-fullscreen: Rectangle {
         height: 52px;
         background: Theme.frost;
@@ -383,10 +415,10 @@ export component ViewerView inherits VerticalLayout {
             padding-right: 12px;
             spacing: 8px;
 
-            // LEFT: Back + Kind Badge + Filename
+            // LEFT: Back + Kind Badge + Filename + Document Properties (`i`)
             HorizontalLayout {
                 horizontal-stretch: 1;
-                min-width: 120px;
+                min-width: 140px;
                 spacing: 7px;
                 alignment: start;
 
@@ -412,84 +444,117 @@ export component ViewerView inherits VerticalLayout {
                     color: Theme.ink;
                     vertical-alignment: center;
                     overflow: elide;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
+                    max-width: 420px;
                 }
-            }
 
-            // RIGHT (exact order): Sign | Pages ⋯ | [ ] ▾ (View & Layout) | Save
-            HorizontalLayout {
-                spacing: 5px;
-                alignment: end;
-
-                // 1. Sign menu (PDF only; adapts cleanly on non-PDF views)
-                if root.doc-kind-id == 0: VerticalLayout {
+                VerticalLayout {
                     alignment: center;
-                    ToolbarDropBtn {
-                        icon: Icons.signature;
-                        label: Theme.toolbar-labels ? "Sign" : "";
-                        open: root.open-menu == 3;
+                    IconBtn {
+                        btn-size: 26px;
+                        icon: Icons.info;
+                        active: root.props-open;
+                        icon-tint: root.props-open ? Candy.sky : Theme.ink-soft;
                         clicked => {
-                            root.open-menu = root.open-menu == 3 ? 0 : 3;
+                            root.props-open = !root.props-open;
+                            root.open-menu = 0;
                             root.search-open = false;
-                            root.comments-open = false;
-                            root.right-panel-open = false;
+                            root.text-editor-open = false;
                         }
                     }
                 }
+            }
 
-                // 2. Pages ⋯ dropdown (PDF only)
+            // RIGHT: Direct single-click controls (no View dropdown, no Sign button)
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: end;
+
                 if root.doc-kind-id == 0: VerticalLayout {
                     alignment: center;
                     ToolbarDropBtn {
                         label: "Pages";
-                        show-more-dots: true;
                         open: root.open-menu == 2;
                         clicked => {
                             root.open-menu = root.open-menu == 2 ? 0 : 2;
                             root.search-open = false;
-                            root.comments-open = false;
-                            root.right-panel-open = false;
+                            root.props-open = false;
+                            root.text-editor-open = false;
                         }
                     }
                 }
 
-                // Compact Info button on Spreadsheets (since Excel uses formula bar instead of reading pill)
-                if root.doc-kind-id == 3: VerticalLayout {
+                if root.doc-kind-id != 3: VerticalLayout {
                     alignment: center;
                     IconBtn {
                         btn-size: 30px;
-                        icon: Icons.info;
-                        active: root.right-panel-open;
+                        icon: root.view-mode == 1 ? Icons.view-horizontal : Icons.view-vertical;
+                        active: root.view-mode == 1;
+                        icon-tint: root.view-mode == 1 ? Candy.sky : Theme.ink-soft;
                         clicked => {
-                            root.right-panel-open = !root.right-panel-open;
-                            root.open-menu = 0;
+                            root.set-view-mode(root.view-mode == 1 ? 0 : 1);
                         }
                     }
                 }
 
-                // 3. View & Layout dropdown ([ ] ▾)
+                if root.doc-kind-id != 3: VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.contrast;
+                        active: root.reader-dark-canvas;
+                        icon-tint: root.reader-dark-canvas ? Candy.sky : Theme.ink-soft;
+                        clicked => { root.toggle-dark-canvas(); }
+                    }
+                }
+
                 VerticalLayout {
                     alignment: center;
-                    ToolbarDropBtn {
-                        icon: Icons.maximize;
-                        open: root.open-menu == 4;
-                        clicked => {
-                            root.open-menu = root.open-menu == 4 ? 0 : 4;
-                            root.search-open = false;
-                            root.comments-open = false;
-                            root.right-panel-open = false;
-                        }
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.keyboard;
+                        icon-tint: Theme.ink-soft;
+                        clicked => { root.open-shortcuts(); }
                     }
                 }
 
-                Rectangle { width: 2px; }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.maximize;
+                        icon-tint: Theme.ink-soft;
+                        clicked => { root.toggle-fullscreen(); }
+                    }
+                }
 
-                // 4. Primary Save pill button at far right corner
+                Rectangle { width: 1px; height: 20px; y: 16px; background: Theme.line; }
+
+                if root.doc-kind-id != 0: VerticalLayout {
+                    alignment: center;
+                    CandyPill {
+                        pill-height: 29px;
+                        label: Theme.toolbar-labels ? "Export PDF" : "";
+                        icon: Icons.download;
+                        filled: false;
+                        clicked => { root.open-menu = 0; root.export-pdf(); }
+                    }
+                }
+
                 VerticalLayout {
                     alignment: center;
                     CandyPill {
-                        pill-height: 30px;
+                        pill-height: 29px;
+                        label: Theme.toolbar-labels ? "Save As" : "";
+                        icon: Icons.save-as;
+                        filled: false;
+                        clicked => { root.open-menu = 0; root.save-as(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    CandyPill {
+                        pill-height: 29px;
                         label: Theme.toolbar-labels ? (root.doc-kind-id == 2 ? "Export" : "Save") : "";
                         icon: Icons.save;
                         tint: root.doc-dirty ? Candy.sky : Candy.mint;
@@ -676,7 +741,7 @@ export component ViewerView inherits VerticalLayout {
         }
     }
 
-    // ==================== FULL-WIDTH WORKBENCH AREA (NO persistent right sidebar!) ====================
+    // ==================== FULL-WIDTH WORKBENCH AREA ====================
     Rectangle {
         vertical-stretch: 1;
         background: transparent;
@@ -691,7 +756,7 @@ export component ViewerView inherits VerticalLayout {
 
             property <bool> in-top-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y < 84px;
             property <bool> top-hovered: false;
-            property <bool> hud-hovered: !root.is-fullscreen || in-top-zone || top-hovered || root.search-open || root.comments-open || root.right-panel-open || root.open-menu != 0;
+            property <bool> hud-hovered: !root.is-fullscreen || in-top-zone || top-hovered || root.search-open || root.props-open || root.text-editor-open || root.open-menu != 0 || root.reader-tool == 2;
             changed hud-hovered => { root.hud-hover-changed(self.hud-hovered); }
 
             reader-canvas := Rectangle {
@@ -745,6 +810,18 @@ export component ViewerView inherits VerticalLayout {
                         background: #0A84FF44;
                     }
 
+                    // Live freehand pencil stroke preview overlay
+                    if p.ink-preview != "": Path {
+                        width: parent.width;
+                        height: parent.height;
+                        commands: p.ink-preview;
+                        fill: transparent;
+                        stroke: p.ink-preview-color;
+                        stroke-width: p.ink-preview-width;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                    }
+
                     if !p.has-image: Text {
                         text: root.rendering ? ("Rendering page " + p.label + "...") : ("Page " + p.label);
                         font-family: Theme.font-sans;
@@ -764,7 +841,8 @@ export component ViewerView inherits VerticalLayout {
                     vertical-alignment: center;
                 }
 
-                // Pointer layer: Text Select (PDF tool 0) OR Hand Pan (tool 1 / non-PDF)
+                // Pointer layer:
+                // tool 0 = Select Text, tool 1 = Hand Pan, tool 2 = Pencil Draw, tool 3 = Insert Text
                 canvas-touch := TouchArea {
                     width: parent.width;
                     height: parent.height;
@@ -772,16 +850,21 @@ export component ViewerView inherits VerticalLayout {
                     property <length> drag-last-y: 0px;
                     property <bool> dragging: false;
                     property <bool> selecting: false;
+                    property <bool> drawing: false;
 
-                    mouse-cursor: (root.doc-kind-id == 0 && root.reader-tool == 0)
-                        ? MouseCursor.text
+                    mouse-cursor: root.doc-kind-id == 0
+                        ? (root.reader-tool == 0
+                            ? MouseCursor.text
+                            : (root.reader-tool == 2 || root.reader-tool == 3
+                                ? crosshair
+                                : (self.dragging ? grabbing : grab)))
                         : (self.dragging ? grabbing : grab);
 
                     pointer-event(ev) => {
                         if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                            if root.open-menu != 0 || root.right-panel-open {
+                            if root.open-menu != 0 || root.props-open {
                                 root.open-menu = 0;
-                                root.right-panel-open = false;
+                                root.props-open = false;
                                 return;
                             }
                             self.drag-last-x = self.mouse-x;
@@ -789,6 +872,12 @@ export component ViewerView inherits VerticalLayout {
                             if root.doc-kind-id == 0 && root.reader-tool == 0 {
                                 self.selecting = true;
                                 root.select-text-begin(self.mouse-x / 1px, self.mouse-y / 1px);
+                            } else if root.doc-kind-id == 0 && root.reader-tool == 2 {
+                                self.drawing = true;
+                                root.ink-begin(self.mouse-x / 1px, self.mouse-y / 1px);
+                            } else if root.doc-kind-id == 0 && root.reader-tool == 3 {
+                                root.pdf-text-pick-point(self.mouse-x / 1px, self.mouse-y / 1px);
+                                root.text-editor-open = true;
                             } else {
                                 self.dragging = true;
                                 root.pan-begin();
@@ -803,6 +892,10 @@ export component ViewerView inherits VerticalLayout {
                                 self.selecting = false;
                                 root.select-text-end();
                             }
+                            if self.drawing {
+                                self.drawing = false;
+                                root.ink-end();
+                            }
                             if self.dragging {
                                 self.dragging = false;
                                 root.pan-end();
@@ -813,6 +906,8 @@ export component ViewerView inherits VerticalLayout {
                     moved => {
                         if self.selecting {
                             root.select-text-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                        } else if self.drawing {
+                            root.ink-move(self.mouse-x / 1px, self.mouse-y / 1px);
                         } else if self.dragging {
                             root.pan-delta(
                                 (self.mouse-x - self.drag-last-x) / 1px,
@@ -922,7 +1017,7 @@ export component ViewerView inherits VerticalLayout {
                 }
             }
 
-            // ==================== 2. CENTERED FLOATING PILL TOOLBAR ====================
+            // ==================== 2. CENTERED FLOATING EDITING PILL ====================
             Rectangle {
                 y: 12px;
                 x: (parent.width - self.width) / 2;
@@ -947,40 +1042,30 @@ export component ViewerView inherits VerticalLayout {
                     changed has-hover => { center-canvas.top-hovered = self.has-hover; }
 
                     float-pill-row := HorizontalLayout {
-                        padding-left: 7px;
-                        padding-right: 7px;
+                        padding-left: 8px;
+                        padding-right: 8px;
                         spacing: 2px;
                         alignment: center;
 
-                        // Info & Export popover trigger (`i`)
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                btn-size: 28px;
-                                icon: Icons.info;
-                                active: root.right-panel-open;
-                                clicked => {
-                                    root.right-panel-open = !root.right-panel-open;
-                                    root.open-menu = 0;
-                                    root.search-open = false;
-                                    root.comments-open = false;
-                                }
-                            }
-                        }
-
-                        // PDF selection, pan, markup & comment controls
+                        // PDF editing tools
                         if root.doc-kind-id == 0: HorizontalLayout {
                             spacing: 2px;
-                            Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+
+                            // Select Text
                             VerticalLayout {
                                 alignment: center;
                                 IconBtn {
                                     btn-size: 28px;
                                     icon: Icons.text-cursor;
                                     active: root.reader-tool == 0;
-                                    clicked => { root.reader-tool = 0; }
+                                    clicked => {
+                                        root.reader-tool = 0;
+                                        root.text-editor-open = false;
+                                    }
                                 }
                             }
+
+                            // Hand Pan
                             VerticalLayout {
                                 alignment: center;
                                 IconBtn {
@@ -989,34 +1074,125 @@ export component ViewerView inherits VerticalLayout {
                                     active: root.reader-tool == 1;
                                     clicked => {
                                         root.reader-tool = 1;
+                                        root.text-editor-open = false;
                                         root.clear-text-selection();
                                     }
                                 }
                             }
+
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+
+                            // Highlight (apply active color) + tiny swatch picker toggle
                             VerticalLayout {
                                 alignment: center;
-                                ToolbarDropBtn {
+                                IconBtn {
+                                    btn-size: 28px;
                                     icon: Icons.highlighter;
-                                    open: root.open-menu == 1;
+                                    icon-tint: root.highlight-color-idx == 0 ? #D9A900
+                                        : (root.highlight-color-idx == 1 ? #28A756
+                                        : (root.highlight-color-idx == 2 ? #2B82E0
+                                        : (root.highlight-color-idx == 3 ? #D94F8C : #DE7A14)));
                                     clicked => {
-                                        root.open-menu = root.open-menu == 1 ? 0 : 1;
-                                        root.search-open = false;
-                                        root.comments-open = false;
-                                        root.right-panel-open = false;
+                                        root.open-menu = 0;
+                                        root.markup-selected-text("highlight");
                                     }
                                 }
                             }
                             VerticalLayout {
                                 alignment: center;
+                                Rectangle {
+                                    width: 18px;
+                                    height: 26px;
+                                    border-radius: 6px;
+                                    background: root.open-menu == 1 ? Theme.glass-hover : (hlsw-t.has-hover ? Theme.glass-hover : transparent);
+                                    Rectangle {
+                                        x: 4px; y: 8px;
+                                        width: 10px; height: 10px; border-radius: 5px;
+                                        background: root.highlight-color-idx == 0 ? #FFE04A
+                                            : (root.highlight-color-idx == 1 ? #74E096
+                                            : (root.highlight-color-idx == 2 ? #64B5FF
+                                            : (root.highlight-color-idx == 3 ? #FF82B8 : #FFB057)));
+                                        border-width: 1px;
+                                        border-color: #00000030;
+                                    }
+                                    hlsw-t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.open-menu = root.open-menu == 1 ? 0 : 1;
+                                            root.search-open = false;
+                                            root.props-open = false;
+                                            root.text-editor-open = false;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Underline
+                            VerticalLayout {
+                                alignment: center;
                                 IconBtn {
                                     btn-size: 28px;
-                                    icon: Icons.comment;
-                                    active: root.comments-open;
+                                    icon: Icons.underline;
                                     clicked => {
-                                        root.comments-open = !root.comments-open;
                                         root.open-menu = 0;
-                                        root.right-panel-open = false;
-                                        if root.comments-open { root.search-open = false; }
+                                        root.markup-selected-text("underline");
+                                    }
+                                }
+                            }
+
+                            // Strikethrough
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.strikethrough;
+                                    clicked => {
+                                        root.open-menu = 0;
+                                        root.markup-selected-text("strikeout");
+                                    }
+                                }
+                            }
+
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+
+                            // Pencil / Freehand Draw
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.pencil;
+                                    active: root.reader-tool == 2;
+                                    clicked => {
+                                        root.reader-tool = root.reader-tool == 2 ? 0 : 2;
+                                        root.open-menu = 0;
+                                        root.text-editor-open = false;
+                                        root.search-open = false;
+                                        root.props-open = false;
+                                        root.clear-text-selection();
+                                    }
+                                }
+                            }
+
+                            // Text Edit / Insert Text
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 28px;
+                                    icon: Icons.text-type;
+                                    active: root.text-editor-open || root.reader-tool == 3;
+                                    clicked => {
+                                        if root.text-editor-open {
+                                            root.text-editor-open = false;
+                                            root.reader-tool = 0;
+                                        } else {
+                                            root.reader-tool = 3;
+                                            root.text-editor-open = true;
+                                            root.open-menu = 0;
+                                            root.search-open = false;
+                                            root.props-open = false;
+                                            root.clear-text-selection();
+                                            root.pdf-text-refresh();
+                                        }
                                     }
                                 }
                             }
@@ -1090,7 +1266,7 @@ export component ViewerView inherits VerticalLayout {
 
                         Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
 
-                        // Search trigger
+                        // Search trigger (`Ctrl+F`)
                         VerticalLayout {
                             alignment: center;
                             IconBtn {
@@ -1100,8 +1276,8 @@ export component ViewerView inherits VerticalLayout {
                                 clicked => {
                                     root.search-open = !root.search-open;
                                     root.open-menu = 0;
-                                    root.right-panel-open = false;
-                                    if root.search-open { root.comments-open = false; }
+                                    root.props-open = false;
+                                    root.text-editor-open = false;
                                 }
                             }
                         }
@@ -1119,152 +1295,128 @@ export component ViewerView inherits VerticalLayout {
                 }
             }
 
-            // ---- Floating Text Selection Action Pill (Highlight / Underline / Strike / Comment / Copy) ----
-            if root.doc-kind-id == 0 && root.has-text-selection: Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: 60px;
-                height: 34px;
-                border-radius: Theme.radius-pill;
-                background: #1C202CF2;
-                border-width: 1px;
-                border-color: #FFFFFF26;
-                drop-shadow-blur: 16px;
-                drop-shadow-color: #00000048;
-                drop-shadow-offset-y: 4px;
-
-                TouchArea { width: 100%; height: 100%; }
-
-                HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    spacing: 2px;
-                    alignment: center;
-
-                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; icon-tint: Candy.lemon; clicked => { root.markup-selected-text("highlight"); } } }
-                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.underline; icon-tint: Candy.sky; clicked => { root.markup-selected-text("underline"); } } }
-                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.strikethrough; icon-tint: Candy.tomato; clicked => { root.markup-selected-text("strikeout"); } } }
-                    Rectangle { width: 1px; height: 16px; background: #FFFFFF26; y: 9px; }
-                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.comment; icon-tint: #EEF1FF; clicked => { root.comment-selected-text(); } } }
-                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.copy; icon-tint: #EEF1FF; clicked => { root.copy-selected-text(); } } }
-                    VerticalLayout { alignment: center; IconBtn { btn-size: 24px; icon: Icons.x; icon-tint: #EEF1FFA0; clicked => { root.clear-text-selection(); } } }
-                }
-            }
-
-            // ---- Click-outside scrim when a dropdown or Info popover is open ----
+            // ---- Click-outside scrim when a dropdown is open ----
             if root.open-menu != 0: TouchArea {
                 width: parent.width;
                 height: parent.height;
                 clicked => { root.open-menu = 0; }
             }
 
-            // ---- DROPDOWN 1: Markup Menu (compact, content-fitted) ----
+            // ---- POPOVER 1: Highlight Color Swatches (tight height right below the pill!) ----
             if root.open-menu == 1 && root.doc-kind-id == 0: Rectangle {
-                x: Math.max(12px, (parent.width - self.width) / 2 - 120px);
+                x: Math.max(12px, (parent.width - self.width) / 2 - 140px);
                 y: 58px;
-                width: 176px;
-                border-radius: 13px;
-                background: Theme.dark ? #1B2133F7 : #FFFFFFFA;
+                width: 170px;
+                height: 38px;
+                border-radius: 19px;
+                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
                 border-width: 1px;
                 border-color: Theme.dark ? #FFFFFF28 : #1720331A;
-                drop-shadow-blur: 22px;
-                drop-shadow-color: #00000040;
-                drop-shadow-offset-y: 8px;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000038;
+                drop-shadow-offset-y: 5px;
 
                 TouchArea { width: 100%; height: 100%; }
 
-                VerticalLayout {
-                    padding: 5px;
-                    spacing: 2px;
-                    DropdownRow { icon: Icons.highlighter; icon-tint: Candy.lemon; label: "Highlight"; clicked => { root.open-menu = 0; root.markup-selected-text("highlight"); } }
-                    DropdownRow { icon: Icons.underline; icon-tint: Candy.sky; label: "Underline"; clicked => { root.open-menu = 0; root.markup-selected-text("underline"); } }
-                    DropdownRow { icon: Icons.strikethrough; icon-tint: Candy.tomato; label: "Strikethrough"; clicked => { root.open-menu = 0; root.markup-selected-text("strikeout"); } }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    alignment: center;
+
+                    SwatchDot { swatch-color: #FFE04A; selected: root.highlight-color-idx == 0; clicked => { root.highlight-color-idx = 0; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
+                    SwatchDot { swatch-color: #74E096; selected: root.highlight-color-idx == 1; clicked => { root.highlight-color-idx = 1; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
+                    SwatchDot { swatch-color: #64B5FF; selected: root.highlight-color-idx == 2; clicked => { root.highlight-color-idx = 2; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
+                    SwatchDot { swatch-color: #FF82B8; selected: root.highlight-color-idx == 3; clicked => { root.highlight-color-idx = 3; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
+                    SwatchDot { swatch-color: #FFB057; selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
                 }
             }
 
-            // ---- DROPDOWN 2: Pages ⋯ Menu (compact, content-fitted) ----
+            // ---- DROPDOWN 2: Pages Menu (strictly content-fitted height!) ----
             if root.open-menu == 2 && root.doc-kind-id == 0: Rectangle {
-                x: Math.max(12px, parent.width - self.width - 134px);
+                x: Math.max(12px, parent.width - self.width - 210px);
                 y: 6px;
                 width: 196px;
+                height: pages-menu-col.preferred-height;
                 border-radius: 13px;
-                background: Theme.dark ? #1B2133F7 : #FFFFFFFA;
+                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
                 border-width: 1px;
                 border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                 drop-shadow-blur: 22px;
                 drop-shadow-color: #00000040;
                 drop-shadow-offset-y: 8px;
+                clip: true;
 
                 TouchArea { width: 100%; height: 100%; }
 
-                VerticalLayout {
-                    padding: 5px;
+                pages-menu-col := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    padding: 6px;
                     spacing: 2px;
                     DropdownRow { icon: Icons.rotate-ccw; label: "Rotate 90° Left"; clicked => { root.open-menu = 0; root.rotate-ccw(); } }
                     DropdownRow { icon: Icons.rotate-cw; label: "Rotate 90° Right"; clicked => { root.open-menu = 0; root.rotate-cw(); } }
                     DropdownRow { icon: Icons.copy; label: "Duplicate Page"; clicked => { root.open-menu = 0; root.duplicate-page(); } }
                     DropdownRow { icon: Icons.plus; label: "Add Blank Page"; clicked => { root.open-menu = 0; root.insert-blank-page(); } }
                     Rectangle { height: 1px; background: Theme.line; }
-                    DropdownRow { icon: Icons.trash; danger: true; label: "Delete Pages..."; badge: root.page-count + "p"; clicked => { root.open-menu = 0; root.open-page-manager(); } }
-                    DropdownRow { icon: Icons.layers; label: "Extract / Organize..."; clicked => { root.open-menu = 0; root.open-page-manager(); } }
-                    DropdownRow { icon: Icons.merge; icon-tint: Candy.sky; label: "Merge PDFs..."; clicked => { root.open-menu = 0; root.open-merge-pdfs(); } }
-                    DropdownRow { icon: Icons.split; icon-tint: Candy.grape; label: "Split PDF..."; clicked => { root.open-menu = 0; root.open-split-pdf(); } }
+                    DropdownRow { icon: Icons.layers; label: "Organize Pages..."; badge: root.page-count + "p"; clicked => { root.open-menu = 0; root.open-page-manager(); } }
+                    DropdownRow { icon: Icons.merge; icon-tint: Candy.sky; label: "Merge PDF..."; clicked => { root.open-menu = 0; root.open-merge-pdfs(); } }
                 }
             }
 
-            // ---- DROPDOWN 3: Sign Menu (compact, content-fitted) ----
-            if root.open-menu == 3 && root.doc-kind-id == 0: Rectangle {
-                x: Math.max(12px, parent.width - self.width - 216px);
-                y: 6px;
-                width: 186px;
-                border-radius: 13px;
-                background: Theme.dark ? #1B2133F7 : #FFFFFFFA;
+            // ---- Compact Freehand Draw Bar (visible while Pencil tool is active) ----
+            if root.doc-kind-id == 0 && root.reader-tool == 2 && !root.search-open: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 58px;
+                width: ink-bar-row.preferred-width;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.dark ? #1B2133F5 : #FFFFFFFA;
                 border-width: 1px;
                 border-color: Theme.dark ? #FFFFFF28 : #1720331A;
-                drop-shadow-blur: 22px;
-                drop-shadow-color: #00000040;
-                drop-shadow-offset-y: 8px;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: #00000038;
+                drop-shadow-offset-y: 5px;
 
                 TouchArea { width: 100%; height: 100%; }
 
-                VerticalLayout {
-                    padding: 5px;
-                    spacing: 2px;
-                    DropdownRow { icon: Icons.signature; icon-tint: Candy.grape; label: "Place Signature..."; clicked => { root.open-menu = 0; root.open-signature-modal(); } }
-                    DropdownRow {
-                        icon: Icons.form-input;
-                        icon-tint: Candy.mint;
-                        label: "Fill Form Fields";
-                        badge: root.form-field-count > 0 ? (root.form-field-count + "") : "";
-                        clicked => { root.open-menu = 0; root.open-forms-modal(); }
+                ink-bar-row := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    SwatchDot { swatch-color: #172033; selected: root.ink-color-idx == 0; clicked => { root.ink-color-idx = 0; } }
+                    SwatchDot { swatch-color: #2563EB; selected: root.ink-color-idx == 1; clicked => { root.ink-color-idx = 1; } }
+                    SwatchDot { swatch-color: #DC2626; selected: root.ink-color-idx == 2; clicked => { root.ink-color-idx = 2; } }
+                    SwatchDot { swatch-color: #059669; selected: root.ink-color-idx == 3; clicked => { root.ink-color-idx = 3; } }
+                    SwatchDot { swatch-color: #D97706; selected: root.ink-color-idx == 4; clicked => { root.ink-color-idx = 4; } }
+
+                    Rectangle { width: 1px; height: 16px; background: Theme.line; y: 10px; }
+
+                    for sz[idx] in ["S", "M", "L"]: Rectangle {
+                        width: 24px;
+                        height: 22px;
+                        y: 7px;
+                        border-radius: 6px;
+                        background: root.ink-width-idx == idx ? Theme.pill-active-bg : transparent;
+                        border-width: root.ink-width-idx == idx ? 1px : 0px;
+                        border-color: Theme.pill-active-border;
+                        Text {
+                            text: sz;
+                            font-family: Theme.font-sans;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: root.ink-width-idx == idx ? Theme.pill-active-ink : Theme.ink-soft;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.ink-width-idx = idx; } }
                     }
-                }
-            }
 
-            // ---- DROPDOWN 4: View & Layout Menu ([ ] ▾, compact, content-fitted) ----
-            if root.open-menu == 4: Rectangle {
-                x: parent.width - self.width - 84px;
-                y: 6px;
-                width: 204px;
-                border-radius: 13px;
-                background: Theme.dark ? #1B2133F7 : #FFFFFFFA;
-                border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
-                drop-shadow-blur: 22px;
-                drop-shadow-color: #00000040;
-                drop-shadow-offset-y: 8px;
-
-                TouchArea { width: 100%; height: 100%; }
-
-                VerticalLayout {
-                    padding: 5px;
-                    spacing: 2px;
-                    DropdownRow { icon: Icons.maximize; label: root.is-fullscreen ? "Exit Fullscreen" : "Fullscreen"; badge: "F11"; clicked => { root.open-menu = 0; root.toggle-fullscreen(); } }
-                    Rectangle { height: 1px; background: Theme.line; }
-                    DropdownRow { icon: Icons.view-vertical; label: "Vertical Scroll"; badge: "Ctrl+M"; active: root.view-mode == 0; clicked => { root.open-menu = 0; root.set-view-mode(0); } }
-                    DropdownRow { icon: Icons.view-horizontal; label: "Horizontal Scroll"; active: root.view-mode == 1; clicked => { root.open-menu = 0; root.set-view-mode(1); } }
-                    DropdownRow { icon: Icons.contrast; label: "Dark Canvas"; active: root.reader-dark-canvas; clicked => { root.open-menu = 0; root.toggle-dark-canvas(); } }
-                    Rectangle { height: 1px; background: Theme.line; }
-                    DropdownRow { icon: Icons.keyboard; label: "Shortcuts"; badge: "?"; clicked => { root.open-menu = 0; root.open-shortcuts(); } }
+                    Rectangle { width: 1px; height: 16px; background: Theme.line; y: 10px; }
+                    IconBtn { btn-size: 24px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.reader-tool = 0; } }
                 }
             }
 
@@ -1332,14 +1484,14 @@ export component ViewerView inherits VerticalLayout {
                 }
             }
 
-            // ---- Floating Comments & Highlight Popover (PDF) ----
-            if root.comments-open && root.doc-kind-id == 0: Rectangle {
+            // ---- Floating Insert / Edit Text Popover (PDF, strictly content-fitted!) ----
+            if root.text-editor-open && root.doc-kind-id == 0: Rectangle {
                 x: Math.max(12px, (parent.width - self.width) / 2);
                 y: 58px;
-                width: Math.min(330px, parent.width - 28px);
-                height: Math.min(410px, parent.height - 96px);
-                border-radius: 16px;
-                background: Theme.dark ? #1B2133F7 : #FFFFFFFA;
+                width: Math.min(340px, parent.width - 28px);
+                height: Math.min(text-ed-col.preferred-height, parent.height - 76px);
+                border-radius: 15px;
+                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
                 border-width: 1px;
                 border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                 drop-shadow-blur: 24px;
@@ -1349,82 +1501,161 @@ export component ViewerView inherits VerticalLayout {
 
                 TouchArea { width: 100%; height: 100%; }
 
-                VerticalLayout {
-                    padding: 13px;
-                    spacing: 9px;
+                Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.width;
+                    content-height: text-ed-col.preferred-height;
 
-                    HorizontalLayout {
-                        Text { text: "NOTES & HIGHLIGHTS"; font-family: Theme.font-sans; font-size: 10px; font-weight: 700; letter-spacing: 1.0px; color: Theme.ink-faint; horizontal-stretch: 1; vertical-alignment: center; }
-                        IconBtn { btn-size: 24px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.comments-open = false; } }
-                    }
+                    text-ed-col := VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        padding: 13px;
+                        spacing: 9px;
 
-                    Rectangle {
-                        height: 56px;
-                        border-radius: 9px;
-                        background: Theme.input-bg;
-                        border-width: c-in.has-focus ? 1.5px : 1px;
-                        border-color: c-in.has-focus ? Theme.pill-active-border : Theme.rim;
-                        clip: true;
-                        TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { c-in.focus(); } }
-                        if root.new-comment-text == "": Text { x: 9px; y: 7px; width: parent.width - 18px; text: "Add a note on page " + (root.current-page + 1) + "..."; font-family: Theme.font-sans; font-size: 11.8px; color: Theme.ink-faint; }
-                        c-in := TextInput { x: 9px; y: 7px; width: parent.width - 18px; height: parent.height - 14px; text <=> root.new-comment-text; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink; wrap: word-wrap; single-line: false; }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        CandyPill {
-                            horizontal-stretch: 1; pill-height: 28px; label: "Add Note"; icon: Icons.comment; tint: Theme.pill-active-bg;
-                            clicked => { if root.new-comment-text != "" { root.add-comment(root.new-comment-text); root.new-comment-text = ""; } }
-                        }
-                        IconBtn { btn-size: 28px; icon: Icons.download; icon-tint: Theme.ink-soft; clicked => { root.export-highlights-md(); } }
-                    }
-
-                    Rectangle {
-                        height: 28px;
-                        border-radius: 8px;
-                        background: Theme.input-bg;
-                        border-width: hl-in.has-focus ? 1.5px : 1px;
-                        border-color: hl-in.has-focus ? Candy.tangerine : Theme.rim;
-                        clip: true;
-                        TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { hl-in.focus(); } }
-                        if root.quick-highlight-text == "": Text { x: 9px; width: parent.width - 40px; height: parent.height; text: "Highlight phrase on page " + (root.current-page + 1) + "..."; font-family: Theme.font-sans; font-size: 11.2px; color: Theme.ink-faint; vertical-alignment: center; overflow: elide; }
                         HorizontalLayout {
-                            padding-left: 9px; padding-right: 4px; spacing: 4px;
-                            hl-in := TextInput {
-                                horizontal-stretch: 1; min-width: 0px; height: 100%; text <=> root.quick-highlight-text;
-                                font-family: Theme.font-sans; font-size: 11.8px; color: Theme.ink; vertical-alignment: center;
-                                accepted => { if root.quick-highlight-text != "" { root.highlight-text-on-page(root.quick-highlight-text); root.quick-highlight-text = ""; } }
+                            spacing: 6px;
+                            Text {
+                                text: root.pdf-text-edit-index > 0 ? "EDIT TEXT" : "INSERT TEXT";
+                                font-family: Theme.font-sans;
+                                font-size: 10px;
+                                font-weight: 700;
+                                letter-spacing: 1.0px;
+                                color: Theme.ink-faint;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
                             }
-                            VerticalLayout {
-                                alignment: center;
-                                IconBtn { btn-size: 20px; icon: Icons.highlighter; icon-tint: root.quick-highlight-text != "" ? Candy.tangerine : Theme.ink-faint; clicked => { if root.quick-highlight-text != "" { root.highlight-text-on-page(root.quick-highlight-text); root.quick-highlight-text = ""; } } }
+                            if root.pdf-text-place-label != "": Text {
+                                text: root.pdf-text-place-label;
+                                font-family: Theme.font-mono;
+                                font-size: 10px;
+                                color: Candy.sky;
+                                vertical-alignment: center;
+                            }
+                            IconBtn {
+                                btn-size: 22px;
+                                icon: Icons.x;
+                                icon-tint: Theme.ink-soft;
+                                clicked => {
+                                    root.text-editor-open = false;
+                                    root.reader-tool = 0;
+                                }
                             }
                         }
-                    }
 
-                    Rectangle { height: 1px; background: Theme.line; }
+                        // Text input box
+                        Rectangle {
+                            height: 60px;
+                            border-radius: 9px;
+                            background: Theme.input-bg;
+                            border-width: ptxt-in.has-focus ? 1.5px : 1px;
+                            border-color: ptxt-in.has-focus ? Candy.sky : Theme.rim;
+                            clip: true;
+                            TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { ptxt-in.focus(); } }
+                            if root.pdf-text-input == "": Text {
+                                x: 9px; y: 7px; width: parent.width - 18px;
+                                text: "Type text (or click page to position)...";
+                                font-family: Theme.font-sans; font-size: 11.8px; color: Theme.ink-faint;
+                            }
+                            ptxt-in := TextInput {
+                                x: 9px; y: 7px; width: parent.width - 18px; height: parent.height - 14px;
+                                text <=> root.pdf-text-input;
+                                font-family: Theme.font-sans; font-size: 12px; color: Theme.ink;
+                                wrap: word-wrap; single-line: false;
+                            }
+                        }
 
-                    Flickable {
-                        vertical-stretch: 1;
-                        content-width: self.width;
-                        content-height: Math.max(self.height, cm-list.preferred-height + 8px);
-                        cm-list := VerticalLayout {
-                            x: 0px; y: 0px; width: parent.width; spacing: 6px;
-                            if root.comments.length == 0: Text { text: "No notes or highlights yet."; font-family: Theme.font-sans; font-size: 11.8px; color: Theme.ink-faint; horizontal-alignment: center; }
-                            for cm in root.comments: Rectangle {
-                                border-radius: 9px;
-                                background: cm-t.has-hover ? Theme.glass-hover : Theme.input-bg;
-                                border-width: 1px; border-color: Theme.rim;
-                                cm-t := TouchArea {
-                                    width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.goto-page(cm.page); }
-                                    VerticalLayout {
-                                        padding: 8px; spacing: 3px;
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            Text { text: cm.kind + " · p." + (cm.page + 1); font-family: Theme.font-sans; font-size: 10.5px; font-weight: 700; color: Candy.tangerine; horizontal-stretch: 1; vertical-alignment: center; }
-                                            IconBtn { btn-size: 20px; icon: Icons.trash; danger: true; icon-tint: cm-t.has-hover ? Candy.tomato : Theme.ink-faint; clicked => { root.delete-comment(cm.page, cm.index); } }
+                        // Font size, Bold, Italic
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                height: 28px;
+                                border-radius: 8px;
+                                background: Theme.input-bg;
+                                border-width: 1px;
+                                border-color: Theme.rim;
+                                HorizontalLayout {
+                                    padding-left: 4px; padding-right: 4px; spacing: 4px; alignment: center;
+                                    IconBtn { btn-size: 20px; icon: Icons.chevron-left; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-size = Math.max(8, root.pdf-text-size - 1); } }
+                                    Text { text: root.pdf-text-size + "pt"; font-family: Theme.font-mono; font-size: 11px; color: Theme.ink; min-width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                                    IconBtn { btn-size: 20px; icon: Icons.chevron-right; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-size = Math.min(72, root.pdf-text-size + 1); } }
+                                }
+                            }
+                            Rectangle {
+                                width: 28px; height: 28px; border-radius: 7px;
+                                background: root.pdf-text-bold ? Theme.pill-active-bg : Theme.input-bg;
+                                border-width: 1px;
+                                border-color: root.pdf-text-bold ? Theme.pill-active-border : Theme.rim;
+                                Icon { data: Icons.bold; icon-size: 13px; tint: root.pdf-text-bold ? Theme.pill-active-ink : Theme.ink; x: 7.5px; y: 7.5px; }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.pdf-text-bold = !root.pdf-text-bold; } }
+                            }
+                            Rectangle {
+                                width: 28px; height: 28px; border-radius: 7px;
+                                background: root.pdf-text-italic ? Theme.pill-active-bg : Theme.input-bg;
+                                border-width: 1px;
+                                border-color: root.pdf-text-italic ? Theme.pill-active-border : Theme.rim;
+                                Icon { data: Icons.italic; icon-size: 13px; tint: root.pdf-text-italic ? Theme.pill-active-ink : Theme.ink; x: 7.5px; y: 7.5px; }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.pdf-text-italic = !root.pdf-text-italic; } }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        // Color swatches + Apply / Cancel
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: center;
+                            SwatchDot { swatch-color: #172033; selected: root.pdf-text-color-idx == 0; clicked => { root.pdf-text-color-idx = 0; } }
+                            SwatchDot { swatch-color: #2563EB; selected: root.pdf-text-color-idx == 1; clicked => { root.pdf-text-color-idx = 1; } }
+                            SwatchDot { swatch-color: #DC2626; selected: root.pdf-text-color-idx == 2; clicked => { root.pdf-text-color-idx = 2; } }
+                            SwatchDot { swatch-color: #059669; selected: root.pdf-text-color-idx == 3; clicked => { root.pdf-text-color-idx = 3; } }
+                            SwatchDot { swatch-color: #D97706; selected: root.pdf-text-color-idx == 4; clicked => { root.pdf-text-color-idx = 4; } }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.pdf-text-edit-index > 0: CandyPill {
+                                pill-height: 27px; label: "Cancel"; filled: false;
+                                clicked => { root.pdf-text-cancel-edit(); }
+                            }
+                            CandyPill {
+                                pill-height: 27px;
+                                label: root.pdf-text-edit-index > 0 ? "Update" : "Add";
+                                tint: Candy.sky;
+                                clicked => { root.pdf-text-apply(); }
+                            }
+                        }
+
+                        // Existing added text boxes on this page
+                        if root.added-text-items.length > 0: VerticalLayout {
+                            spacing: 4px;
+                            Rectangle { height: 1px; background: Theme.line; }
+                            Text {
+                                text: "ON THIS PAGE (" + root.added-text-items.length + ")";
+                                font-family: Theme.font-sans; font-size: 9.5px; font-weight: 700; letter-spacing: 0.9px; color: Theme.ink-faint;
+                            }
+                            for it in root.added-text-items: Rectangle {
+                                height: 30px;
+                                border-radius: 7px;
+                                background: it.index == root.pdf-text-edit-index
+                                    ? Theme.pill-active-bg
+                                    : (ait.has-hover ? Theme.glass-hover : Theme.input-bg);
+                                border-width: 1px;
+                                border-color: it.index == root.pdf-text-edit-index ? Theme.pill-active-border : Theme.rim;
+                                ait := TouchArea {
+                                    width: 100%; height: 100%;
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 4px; spacing: 4px;
+                                        Text {
+                                            text: it.text;
+                                            font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink;
+                                            vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px;
                                         }
-                                        if cm.contents != "": Text { text: cm.contents; font-family: Theme.font-sans; font-size: 11.8px; color: Theme.ink; wrap: word-wrap; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            IconBtn { btn-size: 22px; icon: Icons.edit; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-edit-item(it.page, it.index); } }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            IconBtn { btn-size: 22px; icon: Icons.trash; danger: true; icon-tint: Candy.tomato; clicked => { root.pdf-text-delete-item(it.page, it.index); } }
+                                        }
                                     }
                                 }
                             }
@@ -1542,111 +1773,57 @@ export component ViewerView inherits VerticalLayout {
             }
         }
 
-        // ==================== COMPACT INFORMATION & EXPORT POPOVER (`i`) ====================
-        // Replaces the permanent right-hand Inspector sidebar so the document gets full width!
-        if root.right-panel-open: Rectangle {
-            x: root.doc-kind-id == 3
-                ? (parent.width - self.width - 14px)
-                : Math.max(12px, (parent.width - self.width) / 2 - 40px);
-            y: root.doc-kind-id == 3 ? 10px : 58px;
-            width: Math.min(316px, parent.width - 28px);
-            height: Math.min(info-col.preferred-height + 24px, parent.height - 84px);
-            border-radius: 16px;
+        // ==================== READ-ONLY DOCUMENT PROPERTIES POPOVER (`i` beside filename) ====================
+        if root.props-open: Rectangle {
+            x: 16px;
+            y: 8px;
+            width: Math.min(320px, parent.width - 32px);
+            height: props-col.preferred-height;
+            border-radius: 15px;
             background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
             border-width: 1px;
             border-color: Theme.dark ? #FFFFFF28 : #1720331A;
-            drop-shadow-blur: 26px;
+            drop-shadow-blur: 24px;
             drop-shadow-color: #00000048;
             drop-shadow-offset-y: 8px;
             clip: true;
 
             TouchArea { width: 100%; height: 100%; }
 
-            Flickable {
+            props-col := VerticalLayout {
+                x: 0px;
+                y: 0px;
                 width: parent.width;
-                height: parent.height;
-                content-width: self.width;
-                content-height: info-col.preferred-height + 24px;
+                padding: 14px;
+                spacing: 8px;
 
-                info-col := VerticalLayout {
-                    x: 0px; y: 0px; width: parent.width;
-                    padding: 14px;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        Text { text: "INFO & EXPORT"; font-family: Theme.font-sans; font-size: 10px; font-weight: 700; letter-spacing: 1.0px; color: Theme.ink-faint; horizontal-stretch: 1; vertical-alignment: center; }
-                        IconBtn { btn-size: 24px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.right-panel-open = false; } }
+                HorizontalLayout {
+                    Text {
+                        text: "DOCUMENT PROPERTIES";
+                        font-family: Theme.font-sans;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1.0px;
+                        color: Theme.ink-faint;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
                     }
+                    IconBtn { btn-size: 22px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.props-open = false; } }
+                }
 
-                    // Metadata summary
-                    VerticalLayout {
-                        spacing: 4px;
-                        Text { text: root.doc-name; font-family: Theme.font-sans; font-size: 12.8px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
-                        if root.doc-title != "": Text { text: "Title: " + root.doc-title; font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; wrap: word-wrap; }
-                        if root.doc-author != "": Text { text: "Author: " + root.doc-author; font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; wrap: word-wrap; }
-                        if root.doc-kind-id != 3: Text { text: "Format: " + root.doc-kind + (root.doc-version != "" ? (" · PDF " + root.doc-version) : ""); font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; }
-                        if root.doc-kind-id != 3: Text { text: "Pages: " + root.page-count + (root.doc-page-size != "" ? (" · " + root.doc-page-size) : ""); font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; }
-                        if root.doc-kind-id == 3: Text { text: "Sheets: " + root.sheet-tabs.length + " · " + root.sheet-row-count + "×" + root.sheet-col-count; font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; }
-                        if root.doc-size != "": Text { text: "Size: " + root.doc-size + (root.doc-encrypted ? " · Protected" : ""); font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; }
-                    }
+                Rectangle { height: 1px; background: Theme.line; }
 
-                    Rectangle { height: 1px; background: Theme.line; }
-
-                    // Quick export & save actions (compact menu rows)
-                    VerticalLayout {
-                        spacing: 2px;
-                        DropdownRow { icon: Icons.save; label: "Save As..."; clicked => { root.right-panel-open = false; root.save-as(); } }
-                        if root.doc-kind-id != 0: DropdownRow { icon: Icons.download; icon-tint: Candy.sky; label: "Export as PDF"; clicked => { root.right-panel-open = false; root.export-pdf(); } }
-                        if root.doc-kind-id == 0: DropdownRow { icon: Icons.file-text; icon-tint: Candy.sky; label: "Extract Text (.txt)"; clicked => { root.right-panel-open = false; root.export-text(); } }
-                        if root.doc-kind-id == 0: DropdownRow { icon: Icons.highlighter; icon-tint: Candy.tangerine; label: "Highlights → Markdown"; clicked => { root.right-panel-open = false; root.export-highlights-md(); } }
-                    }
-
-                    // Embedded Outline when present
-                    if root.outline.length > 0 && root.doc-kind-id != 3: VerticalLayout {
-                        spacing: 4px;
-                        Rectangle { height: 1px; background: Theme.line; }
-                        Text { text: "OUTLINE (" + root.outline.length + ")"; font-family: Theme.font-sans; font-size: 10px; font-weight: 700; letter-spacing: 1.0px; color: Theme.ink-faint; }
-                        for entry in root.outline: Rectangle {
-                            height: 26px; border-radius: 6px;
-                            background: ot.has-hover ? Theme.glass-hover : transparent;
-                            HorizontalLayout {
-                                padding-left: 6px + Math.min(entry.level, 3) * 10px; padding-right: 6px; spacing: 6px;
-                                Text { text: entry.title; font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                if entry.page >= 0: Text { text: (entry.page + 1); font-family: Theme.font-mono; font-size: 10px; color: Theme.ink-faint; vertical-alignment: center; }
-                            }
-                            ot := TouchArea { mouse-cursor: pointer; clicked => { if entry.page >= 0 { root.goto-page(entry.page); root.right-panel-open = false; } } }
-                        }
-                    }
-
-                    // Page Text / Slide Notes / Sheet Cell quick copy
-                    if (root.doc-kind-id == 0 || root.doc-kind-id == 1) && root.page-text != "": VerticalLayout {
-                        spacing: 4px;
-                        Rectangle { height: 1px; background: Theme.line; }
-                        HorizontalLayout {
-                            Text { text: "PAGE TEXT"; font-family: Theme.font-sans; font-size: 10px; font-weight: 700; letter-spacing: 1.0px; color: Theme.ink-faint; horizontal-stretch: 1; vertical-alignment: center; }
-                            CandyPill { pill-height: 24px; label: "Copy"; icon: Icons.copy; filled: false; clicked => { root.copy-page-text(); } }
-                        }
-                    }
-
-                    if root.doc-kind-id == 2 && root.slide-notes != "": VerticalLayout {
-                        spacing: 4px;
-                        Rectangle { height: 1px; background: Theme.line; }
-                        HorizontalLayout {
-                            Text { text: "SLIDE NOTES"; font-family: Theme.font-sans; font-size: 10px; font-weight: 700; letter-spacing: 1.0px; color: Theme.ink-faint; horizontal-stretch: 1; vertical-alignment: center; }
-                            CandyPill { pill-height: 24px; label: "Copy"; icon: Icons.copy; filled: false; clicked => { root.copy-text(root.slide-notes); } }
-                        }
-                        Text { text: root.slide-notes; font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; wrap: word-wrap; }
-                    }
-
-                    if root.doc-kind-id == 3: VerticalLayout {
-                        spacing: 4px;
-                        Rectangle { height: 1px; background: Theme.line; }
-                        HorizontalLayout {
-                            Text { text: "ACTIVE CELL (" + root.selected-cell-ref + ")"; font-family: Theme.font-sans; font-size: 10px; font-weight: 700; letter-spacing: 1.0px; color: Theme.ink-faint; horizontal-stretch: 1; vertical-alignment: center; }
-                            if root.formula-text != "": CandyPill { pill-height: 24px; label: "Copy"; icon: Icons.copy; filled: false; clicked => { root.copy-text(root.formula-text); } }
-                        }
-                        Text { text: root.formula-text != "" ? root.formula-text : "(Empty cell)"; font-family: Theme.font-mono; font-size: 11.5px; color: root.formula-text != "" ? Theme.ink : Theme.ink-faint; wrap: word-wrap; }
-                    }
+                VerticalLayout {
+                    spacing: 5px;
+                    Text { text: root.doc-name; font-family: Theme.font-sans; font-size: 12.8px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                    if root.doc-author != "": Text { text: "Author: " + root.doc-author; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; wrap: word-wrap; }
+                    if root.doc-kind-id != 3: Text { text: "Format: " + root.doc-kind + (root.doc-version != "" ? (" · PDF " + root.doc-version) : ""); font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id != 3: Text { text: "Pages: " + root.page-count; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id != 3 && root.doc-page-size != "": Text { text: "Page Size: " + root.doc-page-size; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id == 3: Text { text: "Format: " + root.doc-kind + " · " + root.sheet-tabs.length + " sheet(s)"; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-kind-id == 3: Text { text: "Dimensions: " + root.sheet-row-count + " rows × " + root.sheet-col-count + " cols"; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-size != "": Text { text: "Size: " + root.doc-size + (root.doc-encrypted ? " · Protected" : ""); font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
+                    if root.doc-path != "": Text { text: "Path: " + root.doc-path; font-family: Theme.font-mono; font-size: 10.2px; color: Theme.ink-faint; wrap: word-wrap; }
                 }
             }
         }

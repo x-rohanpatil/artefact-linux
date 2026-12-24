@@ -100,6 +100,12 @@ struct AppState {
     sel_end_glyph: Option<u32>,
     sel_rects: Vec<[f32; 4]>,
     sel_text: String,
+    // Freehand pencil drawing state (page-point coordinates)
+    ink_page: Option<u32>,
+    ink_stroke: Vec<[f32; 2]>,
+    // Insert / Edit PDF text state
+    pdf_text_pos: Option<(u32, f32, f32)>,
+    added_texts: Vec<engine_bridge::AddedTextItem>,
     // Signature drawing pad (normalized 0..1 strokes)
     sig_strokes: Vec<Vec<[f32; 2]>>,
     // Cached form widgets for editing inside Form Fields modal
@@ -828,6 +834,7 @@ fn format_page_size(page: Option<&artefact::PageInfo>) -> String {
 fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
     ui.set_doc_open(true);
     ui.set_doc_name(info.name.clone().into());
+    ui.set_doc_path(info.path.clone().unwrap_or_default().into());
     ui.set_doc_kind(file_kind_badge(&info.name).into());
     ui.set_doc_kind_id(kind_id(info.kind));
     ui.set_doc_dirty(info.dirty);
@@ -992,6 +999,94 @@ fn update_selection_rects(
     sync_visible_slices(ui, state, true);
 }
 
+fn highlight_color_hex(idx: i32) -> &'static str {
+    match idx {
+        1 => "#74E096",
+        2 => "#64B5FF",
+        3 => "#FF82B8",
+        4 => "#FFB057",
+        _ => "#FFE04A",
+    }
+}
+
+fn ink_color_hex(idx: i32) -> &'static str {
+    match idx {
+        1 => "#2563EB",
+        2 => "#DC2626",
+        3 => "#059669",
+        4 => "#D97706",
+        _ => "#172033",
+    }
+}
+
+fn ink_color_slint(idx: i32) -> slint::Color {
+    match idx {
+        1 => slint::Color::from_rgb_u8(0x25, 0x63, 0xEB),
+        2 => slint::Color::from_rgb_u8(0xDC, 0x26, 0x26),
+        3 => slint::Color::from_rgb_u8(0x05, 0x96, 0x69),
+        4 => slint::Color::from_rgb_u8(0xD9, 0x77, 0x06),
+        _ => slint::Color::from_rgb_u8(0x17, 0x20, 0x33),
+    }
+}
+
+fn ink_width_pt(idx: i32) -> f32 {
+    match idx {
+        0 => 1.5,
+        2 => 4.5,
+        _ => 2.5,
+    }
+}
+
+fn pdf_text_color_hex(idx: i32) -> &'static str {
+    match idx {
+        1 => "#2563EB",
+        2 => "#DC2626",
+        3 => "#059669",
+        4 => "#D97706",
+        _ => "#172033",
+    }
+}
+
+fn ink_stroke_to_svg(pts: &[[f32; 2]], sx: f32, sy: f32) -> String {
+    let Some(first) = pts.first() else {
+        return String::new();
+    };
+    let mut path = format!("M {:.1} {:.1}", first[0] * sx, first[1] * sy);
+    for pt in pts.iter().skip(1) {
+        path.push_str(&format!(" L {:.1} {:.1}", pt[0] * sx, pt[1] * sy));
+    }
+    path
+}
+
+fn sync_added_text_items(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        state.added_texts.clear();
+        ui.set_added_text_items(ModelRc::new(VecModel::from(Vec::<AddedTextRow>::new())));
+        return;
+    };
+    if doc.kind != DocumentKind::Pdf {
+        state.added_texts.clear();
+        ui.set_added_text_items(ModelRc::new(VecModel::from(Vec::<AddedTextRow>::new())));
+        return;
+    }
+    let items = engine.list_added_text(doc.id).unwrap_or_default();
+    let cur = state.current_page;
+    let rows: Vec<AddedTextRow> = items
+        .iter()
+        .filter(|it| it.page == cur)
+        .map(|it| AddedTextRow {
+            page: it.page as i32,
+            index: it.index as i32,
+            text: it.text.clone().into(),
+            size: it.size.round() as i32,
+            bold: it.bold,
+            italic: it.italic,
+        })
+        .collect();
+    state.added_texts = items;
+    ui.set_added_text_items(ModelRc::new(VecModel::from(rows)));
+}
+
 fn sig_strokes_to_svg(strokes: &[Vec<[f32; 2]>]) -> String {
     let mut path = String::new();
     for s in strokes {
@@ -1121,6 +1216,18 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                     });
                 }
             }
+            let (ink_preview, ink_preview_color, ink_preview_width) =
+                if state.ink_page == Some(idx) && state.ink_stroke.len() >= 2 {
+                    let cidx = ui.get_ink_color_idx();
+                    let widx = ui.get_ink_width_idx();
+                    (
+                        ink_stroke_to_svg(&state.ink_stroke, sx, sy),
+                        ink_color_slint(cidx),
+                        (ink_width_pt(widx) * sx).max(1.5),
+                    )
+                } else {
+                    (String::new(), slint::Color::from_rgb_u8(0x17, 0x20, 0x33), 2.0)
+                };
             Some(PageSliceData {
                 index: idx as i32,
                 x: r.x,
@@ -1132,6 +1239,9 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                 label: label.into(),
                 highlights: ModelRc::new(VecModel::from(highlights)),
                 selections: ModelRc::new(VecModel::from(selections)),
+                ink_preview: ink_preview.into(),
+                ink_preview_color,
+                ink_preview_width,
             })
         })
         .collect();
@@ -1652,6 +1762,7 @@ fn handle_worker_event(
                 sync_outline_and_comments(&ui, &outline, &comments);
                 st.active_doc = Some(info);
                 sync_form_fields(&ui, &mut st, engine);
+                sync_added_text_items(&ui, &mut st, engine);
                 sync_open_docs(&ui, &st);
                 recompute_layout(&ui, &mut st);
                 sync_visible_slices(&ui, &mut st, true);
@@ -1776,6 +1887,10 @@ fn main() -> Result<(), slint::PlatformError> {
         sel_end_glyph: None,
         sel_rects: Vec::new(),
         sel_text: String::new(),
+        ink_page: None,
+        ink_stroke: Vec::new(),
+        pdf_text_pos: None,
+        added_texts: Vec::new(),
         sig_strokes: Vec::new(),
         form_widgets: Vec::new(),
         layout: DocLayout::default(),
@@ -3816,6 +3931,47 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_page_manager_drag_move(move |from_idx, to_idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            if from_idx == to_idx || from_idx < 0 || to_idx < 0 {
+                return;
+            }
+            let (doc_id, from_1, to_1) = {
+                let s = st.borrow();
+                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let total = s.doc_pages.len() as i32;
+                if from_idx >= total || to_idx >= total {
+                    return;
+                }
+                (doc_id, from_idx as u32 + 1, to_idx as u32 + 1)
+            };
+            match eng.move_pages(doc_id, &[from_1], to_1) {
+                Ok(_) => {
+                    if let Ok(info) = eng.document(doc_id) {
+                        let mut s = st.borrow_mut();
+                        s.doc_pages = info.pages.clone();
+                        s.active_doc = Some(info);
+                        s.page_cache.clear_doc(doc_id);
+                        s.page_manager_selected.clear();
+                        sync_page_manager(&u, &mut s);
+                        show_toast(
+                            &u,
+                            &mut s,
+                            format!("Moved page {} to position {}", from_1, to_1),
+                            false,
+                        );
+                    }
+                    rf();
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
         let w = worker.clone();
         ui.on_page_manager_extract(move || {
             let s = st.borrow();
@@ -3832,13 +3988,36 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
-    // ---- Merge & Split PDFs ----
+    // ---- Merge PDF (always uses the currently open PDF as base) ----
     {
         let st = state.clone();
         let w = worker.clone();
+        let ui_w = ui_weak.clone();
         ui.on_viewer_open_merge_pdfs(move || {
-            let folder = doc_preferred_folder(&st.borrow());
-            w.send(WorkerJob::PickMergeDocuments { current_folder: folder });
+            let Some(u) = ui_w.upgrade() else { return };
+            let merge_args = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let base_path = s
+                    .active_doc_path
+                    .clone()
+                    .or_else(|| d.path.clone())
+                    .unwrap_or_default();
+                if base_path.is_empty() {
+                    None
+                } else {
+                    Some((base_path, doc_stem(&d.name), doc_preferred_folder(&s)))
+                }
+            };
+            let Some((base_path, base_stem, folder)) = merge_args else {
+                show_toast(&u, &mut st.borrow_mut(), "Save this PDF first before merging", true);
+                return;
+            };
+            w.send(WorkerJob::PickMergeDocuments {
+                base_path,
+                base_stem,
+                current_folder: folder,
+            });
         });
     }
     {
@@ -3956,19 +4135,21 @@ fn main() -> Result<(), slint::PlatformError> {
             let target = {
                 let s = st.borrow();
                 let (Some(d), Some(page)) = (s.active_doc.as_ref(), s.sel_page) else {
+                    drop(s);
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 };
                 if s.sel_rects.is_empty() {
+                    drop(s);
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 }
                 (d.id, page + 1, s.sel_rects.clone())
             };
             let color = match kind.as_str() {
-                "underline" => "blue",
-                "strikeout" => "red",
-                _ => "yellow",
+                "underline" => "#2563EB",
+                "strikeout" => "#DC2626",
+                _ => highlight_color_hex(u.get_highlight_color_idx()),
             };
             match eng.add_markup_quads(target.0, target.1, kind.as_str(), &target.2, color) {
                 Ok(_) => {
@@ -3982,6 +4163,207 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), label, false);
                 }
                 Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    // ---- Freehand Pencil Draw on PDF Canvas ----
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_ink_begin(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                s.ink_page = Some(page);
+                s.ink_stroke.clear();
+                s.ink_stroke.push([px, py]);
+                sync_visible_slices(&u, &mut s, true);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_ink_move(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(ink_page) = s.ink_page else { return };
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                if page == ink_page {
+                    let far_enough = s
+                        .ink_stroke
+                        .last()
+                        .map(|last| (px - last[0]).hypot(py - last[1]) >= 1.5)
+                        .unwrap_or(true);
+                    if far_enough {
+                        s.ink_stroke.push([px, py]);
+                        sync_visible_slices(&u, &mut s, true);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_ink_end(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let commit = {
+                let mut s = st.borrow_mut();
+                let page = s.ink_page.take();
+                let stroke = std::mem::take(&mut s.ink_stroke);
+                let doc_id = s.active_doc.as_ref().map(|d| d.id);
+                sync_visible_slices(&u, &mut s, true);
+                match (doc_id, page) {
+                    (Some(id), Some(p)) if stroke.len() >= 2 => Some((id, p + 1, stroke)),
+                    _ => None,
+                }
+            };
+            if let Some((doc_id, page_1, stroke)) = commit {
+                let color = ink_color_hex(u.get_ink_color_idx());
+                let width = ink_width_pt(u.get_ink_width_idx());
+                match eng.add_ink_stroke(doc_id, page_1, vec![stroke], color, width) {
+                    Ok(_) => rf(),
+                    Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+                }
+            }
+        });
+    }
+    // ---- Insert / Edit / Delete Added PDF Text ----
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_pick_point(move |sx, sy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let vx = u.get_doc_content_x();
+            let vy = u.get_doc_content_y();
+            if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
+                s.pdf_text_pos = Some((page, px, py));
+                u.set_pdf_text_place_label(format!("p.{} · {:.0},{:.0}", page + 1, px, py).into());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_refresh(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.pdf_text_pos.is_none() {
+                let p = s.current_page;
+                s.pdf_text_pos = Some((p, 72.0, 96.0));
+                u.set_pdf_text_place_label(format!("p.{} · 72,96", p + 1).into());
+            }
+            sync_added_text_items(&u, &mut s, &eng);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_apply(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let text = u.get_pdf_text_input().trim().to_string();
+            if text.is_empty() {
+                show_toast(&u, &mut st.borrow_mut(), "Enter some text first", true);
+                return;
+            }
+            let size = u.get_pdf_text_size().clamp(6, 144) as f32;
+            let bold = u.get_pdf_text_bold();
+            let italic = u.get_pdf_text_italic();
+            let color = pdf_text_color_hex(u.get_pdf_text_color_idx());
+            let edit_idx = u.get_pdf_text_edit_index();
+            let (doc_id, page_0, x, y) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                let (p, px, py) = s.pdf_text_pos.unwrap_or((s.current_page, 72.0, 96.0));
+                (d.id, p, px, py)
+            };
+            let res = if edit_idx > 0 {
+                eng.update_page_text(doc_id, page_0 + 1, edit_idx as u32, &text, size, bold, italic, color)
+            } else {
+                eng.add_page_text(doc_id, page_0 + 1, &text, [x, y], 240.0, size, bold, italic, color)
+            };
+            match res {
+                Ok(_) => {
+                    u.set_pdf_text_input("".into());
+                    u.set_pdf_text_edit_index(-1);
+                    let mut s = st.borrow_mut();
+                    sync_added_text_items(&u, &mut s, &eng);
+                    show_toast(
+                        &u,
+                        &mut s,
+                        if edit_idx > 0 { "Text updated" } else { "Text added" },
+                        false,
+                    );
+                    drop(s);
+                    rf();
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_edit_item(move |page, index| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let found = st
+                .borrow()
+                .added_texts
+                .iter()
+                .find(|it| it.page == page as u32 && it.index == index as u32)
+                .map(|it| (it.text.clone(), it.size.round() as i32, it.bold, it.italic, it.rect));
+            if let Some((text, size, bold, italic, rect)) = found {
+                u.set_pdf_text_input(text.into());
+                u.set_pdf_text_size(size.clamp(6, 144));
+                u.set_pdf_text_bold(bold);
+                u.set_pdf_text_italic(italic);
+                u.set_pdf_text_edit_index(index);
+                u.set_pdf_text_place_label(format!("p.{} · {:.0},{:.0}", page + 1, rect[0], rect[1]).into());
+                st.borrow_mut().pdf_text_pos = Some((page as u32, rect[0], rect[1]));
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_delete_item(move |page, index| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else { return };
+            match eng.delete_page_content(doc_id, page as u32 + 1, index as u32) {
+                Ok(_) => {
+                    if u.get_pdf_text_edit_index() == index {
+                        u.set_pdf_text_edit_index(-1);
+                        u.set_pdf_text_input("".into());
+                    }
+                    let mut s = st.borrow_mut();
+                    sync_added_text_items(&u, &mut s, &eng);
+                    show_toast(&u, &mut s, "Text deleted", false);
+                    drop(s);
+                    rf();
+                }
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+            }
+        });
+    }
+    {
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_pdf_text_cancel_edit(move || {
+            if let Some(u) = ui_w.upgrade() {
+                u.set_pdf_text_edit_index(-1);
+                u.set_pdf_text_input("".into());
             }
         });
     }
@@ -4540,7 +4922,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 (d.id, h.range.page + 1, [r[0], r[1], r[2], r[3]])
             };
-            match eng.add_highlight_on_search(target.0, target.1, target.2, "yellow") {
+            let color = highlight_color_hex(u.get_highlight_color_idx());
+            match eng.add_highlight_on_search(target.0, target.1, target.2, color) {
                 Ok(_) => {
                     rf();
                     show_toast(&u, &mut st.borrow_mut(), "Highlight added", false);

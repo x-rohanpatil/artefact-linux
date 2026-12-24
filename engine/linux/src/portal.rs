@@ -90,6 +90,40 @@ pub fn open_document_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> 
     })
 }
 
+/// Open a native single-file picker for appending a PDF / document during Merge.
+pub fn open_single_pdf_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            let pdf_filter = FileFilter::new("PDF & Office Documents")
+                .glob("*.pdf")
+                .glob("*.docx")
+                .glob("*.pptx")
+                .glob("*.xlsx")
+                .glob("*.png")
+                .glob("*.jpg")
+                .glob("*.jpeg");
+            let all_filter = FileFilter::new("All Files").glob("*");
+            OpenFileRequest::default()
+                .title("Select PDF to Merge With Current Document")
+                .accept_label("Merge")
+                .multiple(false)
+                .filter(pdf_filter)
+                .filter(all_filter)
+        };
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+        let req = builder.send().await.ok()?;
+        let response = req.response().ok()?;
+        let uri = response.uris().first()?;
+        file_uri_to_path(uri)
+    })
+}
+
 /// Open a native multi-file picker for merging PDFs / documents.
 pub fn open_multiple_pdfs_dialog(current_folder: Option<PathBuf>) -> Vec<PathBuf> {
     futures_lite::future::block_on(async {
