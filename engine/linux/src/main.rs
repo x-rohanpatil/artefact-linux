@@ -10,6 +10,7 @@ mod portal;
 mod reader_viewport;
 mod render_util;
 mod storage;
+mod wayland_gestures;
 mod worker;
 
 use std::cell::RefCell;
@@ -22,10 +23,8 @@ use std::time::Duration;
 
 use artefact::{DocumentInfo, DocumentKind, OutlineEntry, CommentInfo, PageInfo, SearchHit, SheetInfo, TextRange};
 use chrono::Datelike;
-use slint::winit_030::{
-    EventResult, WinitWindowAccessor,
-    winit::event::{TouchPhase, WindowEvent},
-};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
 
 struct UiContext {
@@ -144,6 +143,7 @@ struct AppState {
     last_cursor_canvas_x: f32,
     last_cursor_canvas_y: f32,
     pinch_active: bool,
+    pinch_start_zoom: f32,
     scroll_active: bool,
     scroll_timer: Timer,
     active_sheet: u32,
@@ -2208,6 +2208,7 @@ fn main() -> Result<(), slint::PlatformError> {
         last_cursor_canvas_x: 450.0,
         last_cursor_canvas_y: 350.0,
         pinch_active: false,
+        pinch_start_zoom: 100.0,
         scroll_active: false,
         scroll_timer: Timer::default(),
         active_sheet: 0,
@@ -5805,50 +5806,12 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Native trackpad PinchGesture (anchored at cursor, 25%–400% fractional zoom)
-    // plus drag-and-drop file opening via winit (X11 / XWayland).
+    // Drag-and-drop file opening via winit (X11 / XWayland).
     {
         let st = state.clone();
         let w = worker.clone();
-        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.window().on_winit_window_event(move |_win, event| match event {
-            WindowEvent::PinchGesture { delta, phase, .. } => {
-                let Some(u) = ui_w.upgrade() else {
-                    return EventResult::Propagate;
-                };
-                if u.get_active_tab() != 1 || u.get_presenting() || u.get_doc_kind_id() == 3 {
-                    return EventResult::Propagate;
-                }
-                match phase {
-                    TouchPhase::Started => {
-                        st.borrow_mut().pinch_active = true;
-                        EventResult::PreventDefault
-                    }
-                    TouchPhase::Moved => {
-                        let changed = {
-                            let mut s = st.borrow_mut();
-                            s.pinch_active = true;
-                            let factor = (1.0 + (*delta as f32)).clamp(0.5, 2.0);
-                            let target = (s.zoom_f * factor)
-                                .clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
-                            let ax = s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0));
-                            let ay = s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0));
-                            reveal_pill(&u, &mut s);
-                            apply_zoom_anchored(&u, &mut s, target, ax, ay)
-                        };
-                        if changed {
-                            schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
-                        }
-                        EventResult::PreventDefault
-                    }
-                    TouchPhase::Ended | TouchPhase::Cancelled => {
-                        st.borrow_mut().pinch_active = false;
-                        schedule_visible_renders(&ui_w, &st, &w, &rc, 25);
-                        EventResult::PreventDefault
-                    }
-                }
-            }
             WindowEvent::HoveredFile(path) => {
                 if let Some(u) = ui_w.upgrade() {
                     let name = path
@@ -5885,7 +5848,129 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Native Wayland two-finger pinch-to-zoom (`zwp_pointer_gestures_v1`) on a dedicated
+    // EventQueue polled non-blockingly on the UI thread (graceful no-op on X11 or unsupported compositors).
+    let wayland_pinch: Rc<RefCell<Option<wayland_gestures::WaylandPinch>>> =
+        Rc::new(RefCell::new(None));
+    let wayland_poll_timer = Timer::default();
+    let wayland_attach_timer = Timer::default();
+    {
+        let wp_slot = wayland_pinch.clone();
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        wayland_attach_timer.start(TimerMode::SingleShot, Duration::from_millis(80), move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let handles = u.window().with_winit_window(|win| {
+                let d = match win.display_handle().ok()?.as_raw() {
+                    RawDisplayHandle::Wayland(h) => h.display.as_ptr(),
+                    _ => return None,
+                };
+                let s = win.window_handle().ok().and_then(|wh| match wh.as_raw() {
+                    RawWindowHandle::Wayland(h) => Some(h.surface.as_ptr()),
+                    _ => None,
+                });
+                Some((d, s))
+            });
+            let Some(Some((wl_display, wl_surface))) = handles else {
+                return;
+            };
+            let attached =
+                unsafe { wayland_gestures::WaylandPinch::from_raw_wayland(wl_display, wl_surface) };
+            *wp_slot.borrow_mut() = attached;
+            let _ = (&st, &w, &rc);
+        });
+    }
+    {
+        let wp_slot = wayland_pinch.clone();
+        let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        let mut events = Vec::new();
+        wayland_poll_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            events.clear();
+            {
+                let mut slot = wp_slot.borrow_mut();
+                let Some(wp) = slot.as_mut() else { return };
+                wp.poll(&mut events);
+            }
+            if events.is_empty() {
+                return;
+            }
+            if u.get_active_tab() != 1 || u.get_presenting() || u.get_doc_kind_id() == 3 {
+                st.borrow_mut().pinch_active = false;
+                return;
+            }
+            for ev in events.drain(..) {
+                match ev {
+                    wayland_gestures::PinchEvent::Begin { fingers } if fingers == 2 => {
+                        let mut s = st.borrow_mut();
+                        s.pinch_active = true;
+                        s.pinch_start_zoom = s.zoom_f;
+                    }
+                    wayland_gestures::PinchEvent::Update { scale } => {
+                        let changed = {
+                            let mut s = st.borrow_mut();
+                            if !s.pinch_active {
+                                false
+                            } else {
+                                let target = (s.pinch_start_zoom * scale)
+                                    .round()
+                                    .clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                                let ax = s
+                                    .last_cursor_canvas_x
+                                    .clamp(0.0, s.last_viewport_w.max(100.0));
+                                let ay = s
+                                    .last_cursor_canvas_y
+                                    .clamp(0.0, s.last_viewport_h.max(100.0));
+                                reveal_pill(&u, &mut s);
+                                apply_zoom_anchored(&u, &mut s, target, ax, ay)
+                            }
+                        };
+                        if changed {
+                            schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                        }
+                    }
+                    wayland_gestures::PinchEvent::End { cancelled } => {
+                        let restore = {
+                            let mut s = st.borrow_mut();
+                            if !s.pinch_active {
+                                None
+                            } else {
+                                s.pinch_active = false;
+                                if cancelled {
+                                    let prev = s.pinch_start_zoom;
+                                    let ax = s
+                                        .last_cursor_canvas_x
+                                        .clamp(0.0, s.last_viewport_w.max(100.0));
+                                    let ay = s
+                                        .last_cursor_canvas_y
+                                        .clamp(0.0, s.last_viewport_h.max(100.0));
+                                    Some((prev, ax, ay))
+                                } else {
+                                    None
+                                }
+                            }
+                        };
+                        if let Some((prev, ax, ay)) = restore {
+                            let mut s = st.borrow_mut();
+                            apply_zoom_anchored(&u, &mut s, prev, ax, ay);
+                        }
+                        schedule_visible_renders(&ui_w, &st, &w, &rc, 25);
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+
     ui.run()?;
+    drop(wayland_poll_timer);
+    drop(wayland_attach_timer);
+    drop(wayland_pinch);
     worker.send(WorkerJob::Shutdown);
     engine.release_memory();
     Ok(())
