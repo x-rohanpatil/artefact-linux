@@ -88,6 +88,14 @@ export struct GridColHeader {
     label: string,
 }
 
+export struct MarkupOverlayRect {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    tint: color,
+}
+
 export struct PageSliceData {
     index: int,
     x: length,
@@ -99,6 +107,7 @@ export struct PageSliceData {
     label: string,
     highlights: [HighlightRect],
     selections: [HighlightRect],
+    pending-markups: [MarkupOverlayRect],
     ink-preview: string,
     ink-preview-color: color,
     ink-preview-width: length,
@@ -235,14 +244,14 @@ component SwatchDot inherits Rectangle {
     border-color: selected ? Theme.ink : (st.has-hover ? Theme.ink-soft : transparent);
 
     Rectangle {
-        x: 3px;
-        y: 3px;
-        width: 16px;
-        height: 16px;
-        border-radius: 8px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 15px;
+        height: 15px;
+        border-radius: 7.5px;
         background: root.swatch-color;
         border-width: 1px;
-        border-color: #00000022;
+        border-color: #00000024;
     }
 
     st := TouchArea {
@@ -350,6 +359,7 @@ export component ViewerView inherits VerticalLayout {
     callback toggle-dark-canvas();
     callback open-shortcuts();
     callback open-find();
+    callback share-doc();
     callback hud-hover-changed(bool);
     callback viewport-resized(float, float);
     callback pan-begin();
@@ -460,6 +470,16 @@ export component ViewerView inherits VerticalLayout {
                             root.search-open = false;
                             root.text-editor-open = false;
                         }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 26px;
+                        icon: Icons.share;
+                        icon-tint: Theme.ink-soft;
+                        clicked => { root.share-doc(); }
                     }
                 }
             }
@@ -755,8 +775,10 @@ export component ViewerView inherits VerticalLayout {
             clip: true;
 
             property <bool> in-top-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y < 84px;
+            property <bool> in-bottom-zone: root.is-fullscreen && canvas-touch.has-hover && canvas-touch.mouse-y > (self.height - 88px);
             property <bool> top-hovered: false;
-            property <bool> hud-hovered: !root.is-fullscreen || in-top-zone || top-hovered || root.search-open || root.props-open || root.text-editor-open || root.open-menu != 0 || root.reader-tool == 2;
+            property <bool> bottom-hovered: false;
+            property <bool> hud-hovered: !root.is-fullscreen || in-top-zone || in-bottom-zone || top-hovered || bottom-hovered || root.search-open || root.props-open || root.open-menu != 0;
             changed hud-hovered => { root.hud-hover-changed(self.hud-hovered); }
 
             reader-canvas := Rectangle {
@@ -808,6 +830,16 @@ export component ViewerView inherits VerticalLayout {
                         height: sel.height;
                         border-radius: 2px;
                         background: #0A84FF44;
+                    }
+
+                    // Immediate translucent markup preview (eliminates highlight flicker until raster swaps in)
+                    for mk in p.pending-markups: Rectangle {
+                        x: mk.x;
+                        y: mk.y;
+                        width: mk.width;
+                        height: mk.height;
+                        border-radius: 2px;
+                        background: mk.tint;
                     }
 
                     // Live freehand pencil stroke preview overlay
@@ -916,7 +948,7 @@ export component ViewerView inherits VerticalLayout {
                             self.drag-last-x = self.mouse-x;
                             self.drag-last-y = self.mouse-y;
                         }
-                        if root.is-fullscreen && self.mouse-y < 84px {
+                        if root.is-fullscreen && (self.mouse-y < 84px || self.mouse-y > (parent.height - 88px)) {
                             root.reveal-pill();
                         }
                     }
@@ -1017,9 +1049,86 @@ export component ViewerView inherits VerticalLayout {
                 }
             }
 
-            // ==================== 2. CENTERED FLOATING EDITING PILL ====================
-            Rectangle {
+            // ==================== 2A. FULLSCREEN TOP FILENAME + SHARE PILL ====================
+            if root.is-fullscreen: Rectangle {
                 y: 12px;
+                x: (parent.width - self.width) / 2;
+                width: Math.min(fs-top-row.preferred-width, parent.width - 32px);
+                height: 40px;
+                border-radius: Theme.radius-pill;
+                background: Theme.dark ? #1B2133EB : #F7F9FDEB;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: Theme.dark ? #00000060 : #17203324;
+                drop-shadow-offset-y: 5px;
+                opacity: root.pill-visible ? 1.0 : 0.0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: 200ms; easing: ease-out; }
+
+                TouchArea {
+                    enabled: root.pill-visible;
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: default;
+                    changed has-hover => { center-canvas.top-hovered = self.has-hover; }
+
+                    fs-top-row := HorizontalLayout {
+                        height: parent.height;
+                        padding-left: 12px;
+                        padding-right: 7px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+                            KindBadge { kind: root.doc-kind; }
+                        }
+
+                        Text {
+                            text: root.doc-name + (root.doc-dirty ? " •" : "");
+                            font-family: Theme.font-sans;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Theme.ink;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 420px;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.share;
+                                icon-tint: Theme.ink-soft;
+                                clicked => { root.share-doc(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                btn-size: 28px;
+                                icon: Icons.minimize;
+                                icon-tint: Theme.ink-soft;
+                                clicked => { root.toggle-fullscreen(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== 2B. CENTERED FLOATING EDITING PILL ====================
+            // Top of canvas in normal mode; bottom of canvas in F11 fullscreen mode.
+            Rectangle {
+                y: root.is-fullscreen ? (parent.height - self.height - 16px) : 12px;
                 x: (parent.width - self.width) / 2;
                 width: float-pill-row.preferred-width;
                 height: 40px;
@@ -1039,17 +1148,26 @@ export component ViewerView inherits VerticalLayout {
                     width: parent.width;
                     height: parent.height;
                     mouse-cursor: default;
-                    changed has-hover => { center-canvas.top-hovered = self.has-hover; }
+                    changed has-hover => {
+                        if root.is-fullscreen {
+                            center-canvas.bottom-hovered = self.has-hover;
+                        } else {
+                            center-canvas.top-hovered = self.has-hover;
+                        }
+                    }
 
                     float-pill-row := HorizontalLayout {
+                        height: parent.height;
                         padding-left: 8px;
                         padding-right: 8px;
-                        spacing: 2px;
+                        spacing: 3px;
                         alignment: center;
 
-                        // PDF editing tools
+                        // PDF selection & markup tools (Pencil & Text temporarily removed until upstream API audit)
                         if root.doc-kind-id == 0: HorizontalLayout {
+                            height: parent.height;
                             spacing: 2px;
+                            alignment: center;
 
                             // Select Text
                             VerticalLayout {
@@ -1080,18 +1198,21 @@ export component ViewerView inherits VerticalLayout {
                                 }
                             }
 
-                            Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                            }
 
-                            // Highlight (apply active color) + tiny swatch picker toggle
+                            // Highlight (soft pastel translucent) + swatch picker toggle
                             VerticalLayout {
                                 alignment: center;
                                 IconBtn {
                                     btn-size: 28px;
                                     icon: Icons.highlighter;
-                                    icon-tint: root.highlight-color-idx == 0 ? #D9A900
-                                        : (root.highlight-color-idx == 1 ? #28A756
-                                        : (root.highlight-color-idx == 2 ? #2B82E0
-                                        : (root.highlight-color-idx == 3 ? #D94F8C : #DE7A14)));
+                                    icon-tint: root.highlight-color-idx == 0 ? #C9AD2E
+                                        : (root.highlight-color-idx == 1 ? #38B068
+                                        : (root.highlight-color-idx == 2 ? #4B8FE2
+                                        : (root.highlight-color-idx == 3 ? #D46C9E : #DE8F45)));
                                     clicked => {
                                         root.open-menu = 0;
                                         root.markup-selected-text("highlight");
@@ -1101,19 +1222,22 @@ export component ViewerView inherits VerticalLayout {
                             VerticalLayout {
                                 alignment: center;
                                 Rectangle {
-                                    width: 18px;
+                                    width: 22px;
                                     height: 26px;
                                     border-radius: 6px;
                                     background: root.open-menu == 1 ? Theme.glass-hover : (hlsw-t.has-hover ? Theme.glass-hover : transparent);
                                     Rectangle {
-                                        x: 4px; y: 8px;
-                                        width: 10px; height: 10px; border-radius: 5px;
-                                        background: root.highlight-color-idx == 0 ? #FFE04A
-                                            : (root.highlight-color-idx == 1 ? #74E096
-                                            : (root.highlight-color-idx == 2 ? #64B5FF
-                                            : (root.highlight-color-idx == 3 ? #FF82B8 : #FFB057)));
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 11px;
+                                        height: 11px;
+                                        border-radius: 5.5px;
+                                        background: root.highlight-color-idx == 0 ? #FFF066
+                                            : (root.highlight-color-idx == 1 ? #86EFAC
+                                            : (root.highlight-color-idx == 2 ? #93C5FD
+                                            : (root.highlight-color-idx == 3 ? #F9A8D4 : #FDBA74)));
                                         border-width: 1px;
-                                        border-color: #00000030;
+                                        border-color: #00000028;
                                     }
                                     hlsw-t := TouchArea {
                                         mouse-cursor: pointer;
@@ -1152,56 +1276,17 @@ export component ViewerView inherits VerticalLayout {
                                     }
                                 }
                             }
-
-                            Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
-
-                            // Pencil / Freehand Draw
-                            VerticalLayout {
-                                alignment: center;
-                                IconBtn {
-                                    btn-size: 28px;
-                                    icon: Icons.pencil;
-                                    active: root.reader-tool == 2;
-                                    clicked => {
-                                        root.reader-tool = root.reader-tool == 2 ? 0 : 2;
-                                        root.open-menu = 0;
-                                        root.text-editor-open = false;
-                                        root.search-open = false;
-                                        root.props-open = false;
-                                        root.clear-text-selection();
-                                    }
-                                }
-                            }
-
-                            // Text Edit / Insert Text
-                            VerticalLayout {
-                                alignment: center;
-                                IconBtn {
-                                    btn-size: 28px;
-                                    icon: Icons.text-type;
-                                    active: root.text-editor-open || root.reader-tool == 3;
-                                    clicked => {
-                                        if root.text-editor-open {
-                                            root.text-editor-open = false;
-                                            root.reader-tool = 0;
-                                        } else {
-                                            root.reader-tool = 3;
-                                            root.text-editor-open = true;
-                                            root.open-menu = 0;
-                                            root.search-open = false;
-                                            root.props-open = false;
-                                            root.clear-text-selection();
-                                            root.pdf-text-refresh();
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // Undo / Redo (PDF & Word)
                         if root.doc-kind-id == 0 || root.doc-kind-id == 1: HorizontalLayout {
-                            spacing: 1px;
-                            Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+                            height: parent.height;
+                            spacing: 2px;
+                            alignment: center;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                            }
                             VerticalLayout {
                                 alignment: center;
                                 IconBtn { btn-size: 28px; icon: Icons.undo; disabled: !root.can-undo; clicked => { root.undo(); } }
@@ -1212,7 +1297,10 @@ export component ViewerView inherits VerticalLayout {
                             }
                         }
 
-                        Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                        }
 
                         // Page Navigation (< 1 / N >)
                         VerticalLayout {
@@ -1224,6 +1312,7 @@ export component ViewerView inherits VerticalLayout {
                             font-family: Theme.font-mono;
                             font-size: 11.2px;
                             color: Theme.ink;
+                            height: parent.height;
                             vertical-alignment: center;
                             min-width: 52px;
                             horizontal-alignment: center;
@@ -1233,30 +1322,35 @@ export component ViewerView inherits VerticalLayout {
                             IconBtn { btn-size: 26px; icon: Icons.chevron-right; disabled: root.current-page + 1 >= root.page-count; clicked => { root.next-page(); } }
                         }
 
-                        Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                        }
 
                         // Zoom Controls (- 100% +)
                         VerticalLayout {
                             alignment: center;
                             IconBtn { btn-size: 26px; icon: Icons.zoom-out; clicked => { root.zoom-out(); } }
                         }
-                        Rectangle {
-                            width: 44px;
-                            height: 24px;
-                            y: 8px;
-                            border-radius: 7px;
-                            background: zt.has-hover ? Theme.glass-hover : transparent;
-                            Text {
-                                text: root.zoom-pct + "%";
-                                font-family: Theme.font-mono;
-                                font-size: 10.8px;
-                                color: Theme.ink;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            zt := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.zoom-reset(); }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 44px;
+                                height: 24px;
+                                border-radius: 7px;
+                                background: zt.has-hover ? Theme.glass-hover : transparent;
+                                Text {
+                                    text: root.zoom-pct + "%";
+                                    font-family: Theme.font-mono;
+                                    font-size: 10.8px;
+                                    color: Theme.ink;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                zt := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.zoom-reset(); }
+                                }
                             }
                         }
                         VerticalLayout {
@@ -1264,7 +1358,10 @@ export component ViewerView inherits VerticalLayout {
                             IconBtn { btn-size: 26px; icon: Icons.zoom-in; clicked => { root.zoom-in(); } }
                         }
 
-                        Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 1px; height: 18px; background: Theme.line; }
+                        }
 
                         // Search trigger (`Ctrl+F`)
                         VerticalLayout {
@@ -1281,16 +1378,6 @@ export component ViewerView inherits VerticalLayout {
                                 }
                             }
                         }
-
-                        // Exit Fullscreen button when in F11 mode
-                        if root.is-fullscreen: HorizontalLayout {
-                            spacing: 2px;
-                            Rectangle { width: 1px; height: 18px; background: Theme.line; y: 11px; }
-                            VerticalLayout {
-                                alignment: center;
-                                IconBtn { btn-size: 28px; icon: Icons.minimize; clicked => { root.toggle-fullscreen(); } }
-                            }
-                        }
                     }
                 }
             }
@@ -1302,11 +1389,11 @@ export component ViewerView inherits VerticalLayout {
                 clicked => { root.open-menu = 0; }
             }
 
-            // ---- POPOVER 1: Highlight Color Swatches (tight height right below the pill!) ----
+            // ---- POPOVER 1: Soft Pastel Highlight Swatches (opens above bottom pill in fullscreen) ----
             if root.open-menu == 1 && root.doc-kind-id == 0: Rectangle {
-                x: Math.max(12px, (parent.width - self.width) / 2 - 140px);
-                y: 58px;
-                width: 170px;
+                x: Math.max(12px, (parent.width - self.width) / 2 - 110px);
+                y: root.is-fullscreen ? (parent.height - 102px) : 58px;
+                width: 174px;
                 height: 38px;
                 border-radius: 19px;
                 background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
@@ -1319,16 +1406,18 @@ export component ViewerView inherits VerticalLayout {
                 TouchArea { width: 100%; height: 100%; }
 
                 HorizontalLayout {
+                    width: parent.width;
+                    height: parent.height;
                     padding-left: 10px;
                     padding-right: 10px;
                     spacing: 8px;
                     alignment: center;
 
-                    SwatchDot { swatch-color: #FFE04A; selected: root.highlight-color-idx == 0; clicked => { root.highlight-color-idx = 0; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
-                    SwatchDot { swatch-color: #74E096; selected: root.highlight-color-idx == 1; clicked => { root.highlight-color-idx = 1; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
-                    SwatchDot { swatch-color: #64B5FF; selected: root.highlight-color-idx == 2; clicked => { root.highlight-color-idx = 2; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
-                    SwatchDot { swatch-color: #FF82B8; selected: root.highlight-color-idx == 3; clicked => { root.highlight-color-idx = 3; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
-                    SwatchDot { swatch-color: #FFB057; selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FFF066; selected: root.highlight-color-idx == 0; clicked => { root.highlight-color-idx = 0; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #86EFAC; selected: root.highlight-color-idx == 1; clicked => { root.highlight-color-idx = 1; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #93C5FD; selected: root.highlight-color-idx == 2; clicked => { root.highlight-color-idx = 2; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #F9A8D4; selected: root.highlight-color-idx == 3; clicked => { root.highlight-color-idx = 3; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FDBA74; selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
                 }
             }
 
@@ -1423,7 +1512,7 @@ export component ViewerView inherits VerticalLayout {
             // ---- Floating Browser-Style Search Popover (`Ctrl+F`) ----
             if root.search-open: Rectangle {
                 x: Math.max(12px, (parent.width - self.width) / 2);
-                y: 58px;
+                y: root.is-fullscreen ? (parent.height - 108px) : 58px;
                 width: Math.min(396px, parent.width - 28px);
                 height: 42px;
                 border-radius: 13px;

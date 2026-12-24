@@ -199,6 +199,49 @@ pub fn open_folder_dialog_titled(title: &str, accept: &str) -> Option<PathBuf> {
     })
 }
 
+/// Reveal or share a local document via the desktop FileManager1 DBus interface,
+/// falling back to `xdg-open` on its parent folder when unavailable.
+pub fn share_or_reveal_file(path: &str) -> Result<(), String> {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return Err("File no longer exists on disk".into());
+    }
+    let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut uri = String::from("file://");
+    for byte in canon.to_string_lossy().as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                uri.push(*byte as char);
+            }
+            b => {
+                uri.push('%');
+                uri.push_str(&format!("{b:02X}"));
+            }
+        }
+    }
+    let dbus_ok = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--dest=org.freedesktop.FileManager1",
+            "--type=method_call",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+            &format!("array:string:{uri}"),
+            "string:",
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    if dbus_ok {
+        return Ok(());
+    }
+    let target = canon.parent().unwrap_or(canon.as_path());
+    std::process::Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open file manager: {e}"))
+}
+
 /// Open a native folder picker for pinning a workspace directory.
 pub fn open_folder_dialog() -> Option<PathBuf> {
     open_folder_dialog_titled("Pin Workspace Folder", "Pin Folder")

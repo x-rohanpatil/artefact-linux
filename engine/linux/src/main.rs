@@ -100,6 +100,8 @@ struct AppState {
     sel_end_glyph: Option<u32>,
     sel_rects: Vec<[f32; 4]>,
     sel_text: String,
+    // Immediate translucent markup preview overlays cleared seamlessly when PageRendered arrives
+    pending_markups: Vec<(u64, u32, [f32; 4], slint::Color)>,
     // Freehand pencil drawing state (page-point coordinates)
     ink_page: Option<u32>,
     ink_stroke: Vec<[f32; 2]>,
@@ -1001,11 +1003,25 @@ fn update_selection_rects(
 
 fn highlight_color_hex(idx: i32) -> &'static str {
     match idx {
-        1 => "#74E096",
-        2 => "#64B5FF",
-        3 => "#FF82B8",
-        4 => "#FFB057",
-        _ => "#FFE04A",
+        1 => "#86EFAC",
+        2 => "#93C5FD",
+        3 => "#F9A8D4",
+        4 => "#FDBA74",
+        _ => "#FFF066",
+    }
+}
+
+fn markup_overlay_color(idx: i32, kind: &str) -> slint::Color {
+    match kind {
+        "underline" => slint::Color::from_argb_u8(0xCC, 0x25, 0x63, 0xEB),
+        "strikeout" => slint::Color::from_argb_u8(0xCC, 0xDC, 0x26, 0x26),
+        _ => match idx {
+            1 => slint::Color::from_argb_u8(0x57, 0x86, 0xEF, 0xAC), // ~34% soft green
+            2 => slint::Color::from_argb_u8(0x57, 0x93, 0xC5, 0xFD), // ~34% soft blue
+            3 => slint::Color::from_argb_u8(0x57, 0xF9, 0xA8, 0xD4), // ~34% soft pink
+            4 => slint::Color::from_argb_u8(0x57, 0xFD, 0xBA, 0x74), // ~34% soft orange
+            _ => slint::Color::from_argb_u8(0x57, 0xFF, 0xF0, 0x66), // ~34% soft yellow
+        },
     }
 }
 
@@ -1216,6 +1232,18 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                     });
                 }
             }
+            let pending_markups: Vec<MarkupOverlayRect> = state
+                .pending_markups
+                .iter()
+                .filter(|(d, p, _, _)| *d == doc_id && *p == idx)
+                .map(|(_, _, rct, tint)| MarkupOverlayRect {
+                    x: rct[0] * sx,
+                    y: rct[1] * sy,
+                    width: ((rct[2] - rct[0]) * sx).max(2.0),
+                    height: ((rct[3] - rct[1]) * sy).max(1.5),
+                    tint: *tint,
+                })
+                .collect();
             let (ink_preview, ink_preview_color, ink_preview_width) =
                 if state.ink_page == Some(idx) && state.ink_stroke.len() >= 2 {
                     let cidx = ui.get_ink_color_idx();
@@ -1239,6 +1267,7 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                 label: label.into(),
                 highlights: ModelRc::new(VecModel::from(highlights)),
                 selections: ModelRc::new(VecModel::from(selections)),
+                pending_markups: ModelRc::new(VecModel::from(pending_markups)),
                 ink_preview: ink_preview.into(),
                 ink_preview_color,
                 ink_preview_width,
@@ -1638,6 +1667,8 @@ fn handle_worker_event(
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
+            // Swap out temporary highlight/markup preview now that the fresh raster arrived
+            st.pending_markups.retain(|(d, p, _, _)| !(*d == doc_id && *p == page));
             sync_visible_slices(&ui, &mut st, true);
             let target_bucket = zoom_bucket(st.zoom_pct);
             let still_missing = visible
@@ -1751,7 +1782,14 @@ fn handle_worker_event(
                 tab.comments = comments.clone();
             }
             if st.active_doc.as_ref().map(|d| d.id) == Some(info.id) {
-                st.page_cache.clear_doc(info.id);
+                // Keep existing cached bitmaps displayed continuously when page count is unchanged
+                // (e.g. highlight/underline/strikeout) to completely eliminate document flashing.
+                if st.doc_pages.len() == info.pages.len() {
+                    st.page_cache.invalidate_keep_stale(info.id, None);
+                } else {
+                    st.page_cache.clear_doc(info.id);
+                    st.pending_markups.retain(|(d, _, _, _)| *d != info.id);
+                }
                 st.doc_pages = info.pages.clone();
                 st.doc_outline = outline.clone();
                 st.doc_comments = comments.clone();
@@ -1887,6 +1925,7 @@ fn main() -> Result<(), slint::PlatformError> {
         sel_end_glyph: None,
         sel_rects: Vec::new(),
         sel_text: String::new(),
+        pending_markups: Vec::new(),
         ink_page: None,
         ink_stroke: Vec::new(),
         pdf_text_pos: None,
@@ -4127,6 +4166,28 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_share_doc(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let path = {
+                let s = st.borrow();
+                s.active_doc_path
+                    .clone()
+                    .or_else(|| s.active_doc.as_ref().and_then(|d| d.path.clone()))
+                    .unwrap_or_default()
+            };
+            if path.is_empty() {
+                show_toast(&u, &mut st.borrow_mut(), "Save this document first to share", true);
+                return;
+            }
+            match portal::share_or_reveal_file(&path) {
+                Ok(()) => show_toast(&u, &mut st.borrow_mut(), "Opened in file manager to share", false),
+                Err(e) => show_toast(&u, &mut st.borrow_mut(), e, true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
@@ -4144,16 +4205,34 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 }
-                (d.id, page + 1, s.sel_rects.clone())
+                (d.id, page, page + 1, s.sel_rects.clone())
             };
+            let hl_idx = u.get_highlight_color_idx();
             let color = match kind.as_str() {
                 "underline" => "#2563EB",
                 "strikeout" => "#DC2626",
-                _ => highlight_color_hex(u.get_highlight_color_idx()),
+                _ => highlight_color_hex(hl_idx),
             };
-            match eng.add_markup_quads(target.0, target.1, kind.as_str(), &target.2, color) {
+            match eng.add_markup_quads(target.0, target.2, kind.as_str(), &target.3, color) {
                 Ok(_) => {
-                    clear_selection(&u, &mut st.borrow_mut());
+                    let overlay_tint = markup_overlay_color(hl_idx, kind.as_str());
+                    {
+                        let mut s = st.borrow_mut();
+                        for r in &target.3 {
+                            let overlay_rect = match kind.as_str() {
+                                "underline" => [r[0], r[3] - 1.5, r[2], r[3]],
+                                "strikeout" => {
+                                    let mid = (r[1] + r[3]) * 0.5;
+                                    [r[0], mid - 0.75, r[2], mid + 0.75]
+                                }
+                                _ => *r,
+                            };
+                            s.pending_markups
+                                .push((target.0, target.1, overlay_rect, overlay_tint));
+                        }
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1));
+                        clear_selection(&u, &mut s);
+                    }
                     rf();
                     let label = match kind.as_str() {
                         "underline" => "Underline added",
@@ -4922,9 +5001,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 (d.id, h.range.page + 1, [r[0], r[1], r[2], r[3]])
             };
-            let color = highlight_color_hex(u.get_highlight_color_idx());
+            let hl_idx = u.get_highlight_color_idx();
+            let color = highlight_color_hex(hl_idx);
             match eng.add_highlight_on_search(target.0, target.1, target.2, color) {
                 Ok(_) => {
+                    let tint = markup_overlay_color(hl_idx, "highlight");
+                    {
+                        let mut s = st.borrow_mut();
+                        s.pending_markups
+                            .push((target.0, target.1 - 1, target.2, tint));
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1 - 1));
+                        sync_visible_slices(&u, &mut s, true);
+                    }
                     rf();
                     show_toast(&u, &mut st.borrow_mut(), "Highlight added", false);
                 }

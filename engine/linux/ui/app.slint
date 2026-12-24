@@ -12,11 +12,11 @@ import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow, OpenDocTabRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem, FormFieldRow } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow } from "viewer.slint";
 import { NotesView, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow, WorkspacePalette } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
+export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -319,6 +319,7 @@ export component MainWindow inherits Window {
     callback viewer-set-view-mode(int);
     callback viewer-toggle-dark-canvas();
     callback viewer-open-find();
+    callback viewer-share-doc();
     callback viewer-hud-hover-changed(bool);
     callback viewer-viewport-resized(float, float);
     callback viewer-pan-begin();
@@ -734,6 +735,7 @@ export component MainWindow inherits Window {
                         toggle-dark-canvas => { root.viewer-toggle-dark-canvas(); }
                         open-shortcuts => { root.shortcuts-modal-open = true; }
                         open-find => { root.viewer-open-find(); }
+                        share-doc => { root.viewer-share-doc(); }
                         hud-hover-changed(h) => { root.viewer-hud-hover-changed(h); }
                         viewport-resized(vw, vh) => { root.viewer-viewport-resized(vw, vh); }
                         pan-begin => { root.viewer-pan-begin(); }
