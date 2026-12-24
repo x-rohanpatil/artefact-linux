@@ -22,7 +22,10 @@ use std::time::Duration;
 
 use artefact::{DocumentInfo, DocumentKind, OutlineEntry, CommentInfo, PageInfo, SearchHit, SheetInfo, TextRange};
 use chrono::Datelike;
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+use slint::winit_030::{
+    EventResult, WinitWindowAccessor,
+    winit::event::{TouchPhase, WindowEvent},
+};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
 
 struct UiContext {
@@ -138,6 +141,9 @@ struct AppState {
     scroll_min_y: f32,
     last_viewport_w: f32,
     last_viewport_h: f32,
+    last_cursor_canvas_x: f32,
+    last_cursor_canvas_y: f32,
+    pinch_active: bool,
     scroll_active: bool,
     scroll_timer: Timer,
     active_sheet: u32,
@@ -2199,6 +2205,9 @@ fn main() -> Result<(), slint::PlatformError> {
         scroll_min_y: 0.0,
         last_viewport_w: 900.0,
         last_viewport_h: 700.0,
+        last_cursor_canvas_x: 450.0,
+        last_cursor_canvas_y: 350.0,
+        pinch_active: false,
         scroll_active: false,
         scroll_timer: Timer::default(),
         active_sheet: 0,
@@ -3570,7 +3579,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         sync_visible_slices(&u_b, &mut st_b, false);
                         dispatch_visible_renders(&u_b, &mut st_b, &w_t, &rc_t);
                     } else {
-                        let alpha = 0.28_f32;
+                        let alpha = 0.32_f32;
                         let nx = (cx + rem_x * alpha).clamp(st_b.scroll_min_x, 0.0);
                         let ny = (cy + rem_y * alpha).clamp(st_b.scroll_min_y, 0.0);
                         u_b.set_doc_content_x(nx);
@@ -3803,6 +3812,14 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        ui.on_viewer_cursor_moved(move |cx, cy| {
+            let mut s = st.borrow_mut();
+            s.last_cursor_canvas_x = cx;
+            s.last_cursor_canvas_y = cy;
+        });
+    }
+    {
+        let st = state.clone();
         let w = worker.clone();
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
@@ -3815,14 +3832,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.last_viewport_w = vw;
                 s.last_viewport_h = vh;
+                s.last_cursor_canvas_x = screen_x;
+                s.last_cursor_canvas_y = screen_y;
                 let clamped_dy = delta_y.clamp(-120.0, 120.0);
-                let factor = (clamped_dy / 260.0).exp();
+                let factor = (clamped_dy / 220.0).exp();
                 let target = s.zoom_f * factor;
                 reveal_pill(&u, &mut s);
                 apply_zoom_anchored(&u, &mut s, target, screen_x, screen_y)
             };
             if changed {
-                schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                schedule_visible_renders(&ui_w, &st, &w, &rc, 75);
             }
         });
     }
@@ -5786,13 +5805,50 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Drag-and-drop file opening via winit (works on X11 / XWayland; winit 0.30.13
-    // does not yet emit HoveredFile/DroppedFile on native Wayland).
+    // Native trackpad PinchGesture (anchored at cursor, 25%–400% fractional zoom)
+    // plus drag-and-drop file opening via winit (X11 / XWayland).
     {
         let st = state.clone();
         let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.window().on_winit_window_event(move |_win, event| match event {
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                let Some(u) = ui_w.upgrade() else {
+                    return EventResult::Propagate;
+                };
+                if u.get_active_tab() != 1 || u.get_presenting() || u.get_doc_kind_id() == 3 {
+                    return EventResult::Propagate;
+                }
+                match phase {
+                    TouchPhase::Started => {
+                        st.borrow_mut().pinch_active = true;
+                        EventResult::PreventDefault
+                    }
+                    TouchPhase::Moved => {
+                        let changed = {
+                            let mut s = st.borrow_mut();
+                            s.pinch_active = true;
+                            let factor = (1.0 + (*delta as f32)).clamp(0.5, 2.0);
+                            let target = (s.zoom_f * factor)
+                                .clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                            let ax = s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0));
+                            let ay = s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0));
+                            reveal_pill(&u, &mut s);
+                            apply_zoom_anchored(&u, &mut s, target, ax, ay)
+                        };
+                        if changed {
+                            schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                        }
+                        EventResult::PreventDefault
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        st.borrow_mut().pinch_active = false;
+                        schedule_visible_renders(&ui_w, &st, &w, &rc, 25);
+                        EventResult::PreventDefault
+                    }
+                }
+            }
             WindowEvent::HoveredFile(path) => {
                 if let Some(u) = ui_w.upgrade() {
                     let name = path

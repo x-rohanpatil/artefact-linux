@@ -342,6 +342,7 @@ export component MainWindow inherits Window {
     callback present-goto-slide(int);
     callback viewer-toggle-slide-strip();
     callback viewer-hud-hover-changed(bool);
+    callback viewer-cursor-moved(float, float);
     callback viewer-viewport-resized(float, float);
     callback viewer-pan-begin();
     callback viewer-pan-delta(float, float);
@@ -818,6 +819,7 @@ export component MainWindow inherits Window {
                         start-present => { root.viewer-start-present(); }
                         toggle-slide-strip => { root.viewer-toggle-slide-strip(); }
                         hud-hover-changed(h) => { root.viewer-hud-hover-changed(h); }
+                        cursor-moved(cx, cy) => { root.viewer-cursor-moved(cx, cy); }
                         viewport-resized(vw, vh) => { root.viewer-viewport-resized(vw, vh); }
                         pan-begin => { root.viewer-pan-begin(); }
                         pan-delta(dx, dy) => { root.viewer-pan-delta(dx, dy); }
