@@ -334,31 +334,50 @@ fn page_of(layout: &DocLayout, page: u32) -> Result<&Page, MobileError> {
         .ok_or_else(|| MobileError::Render(format!("page {} is out of range: the document has {n} pages", u64::from(page) + 1)))
 }
 
+/// Map OOXML neon/dark `Highlight` presets to soft, translucent pastel highlighter shades.
+fn pastel_highlight(rgb: wordcraft_engine::doc::Rgb) -> Option<(wordcraft_engine::doc::Rgb, f32)> {
+    use wordcraft_engine::doc::Rgb;
+    match rgb {
+        Rgb(255, 255, 0) => Some((Rgb(255, 240, 102), 0.45)),   // Yellow -> soft pastel yellow
+        Rgb(0, 255, 0) => Some((Rgb(134, 239, 172), 0.45)),     // BrightGreen -> soft mint green
+        Rgb(0, 255, 255) => Some((Rgb(147, 197, 253), 0.45)),   // Turquoise -> soft sky blue
+        Rgb(255, 0, 255) => Some((Rgb(249, 168, 212), 0.45)),   // Pink -> soft rose pink
+        Rgb(0, 0, 255) => Some((Rgb(221, 214, 254), 0.65)),     // Blue -> soft pastel purple (#DDD6FE)
+        Rgb(255, 0, 0) => Some((Rgb(253, 164, 175), 0.42)),     // Red -> soft rose
+        Rgb(128, 128, 0) => Some((Rgb(253, 186, 116), 0.45)),   // DarkYellow -> soft peach
+        Rgb(0, 128, 128) => Some((Rgb(153, 246, 228), 0.45)),   // Teal -> soft aqua
+        Rgb(0, 128, 0) => Some((Rgb(134, 239, 172), 0.45)),     // DarkGreen/Green -> soft mint
+        Rgb(128, 0, 128) => Some((Rgb(233, 213, 255), 0.65)),   // Violet -> soft pastel purple (#E9D5FF)
+        Rgb(0, 0, 128) => Some((Rgb(147, 197, 253), 0.45)),     // DarkBlue -> soft sky
+        Rgb(128, 0, 0) => Some((Rgb(252, 165, 165), 0.45)),     // DarkRed -> soft coral
+        Rgb(128, 128, 128) => Some((Rgb(203, 213, 225), 0.55)), // Gray50 -> soft slate
+        Rgb(0, 0, 0) => Some((Rgb(226, 232, 240), 0.60)),       // Black -> soft light gray
+        _ => None,
+    }
+}
+
 /// Map OOXML neon `Highlight` presets to soft, translucent pastel highlighter shades on screen
-/// while keeping standard OOXML `Highlight` enum serialization intact on save.
+/// while keeping standard OOXML `Highlight` enum serialization intact on save. Also restores dark
+/// text/underline/strikethrough foregrounds where `wordcraft-layout` auto-inverted `TextColor::Auto`
+/// to white for dark OOXML highlight colors (`Violet`, `DarkBlue`, `DarkRed`, `DarkGreen`, etc.).
 fn soften_highlights(draws: &mut [Draw]) {
     use wordcraft_engine::doc::Rgb;
     for d in draws {
         match d {
             Draw::Fill { color, alpha, text_bg: true, .. } => {
-                let pastel = match *color {
-                    Rgb(255, 255, 0) => Some((Rgb(255, 240, 102), 0.42)),   // Yellow -> soft pastel yellow
-                    Rgb(0, 255, 0) => Some((Rgb(134, 239, 172), 0.42)),     // BrightGreen -> soft mint green
-                    Rgb(0, 255, 255) => Some((Rgb(147, 197, 253), 0.42)),   // Turquoise -> soft sky blue
-                    Rgb(255, 0, 255) => Some((Rgb(249, 168, 212), 0.42)),   // Pink -> soft rose pink
-                    Rgb(0, 0, 255) => Some((Rgb(196, 181, 253), 0.38)),     // Blue -> soft lavender
-                    Rgb(255, 0, 0) => Some((Rgb(253, 164, 175), 0.38)),     // Red -> soft rose
-                    Rgb(128, 128, 0) => Some((Rgb(253, 186, 116), 0.42)),   // DarkYellow -> soft peach
-                    Rgb(0, 128, 128) => Some((Rgb(153, 246, 228), 0.40)),   // Teal -> soft aqua
-                    Rgb(0, 128, 0) => Some((Rgb(134, 239, 172), 0.38)),     // Green -> soft mint
-                    Rgb(128, 0, 128) => Some((Rgb(216, 180, 254), 0.38)),   // Violet -> soft lavender
-                    Rgb(0, 0, 128) => Some((Rgb(147, 197, 253), 0.35)),     // DarkBlue -> soft sky
-                    Rgb(128, 0, 0) => Some((Rgb(252, 165, 165), 0.35)),     // DarkRed -> soft coral
-                    _ => None,
-                };
-                if let Some((rgb, a)) = pastel {
+                if let Some((rgb, a)) = pastel_highlight(*color) {
                     *color = rgb;
                     *alpha = (*alpha * a).clamp(0.0, 1.0);
+                }
+            }
+            Draw::Glyphs { color, text_bg: Some(bg), .. } => {
+                if pastel_highlight(*bg).is_some() && *color == Rgb(255, 255, 255) {
+                    *color = Rgb(0, 0, 0);
+                }
+            }
+            Draw::Line { color, text_bg: Some(bg), .. } => {
+                if pastel_highlight(*bg).is_some() && *color == Rgb(255, 255, 255) {
+                    *color = Rgb(0, 0, 0);
                 }
             }
             Draw::Figure { draws, .. } => soften_highlights(draws),
