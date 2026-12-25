@@ -371,6 +371,7 @@ export component MainWindow inherits Window {
     callback viewer-thumb-hover-changed(bool);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
+    callback viewer-toggle-orientation();
     callback viewer-duplicate-page();
     callback viewer-insert-blank-page();
     callback viewer-open-page-manager();
@@ -844,6 +845,7 @@ export component MainWindow inherits Window {
                         thumb-hover-changed(h) => { root.viewer-thumb-hover-changed(h); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
+                        toggle-orientation => { root.viewer-toggle-orientation(); }
                         duplicate-page => { root.viewer-duplicate-page(); }
                         insert-blank-page => { root.viewer-insert-blank-page(); }
                         open-page-manager => { root.viewer-open-page-manager(); }

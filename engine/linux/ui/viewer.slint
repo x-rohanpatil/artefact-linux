@@ -407,6 +407,7 @@ export component ViewerView inherits VerticalLayout {
     callback thumb-hover-changed(bool);
     callback rotate-cw();
     callback rotate-ccw();
+    callback toggle-orientation();
     callback duplicate-page();
     callback insert-blank-page();
     callback open-page-manager();
@@ -1774,6 +1775,7 @@ export component ViewerView inherits VerticalLayout {
                     spacing: 2px;
                     DropdownRow { icon: Icons.rotate-ccw; label: "Rotate 90° Left"; clicked => { root.open-menu = 0; root.rotate-ccw(); } }
                     DropdownRow { icon: Icons.rotate-cw; label: "Rotate 90° Right"; clicked => { root.open-menu = 0; root.rotate-cw(); } }
+                    if root.doc-kind-id == 1: DropdownRow { icon: Icons.view-horizontal; label: "Toggle Orientation"; badge: "P/L"; clicked => { root.open-menu = 0; root.toggle-orientation(); } }
                     DropdownRow { icon: Icons.copy; label: root.doc-kind-id == 2 ? "Duplicate Slide" : "Duplicate Page"; clicked => { root.open-menu = 0; root.duplicate-page(); } }
                     DropdownRow { icon: Icons.plus; label: root.doc-kind-id == 2 ? "Add Blank Slide" : "Add Blank Page"; clicked => { root.open-menu = 0; root.insert-blank-page(); } }
                     Rectangle { height: 1px; background: Theme.line; }

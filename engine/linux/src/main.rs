@@ -77,6 +77,7 @@ struct OpenDocTab {
     active_hit_idx: i32,
     last_page_text: String,
     last_slide_notes: String,
+    word_page_rotations: HashMap<u32, i32>,
 }
 
 struct AppState {
@@ -90,6 +91,7 @@ struct AppState {
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
     doc_pages: Vec<PageInfo>,
+    word_page_rotations: HashMap<u32, i32>,
     doc_outline: Vec<OutlineEntry>,
     doc_comments: Vec<CommentInfo>,
     search_query: String,
@@ -171,6 +173,83 @@ fn kind_id(kind: DocumentKind) -> i32 {
         DocumentKind::Word => 1,
         DocumentKind::Slides => 2,
         DocumentKind::Sheets => 3,
+    }
+}
+
+fn doc_page_rotation(state: &AppState, page: u32) -> i32 {
+    if state.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Word) {
+        state.word_page_rotations.get(&page).copied().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+fn apply_word_rotations(pages: &[PageInfo], rots: &HashMap<u32, i32>) -> Vec<PageInfo> {
+    pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut out = p.clone();
+            let deg = rots.get(&(i as u32)).copied().unwrap_or(0).rem_euclid(360);
+            if deg == 90 || deg == 270 {
+                std::mem::swap(&mut out.width, &mut out.height);
+            }
+            out.rotation = deg as u16;
+            out
+        })
+        .collect()
+}
+
+fn apply_word_page_rotation_delta(state: &mut AppState, page: u32, delta_deg: i32) -> i32 {
+    let prev = state.word_page_rotations.get(&page).copied().unwrap_or(0).rem_euclid(360);
+    let next = (prev + delta_deg).rem_euclid(360);
+    if next == 0 {
+        state.word_page_rotations.remove(&page);
+    } else {
+        state.word_page_rotations.insert(page, next);
+    }
+    if let Some(p) = state.doc_pages.get_mut(page as usize) {
+        let prev_odd = (prev / 90) & 1;
+        let next_odd = (next / 90) & 1;
+        if prev_odd != next_odd {
+            std::mem::swap(&mut p.width, &mut p.height);
+        }
+        p.rotation = next as u16;
+    }
+    next
+}
+
+fn remap_word_rotations_move(rots: &mut HashMap<u32, i32>, from: usize, to: usize) {
+    if rots.is_empty() || from == to {
+        return;
+    }
+    let old: Vec<(u32, i32)> = rots.drain().collect();
+    for (k, v) in old {
+        let idx = k as usize;
+        let new_idx = if idx == from {
+            to
+        } else if from < to && idx > from && idx <= to {
+            idx - 1
+        } else if to < from && idx >= to && idx < from {
+            idx + 1
+        } else {
+            idx
+        };
+        rots.insert(new_idx as u32, v);
+    }
+}
+
+fn remap_word_rotations_delete(rots: &mut HashMap<u32, i32>, deleted_sorted: &[u32]) {
+    if rots.is_empty() || deleted_sorted.is_empty() {
+        return;
+    }
+    let old: Vec<(u32, i32)> = rots.drain().collect();
+    for (k, v) in old {
+        if deleted_sorted.binary_search(&k).is_ok() {
+            continue;
+        }
+        let shift = deleted_sorted.iter().take_while(|&&d| d < k).count() as u32;
+        rots.insert(k - shift, v);
     }
 }
 
@@ -676,6 +755,7 @@ fn save_active_doc_snapshot(ui: &MainWindow, state: &mut AppState) {
     tab.active_hit_idx = state.active_hit_idx;
     tab.last_page_text = state.last_page_text.clone();
     tab.last_slide_notes = ui.get_slide_notes().to_string();
+    tab.word_page_rotations = state.word_page_rotations.clone();
 }
 
 fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
@@ -730,10 +810,12 @@ fn activate_doc_tab(
     let tab_active_hit = state.open_docs[idx].active_hit_idx;
     let tab_text = state.open_docs[idx].last_page_text.clone();
     let tab_notes = state.open_docs[idx].last_slide_notes.clone();
+    let tab_word_rots = state.open_docs[idx].word_page_rotations.clone();
 
     state.active_doc = Some(tab_info.clone());
     state.active_doc_path = Some(tab_path);
     state.doc_pages = tab_pages;
+    state.word_page_rotations = tab_word_rots;
     state.doc_outline = tab_outline.clone();
     state.doc_comments = tab_comments.clone();
     state.sheets = tab_sheets.clone();
@@ -874,6 +956,7 @@ fn dispatch_slide_thumbs(state: &mut AppState, worker: &WorkerPool, req_counter:
             request_id: req_id,
             epoch,
             kind: DocumentKind::Slides,
+            rotation_deg: 0,
         });
     }
 }
@@ -950,6 +1033,7 @@ fn sync_present_slide(
             request_id: req_id,
             epoch,
             kind: DocumentKind::Slides,
+            rotation_deg: 0,
         });
     }
 }
@@ -1609,6 +1693,7 @@ fn dispatch_visible_renders(
             .unwrap_or((612.0, 792.0));
         let scale = raster_scale_for_page(target_bucket, pw, ph);
         let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let rotation_deg = doc_page_rotation(state, page);
         worker.send(WorkerJob::RenderPage {
             doc_id,
             page,
@@ -1617,6 +1702,7 @@ fn dispatch_visible_renders(
             request_id: req_id,
             epoch,
             kind,
+            rotation_deg,
         });
     }
     ui.set_rendering(missing_visible);
@@ -1879,6 +1965,7 @@ fn handle_worker_event(
                     active_hit_idx: -1,
                     last_page_text: String::new(),
                     last_slide_notes: String::new(),
+                    word_page_rotations: HashMap::new(),
                 });
                 st.open_docs.len() - 1
             };
@@ -1926,6 +2013,9 @@ fn handle_worker_event(
             }
             if ui.get_slide_strip_open() && ui.get_doc_kind_id() == 2 {
                 sync_slide_thumbs(&ui, &mut st);
+            }
+            if ui.get_page_manager_open() {
+                sync_page_manager(&ui, &mut st);
             }
             if (st.thumb_dragging || ui.get_thumb_preview_visible())
                 && page == ui.get_thumb_preview_page().max(0) as u32
@@ -2037,28 +2127,60 @@ fn handle_worker_event(
             outline,
             comments,
         } => {
+            let is_active = st.active_doc.as_ref().map(|d| d.id) == Some(info.id);
+            if is_active {
+                let new_len = info.pages.len() as u32;
+                if info.kind == DocumentKind::Word {
+                    st.word_page_rotations.retain(|&k, _| k < new_len);
+                } else {
+                    st.word_page_rotations.clear();
+                }
+            }
+            let effective_pages = if is_active && info.kind == DocumentKind::Word {
+                apply_word_rotations(&info.pages, &st.word_page_rotations)
+            } else if info.kind == DocumentKind::Word {
+                if let Some(tab) = st.open_docs.iter().find(|t| t.info.id == info.id) {
+                    apply_word_rotations(&info.pages, &tab.word_page_rotations)
+                } else {
+                    info.pages.clone()
+                }
+            } else {
+                info.pages.clone()
+            };
+            let active_rots = if is_active {
+                Some(st.word_page_rotations.clone())
+            } else {
+                None
+            };
             if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == info.id) {
                 tab.info = info.clone();
-                tab.pages = info.pages.clone();
+                if let Some(rots) = active_rots {
+                    tab.word_page_rotations = rots;
+                } else if info.kind == DocumentKind::Word {
+                    let new_len = info.pages.len() as u32;
+                    tab.word_page_rotations.retain(|&k, _| k < new_len);
+                }
+                tab.pages = effective_pages.clone();
                 tab.outline = outline.clone();
                 tab.comments = comments.clone();
             }
-            if st.active_doc.as_ref().map(|d| d.id) == Some(info.id) {
+            if is_active {
                 // Keep existing cached bitmaps displayed continuously when page count is unchanged
                 // (e.g. highlight/underline/strikeout) to completely eliminate document flashing.
-                if st.doc_pages.len() == info.pages.len() {
+                if st.doc_pages.len() == effective_pages.len() {
                     st.page_cache.invalidate_keep_stale(info.id, None);
                 } else {
                     st.page_cache.clear_doc(info.id);
                     st.pending_markups.retain(|(d, _, _, _)| *d != info.id);
                 }
-                st.doc_pages = info.pages.clone();
+                st.doc_pages = effective_pages;
                 st.doc_outline = outline.clone();
                 st.doc_comments = comments.clone();
                 if !st.doc_pages.is_empty() && st.current_page >= st.doc_pages.len() as u32 {
                     st.current_page = st.doc_pages.len() as u32 - 1;
                 }
                 sync_doc_meta(&ui, &info);
+                ui.set_doc_page_size(format_page_size(st.doc_pages.get(st.current_page as usize)).into());
                 sync_outline_and_comments(&ui, &outline, &comments);
                 st.active_doc = Some(info);
                 sync_form_fields(&ui, &mut st, engine);
@@ -2066,6 +2188,9 @@ fn handle_worker_event(
                 sync_open_docs(&ui, &st);
                 recompute_layout(&ui, &mut st);
                 sync_visible_slices(&ui, &mut st, true);
+                if ui.get_page_manager_open() {
+                    sync_page_manager(&ui, &mut st);
+                }
                 dispatch_visible_renders(&ui, &mut st, worker, req_counter);
             }
         }
@@ -2110,12 +2235,14 @@ fn handle_worker_event(
                     .unwrap_or((612.0, 792.0));
                 let scale = raster_scale_for_page(bucket, pw, ph);
                 let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                let rotation_deg = doc_page_rotation(&st, st.current_page);
                 worker.send(WorkerJob::RefreshDocState {
                     doc_id,
                     page: st.current_page,
                     scale,
                     zoom_bucket: bucket,
                     request_id: req_id,
+                    rotation_deg,
                 });
             }
         }
@@ -2146,6 +2273,7 @@ fn handle_worker_event(
                     scale,
                     zoom_bucket: bucket,
                     request_id: req_id,
+                    rotation_deg: 0,
                 });
             }
         }
@@ -2197,6 +2325,7 @@ fn main() -> Result<(), slint::PlatformError> {
         active_doc_path: None,
         pending_password_path: None,
         doc_pages: Vec::new(),
+        word_page_rotations: HashMap::new(),
         doc_outline: Vec::new(),
         doc_comments: Vec::new(),
         search_query: String::new(),
@@ -2412,6 +2541,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.active_doc = None;
                 s.active_doc_path = None;
                 s.doc_pages.clear();
+                s.word_page_rotations.clear();
                 s.doc_outline.clear();
                 s.doc_comments.clear();
                 s.search_hits.clear();
@@ -4082,9 +4212,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     if !s.page_cache.has_exact(doc_id, page, 50)
                         && s.page_cache.best_image(doc_id, page, 50).is_none()
                     {
+                        let rot = doc_page_rotation(&s, page);
                         s.doc_pages
                             .get(page as usize)
-                            .map(|p| (doc_id, doc_kind, page, p.width, p.height))
+                            .map(|p| (doc_id, doc_kind, page, p.width, p.height, rot))
                     } else {
                         None
                     }
@@ -4092,7 +4223,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     None
                 }
             };
-            if let Some((doc_id, kind, page, pw, ph)) = need_thumb {
+            if let Some((doc_id, kind, page, pw, ph, rotation_deg)) = need_thumb {
                 let scale = raster_scale_for_page(50, pw, ph).min(0.45);
                 let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
                 let epoch = w.bump_render_epoch();
@@ -4104,6 +4235,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     request_id: req_id,
                     epoch,
                     kind,
+                    rotation_deg,
                 });
             }
             schedule_visible_renders(&ui_w, &st, &w, &rc, 60);
@@ -4255,12 +4387,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     .unwrap_or((612.0, 792.0));
                 let scale = raster_scale_for_page(bucket, pw, ph);
                 let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
+                let rotation_deg = doc_page_rotation(&s, s.current_page);
                 w.send(WorkerJob::RefreshDocState {
                     doc_id: doc.id,
                     page: s.current_page,
                     scale,
                     zoom_bucket: bucket,
                     request_id: req_id,
+                    rotation_deg,
                 });
             }
         }
@@ -4270,12 +4404,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_rotate_cw(move || {
-            let (doc_id, kind, p) = {
+            let (doc_id, kind, page_0) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, d.kind, s.current_page + 1)
+                (d.id, d.kind, s.current_page)
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
@@ -4283,12 +4419,68 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
-            let res = if kind == DocumentKind::Word {
-                eng.word_rotate_page(doc_id, p.saturating_sub(1))
-            } else {
-                eng.rotate_page(doc_id, p, 90)
+            if kind == DocumentKind::Word {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    let next_deg = apply_word_page_rotation_delta(&mut s, page_0, 90);
+                    s.page_cache.clear_page(doc_id, page_0);
+                    u.set_doc_page_size(format_page_size(s.doc_pages.get(page_0 as usize)).into());
+                    recompute_layout(&u, &mut s);
+                    sync_visible_slices(&u, &mut s, true);
+                    if u.get_page_manager_open() {
+                        sync_page_manager(&u, &mut s);
+                    }
+                    dispatch_visible_renders(&u, &mut s, &w, &rc);
+                    show_toast(&u, &mut s, format!("Rotated page 90° right ({next_deg}°)"), false);
+                }
+                return;
+            }
+            match eng.rotate_page(doc_id, page_0 + 1, 90) {
+                Ok(_) => rf(),
+                Err(e) => {
+                    if let Some(u) = ui_w.upgrade() {
+                        show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_rotate_ccw(move || {
+            let (doc_id, kind, page_0) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                (d.id, d.kind, s.current_page)
             };
-            match res {
+            if kind == DocumentKind::Slides {
+                if let Some(u) = ui_w.upgrade() {
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
+                }
+                return;
+            }
+            if kind == DocumentKind::Word {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    let next_deg = apply_word_page_rotation_delta(&mut s, page_0, -90);
+                    s.page_cache.clear_page(doc_id, page_0);
+                    u.set_doc_page_size(format_page_size(s.doc_pages.get(page_0 as usize)).into());
+                    recompute_layout(&u, &mut s);
+                    sync_visible_slices(&u, &mut s, true);
+                    if u.get_page_manager_open() {
+                        sync_page_manager(&u, &mut s);
+                    }
+                    dispatch_visible_renders(&u, &mut s, &w, &rc);
+                    show_toast(&u, &mut s, format!("Rotated page 90° left ({next_deg}°)"), false);
+                }
+                return;
+            }
+            match eng.rotate_page(doc_id, page_0 + 1, -90) {
                 Ok(_) => rf(),
                 Err(e) => {
                     if let Some(u) = ui_w.upgrade() {
@@ -4303,25 +4495,28 @@ fn main() -> Result<(), slint::PlatformError> {
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
-        ui.on_viewer_rotate_ccw(move || {
-            let (doc_id, kind, p) = {
+        ui.on_viewer_toggle_orientation(move || {
+            let (doc_id, kind, page_0) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, d.kind, s.current_page + 1)
+                (d.id, d.kind, s.current_page)
             };
-            if kind == DocumentKind::Slides {
-                if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
-                }
+            if kind != DocumentKind::Word {
                 return;
             }
-            let res = if kind == DocumentKind::Word {
-                eng.word_rotate_page(doc_id, p.saturating_sub(1))
-            } else {
-                eng.rotate_page(doc_id, p, -90)
-            };
-            match res {
-                Ok(_) => rf(),
+            match eng.word_rotate_page(doc_id, page_0) {
+                Ok(_) => {
+                    st.borrow_mut().page_cache.clear_doc(doc_id);
+                    rf();
+                    if let Some(u) = ui_w.upgrade() {
+                        show_toast(
+                            &u,
+                            &mut st.borrow_mut(),
+                            "Toggled page orientation (Portrait / Landscape)",
+                            false,
+                        );
+                    }
+                }
                 Err(e) => {
                     if let Some(u) = ui_w.upgrade() {
                         show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
@@ -4506,6 +4701,9 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             match res {
                 Ok(_) => {
+                    if kind == DocumentKind::Word {
+                        remap_word_rotations_delete(&mut st.borrow_mut().word_page_rotations, &pages_0based);
+                    }
                     u.set_page_manager_open(false);
                     rf();
                     show_toast(
@@ -4525,6 +4723,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_rotate(move |deg| {
             let Some(u) = ui_w.upgrade() else { return };
@@ -4537,12 +4737,48 @@ fn main() -> Result<(), slint::PlatformError> {
                 let p1: Vec<u32> = p0.iter().map(|&p| p + 1).collect();
                 (doc_id, kind, p0, p1)
             };
-            let res = if kind == DocumentKind::Word {
-                eng.word_rotate_page(doc_id, pages_0based[0])
-            } else {
-                eng.rotate_pages(doc_id, &pages_1based, deg)
-            };
-            match res {
+            if kind == DocumentKind::Word {
+                let mut s = st.borrow_mut();
+                for &p in &pages_0based {
+                    apply_word_page_rotation_delta(&mut s, p, deg);
+                    s.page_cache.clear_page(doc_id, p);
+                }
+                let cur = s.current_page;
+                u.set_doc_page_size(format_page_size(s.doc_pages.get(cur as usize)).into());
+                recompute_layout(&u, &mut s);
+                sync_visible_slices(&u, &mut s, true);
+                sync_page_manager(&u, &mut s);
+                dispatch_visible_renders(&u, &mut s, &w, &rc);
+                // Ensure off-screen selected pages also re-render rotated thumbnails for the modal
+                // without bumping the epoch (which would cancel the visible renders just queued).
+                let epoch = w.current_render_epoch();
+                for &p in &pages_0based {
+                    let target_bucket = zoom_bucket(s.zoom_pct);
+                    if s.page_cache.has_exact(doc_id, p, target_bucket)
+                        || s.page_cache.has_exact(doc_id, p, 50)
+                    {
+                        continue;
+                    }
+                    if let Some(info) = s.doc_pages.get(p as usize) {
+                        let scale = raster_scale_for_page(50, info.width, info.height).min(0.5);
+                        let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
+                        let rot = doc_page_rotation(&s, p);
+                        w.send(WorkerJob::RenderPage {
+                            doc_id,
+                            page: p,
+                            scale,
+                            zoom_bucket: 50,
+                            request_id: req_id,
+                            epoch,
+                            kind,
+                            rotation_deg: rot,
+                        });
+                    }
+                }
+                show_toast(&u, &mut s, format!("Rotated {} page(s)", pages_0based.len()), false);
+                return;
+            }
+            match eng.rotate_pages(doc_id, &pages_1based, deg) {
                 Ok(_) => {
                     rf();
                     let mut s = st.borrow_mut();
@@ -4593,7 +4829,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(_) => {
                     if let Ok(info) = eng.document(doc_id) {
                         let mut s = st.borrow_mut();
-                        s.doc_pages = info.pages.clone();
+                        if kind == DocumentKind::Word {
+                            remap_word_rotations_move(
+                                &mut s.word_page_rotations,
+                                (pages_1based[0] - 1) as usize,
+                                (to_1based - 1) as usize,
+                            );
+                            s.doc_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
+                        } else {
+                            s.doc_pages = info.pages.clone();
+                        }
                         s.active_doc = Some(info);
                         s.page_manager_selected = next_sel;
                         sync_page_manager(&u, &mut s);
@@ -4632,7 +4877,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(_) => {
                     if let Ok(info) = eng.document(doc_id) {
                         let mut s = st.borrow_mut();
-                        s.doc_pages = info.pages.clone();
+                        if kind == DocumentKind::Word {
+                            remap_word_rotations_move(
+                                &mut s.word_page_rotations,
+                                (from_1 - 1) as usize,
+                                (to_1 - 1) as usize,
+                            );
+                            s.doc_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
+                        } else {
+                            s.doc_pages = info.pages.clone();
+                        }
                         s.active_doc = Some(info);
                         s.page_cache.clear_doc(doc_id);
                         s.page_manager_selected.clear();

@@ -4,6 +4,69 @@ use artefact::RenderedImage;
 use chrono::{DateTime, Local, TimeZone};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
+/// Rotate a premultiplied RGBA8 `RenderedImage` by `degrees` clockwise (snapped to 0/90/180/270).
+pub fn rotate_rendered_image(img: RenderedImage, degrees: i32) -> RenderedImage {
+    let deg = degrees.rem_euclid(360);
+    let (w, h) = (img.width as usize, img.height as usize);
+    let expected = w.saturating_mul(h).saturating_mul(4);
+    if deg == 0 || w == 0 || h == 0 || img.rgba.len() < expected {
+        return img;
+    }
+    let src = &img.rgba[..expected];
+    match deg {
+        90 => {
+            let mut dst = vec![0u8; expected];
+            for y in 0..h {
+                let dx = h - 1 - y;
+                for x in 0..w {
+                    let s_i = (y * w + x) * 4;
+                    let d_i = (x * h + dx) * 4;
+                    dst[d_i..d_i + 4].copy_from_slice(&src[s_i..s_i + 4]);
+                }
+            }
+            RenderedImage {
+                width: img.height,
+                height: img.width,
+                rgba: dst,
+            }
+        }
+        180 => {
+            let mut dst = vec![0u8; expected];
+            for y in 0..h {
+                let dy = h - 1 - y;
+                for x in 0..w {
+                    let dx = w - 1 - x;
+                    let s_i = (y * w + x) * 4;
+                    let d_i = (dy * w + dx) * 4;
+                    dst[d_i..d_i + 4].copy_from_slice(&src[s_i..s_i + 4]);
+                }
+            }
+            RenderedImage {
+                width: img.width,
+                height: img.height,
+                rgba: dst,
+            }
+        }
+        270 => {
+            let mut dst = vec![0u8; expected];
+            for y in 0..h {
+                for x in 0..w {
+                    let dy = w - 1 - x;
+                    let s_i = (y * w + x) * 4;
+                    let d_i = (dy * h + y) * 4;
+                    dst[d_i..d_i + 4].copy_from_slice(&src[s_i..s_i + 4]);
+                }
+            }
+            RenderedImage {
+                width: img.height,
+                height: img.width,
+                rgba: dst,
+            }
+        }
+        _ => img,
+    }
+}
+
 /// Wrap premultiplied RGBA8 pixels from `artefact` into a `slint::Image`.
 pub fn to_slint_image(img: RenderedImage) -> Image {
     let expected = (img.width as usize).saturating_mul(img.height as usize).saturating_mul(4);

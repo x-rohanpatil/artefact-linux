@@ -28,6 +28,7 @@ pub enum WorkerJob {
         request_id: u64,
         epoch: u64,
         kind: DocumentKind,
+        rotation_deg: i32,
     },
     RenderThumbnail {
         path: String,
@@ -100,6 +101,7 @@ pub enum WorkerJob {
         scale: f32,
         zoom_bucket: i32,
         request_id: u64,
+        rotation_deg: i32,
     },
     Shutdown,
 }
@@ -410,13 +412,19 @@ impl WorkerPool {
                             request_id,
                             epoch,
                             kind,
+                            rotation_deg,
                         } => {
                             // Drop stale off-screen/superseded render requests immediately
                             if epoch < worker_epoch.load(Ordering::Relaxed) {
                                 continue;
                             }
                             match engine.render_page(doc_id, page, scale) {
-                                Ok(image) => {
+                                Ok(raw_image) => {
+                                    let image = if rotation_deg != 0 {
+                                        crate::render_util::rotate_rendered_image(raw_image, rotation_deg)
+                                    } else {
+                                        raw_image
+                                    };
                                     let page_text =
                                         engine.page_text(doc_id, page).unwrap_or_default();
                                     let slide_notes = if kind == DocumentKind::Slides {
@@ -522,6 +530,7 @@ impl WorkerPool {
                             scale,
                             zoom_bucket,
                             request_id,
+                            rotation_deg,
                         } => {
                             if let Ok(info) = engine.document(doc_id) {
                                 let outline = engine.outline(doc_id).unwrap_or_default();
@@ -533,7 +542,12 @@ impl WorkerPool {
                                     comments,
                                 });
                                 if kind != DocumentKind::Sheets {
-                                    if let Ok(image) = engine.render_page(doc_id, page, scale) {
+                                    if let Ok(raw_image) = engine.render_page(doc_id, page, scale) {
+                                        let image = if rotation_deg != 0 {
+                                            crate::render_util::rotate_rendered_image(raw_image, rotation_deg)
+                                        } else {
+                                            raw_image
+                                        };
                                         let page_text =
                                             engine.page_text(doc_id, page).unwrap_or_default();
                                         let slide_notes = if kind == DocumentKind::Slides {
@@ -564,6 +578,10 @@ impl WorkerPool {
 
     pub fn bump_render_epoch(&self) -> u64 {
         self.render_epoch.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn current_render_epoch(&self) -> u64 {
+        self.render_epoch.load(Ordering::Relaxed)
     }
 
     pub fn send(&self, job: WorkerJob) {
