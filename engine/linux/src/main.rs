@@ -102,6 +102,9 @@ struct AppState {
     sel_end_glyph: Option<u32>,
     sel_rects: Vec<[f32; 4]>,
     sel_text: String,
+    // Page-point anchor & focus for native WordCraft selection (`caret.set` + `extend`)
+    sel_word_anchor: Option<(u32, f32, f32)>,
+    sel_word_focus: Option<(u32, f32, f32)>,
     // Immediate translucent markup preview overlays cleared seamlessly when PageRendered arrives
     pending_markups: Vec<(u64, u32, [f32; 4], slint::Color)>,
     // Freehand pencil drawing state (page-point coordinates)
@@ -1201,6 +1204,8 @@ fn clear_selection(ui: &MainWindow, state: &mut AppState) {
     state.sel_end_glyph = None;
     state.sel_rects.clear();
     state.sel_text.clear();
+    state.sel_word_anchor = None;
+    state.sel_word_focus = None;
     ui.set_has_text_selection(false);
     sync_visible_slices(ui, state, true);
 }
@@ -1231,6 +1236,16 @@ fn update_selection_rects(
     state.sel_text = text;
     ui.set_has_text_selection(!state.sel_rects.is_empty());
     sync_visible_slices(ui, state, true);
+}
+
+fn word_highlight_color(idx: i32) -> &'static str {
+    match idx {
+        1 => "brightGreen",
+        2 => "turquoise",
+        3 => "pink",
+        4 => "blue",
+        _ => "yellow",
+    }
 }
 
 fn highlight_color_hex(idx: i32) -> &'static str {
@@ -2172,6 +2187,8 @@ fn main() -> Result<(), slint::PlatformError> {
         sel_end_glyph: None,
         sel_rects: Vec::new(),
         sel_text: String::new(),
+        sel_word_anchor: None,
+        sel_word_focus: None,
         pending_markups: Vec::new(),
         ink_page: None,
         ink_stroke: Vec::new(),
@@ -4335,23 +4352,33 @@ fn main() -> Result<(), slint::PlatformError> {
         let rf = trigger_refresh.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_insert_blank_page(move || {
-            let (doc_id, kind, at_1based) = {
+            let (doc_id, kind, page_0, pw, ph) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, d.kind, s.current_page + 2)
+                let (w, h) = s
+                    .doc_pages
+                    .get(s.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                (d.id, d.kind, s.current_page, w, h)
             };
-            if kind != DocumentKind::Pdf {
+            if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    let msg = if kind == DocumentKind::Word {
-                        "Page editing isn't supported for Word files yet — Export PDF to organize"
-                    } else {
-                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
-                    };
-                    show_toast(&u, &mut st.borrow_mut(), msg, true);
+                    show_toast(
+                        &u,
+                        &mut st.borrow_mut(),
+                        "Slide editing isn't supported for .pptx yet — Export PDF to organize",
+                        true,
+                    );
                 }
                 return;
             }
-            match eng.insert_blank_page(doc_id, at_1based) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_insert_blank_page(doc_id, page_0, pw, ph)
+            } else {
+                eng.insert_blank_page(doc_id, page_0 + 2)
+            };
+            match res {
                 Ok(_) => {
                     rf();
                     if let Some(u) = ui_w.upgrade() {
@@ -4678,6 +4705,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.sel_page = Some(page);
                     s.sel_anchor_glyph = Some(glyph);
                     s.sel_end_glyph = Some(glyph);
+                    s.sel_word_anchor = Some((page, px, py));
+                    s.sel_word_focus = Some((page, px, py));
                     update_selection_rects(&u, &mut s, &eng);
                     return;
                 }
@@ -4699,6 +4728,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let vy = u.get_doc_content_y();
             if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
                 if page == sel_page {
+                    s.sel_word_focus = Some((page, px, py));
                     if let Ok(Some(glyph)) = eng.nearest_glyph(doc_id, page, px, py) {
                         if s.sel_end_glyph != Some(glyph) {
                             s.sel_end_glyph = Some(glyph);
@@ -4783,14 +4813,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 };
-                if d.kind != DocumentKind::Pdf {
-                    let msg = if d.kind == DocumentKind::Word {
-                        "Markup annotations aren't supported for Word files yet — Export PDF to annotate"
-                    } else {
-                        "Markup annotations aren't supported for .pptx yet — Export PDF to annotate"
-                    };
+                if d.kind == DocumentKind::Slides {
                     drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), msg, true);
+                    show_toast(
+                        &u,
+                        &mut st.borrow_mut(),
+                        "Markup annotations aren't supported for .pptx yet — Export PDF to annotate",
+                        true,
+                    );
                     return;
                 }
                 let Some(page) = s.sel_page else {
@@ -4803,20 +4833,43 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 }
-                (d.id, page, page + 1, s.sel_rects.clone())
+                (
+                    d.id,
+                    d.kind,
+                    page,
+                    page + 1,
+                    s.sel_rects.clone(),
+                    s.sel_word_anchor,
+                    s.sel_word_focus,
+                )
             };
             let hl_idx = u.get_highlight_color_idx();
-            let color = match kind.as_str() {
-                "underline" => "#2563EB",
-                "strikeout" => "#DC2626",
-                _ => highlight_color_hex(hl_idx),
+            let res = if target.1 == DocumentKind::Word {
+                let (Some(anchor), Some(focus)) = (target.5, target.6) else {
+                    show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
+                    return;
+                };
+                eng.word_markup_selection(
+                    target.0,
+                    anchor,
+                    focus,
+                    kind.as_str(),
+                    word_highlight_color(hl_idx),
+                )
+            } else {
+                let color = match kind.as_str() {
+                    "underline" => "#2563EB",
+                    "strikeout" => "#DC2626",
+                    _ => highlight_color_hex(hl_idx),
+                };
+                eng.add_markup_quads(target.0, target.3, kind.as_str(), &target.4, color)
             };
-            match eng.add_markup_quads(target.0, target.2, kind.as_str(), &target.3, color) {
+            match res {
                 Ok(_) => {
                     let overlay_tint = markup_overlay_color(hl_idx, kind.as_str());
                     {
                         let mut s = st.borrow_mut();
-                        for r in &target.3 {
+                        for r in &target.4 {
                             let overlay_rect = match kind.as_str() {
                                 "underline" => [r[0], r[3] - 1.5, r[2], r[3]],
                                 "strikeout" => {
@@ -4826,9 +4879,9 @@ fn main() -> Result<(), slint::PlatformError> {
                                 _ => *r,
                             };
                             s.pending_markups
-                                .push((target.0, target.1, overlay_rect, overlay_tint));
+                                .push((target.0, target.2, overlay_rect, overlay_tint));
                         }
-                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1));
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.2));
                         clear_selection(&u, &mut s);
                     }
                     rf();
@@ -5300,6 +5353,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             if eng.undo(id, kind).is_ok() {
+                st.borrow_mut().page_cache.invalidate_keep_stale(id, None);
                 rf();
             }
         });
@@ -5320,6 +5374,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             if eng.redo(id, kind).is_ok() {
+                st.borrow_mut().page_cache.invalidate_keep_stale(id, None);
                 rf();
             }
         });
@@ -5602,14 +5657,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let target = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                if d.kind != DocumentKind::Pdf {
-                    let msg = if d.kind == DocumentKind::Word {
-                        "Markup annotations aren't supported for Word files yet — Export PDF to annotate"
-                    } else {
-                        "Markup annotations aren't supported for .pptx yet — Export PDF to annotate"
-                    };
+                if d.kind == DocumentKind::Slides {
                     drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), msg, true);
+                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — Export PDF to annotate", true);
                     return;
                 }
                 let idx = s.active_hit_idx;
@@ -5621,18 +5671,31 @@ fn main() -> Result<(), slint::PlatformError> {
                 if r.len() < 4 {
                     return;
                 }
-                (d.id, h.range.page + 1, [r[0], r[1], r[2], r[3]])
+                (d.id, d.kind, h.range.page + 1, [r[0], r[1], r[2], r[3]])
             };
             let hl_idx = u.get_highlight_color_idx();
-            let color = highlight_color_hex(hl_idx);
-            match eng.add_highlight_on_search(target.0, target.1, target.2, color) {
+            let res = if target.1 == DocumentKind::Word {
+                let r = target.3;
+                let cy = (r[1] + r[3]) * 0.5;
+                eng.word_markup_selection(
+                    target.0,
+                    (target.2 - 1, r[0], cy),
+                    (target.2 - 1, r[2], cy),
+                    "highlight",
+                    word_highlight_color(hl_idx),
+                )
+            } else {
+                let color = highlight_color_hex(hl_idx);
+                eng.add_highlight_on_search(target.0, target.2, target.3, color)
+            };
+            match res {
                 Ok(_) => {
                     let tint = markup_overlay_color(hl_idx, "highlight");
                     {
                         let mut s = st.borrow_mut();
                         s.pending_markups
-                            .push((target.0, target.1 - 1, target.2, tint));
-                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1 - 1));
+                            .push((target.0, target.2 - 1, target.3, tint));
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.2 - 1));
                         sync_visible_slices(&u, &mut s, true);
                     }
                     rf();

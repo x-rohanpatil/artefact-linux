@@ -548,6 +548,57 @@ impl EngineBridge {
         self.session.word_command(doc, command.into(), params.to_string())
     }
 
+    pub fn word_select_coords(
+        &self,
+        doc: u64,
+        anchor: (u32, f32, f32),
+        focus: (u32, f32, f32),
+    ) -> Result<(), MobileError> {
+        self.word_command(
+            doc,
+            "caret.set",
+            json!({ "page": anchor.0, "x": anchor.1, "y": anchor.2 }),
+        )?;
+        self.word_command(
+            doc,
+            "caret.set",
+            json!({ "page": focus.0, "x": focus.1, "y": focus.2, "extend": true }),
+        )?;
+        Ok(())
+    }
+
+    pub fn word_markup_selection(
+        &self,
+        doc: u64,
+        anchor: (u32, f32, f32),
+        focus: (u32, f32, f32),
+        kind: &str,
+        color_name: &str,
+    ) -> Result<String, MobileError> {
+        self.word_select_coords(doc, anchor, focus)?;
+        match kind {
+            "underline" => self.word_command(doc, "format.underline", json!({})),
+            "strikeout" => self.word_command(doc, "format.strikethrough", json!({})),
+            _ => self.word_command(doc, "format.highlight", json!({ "color": color_name })),
+        }
+    }
+
+    pub fn word_insert_blank_page(
+        &self,
+        doc: u64,
+        page_0based: u32,
+        page_w: f32,
+        page_h: f32,
+    ) -> Result<String, MobileError> {
+        // Place caret at the bottom-right of the active page (WordCraft snaps to end of page text).
+        let _ = self.word_command(
+            doc,
+            "caret.set",
+            json!({ "page": page_0based, "x": page_w.max(1.0), "y": page_h.max(1.0) }),
+        );
+        self.word_command(doc, "insert.blankPage", json!({}))
+    }
+
     pub fn word_paragraph_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<WordParagraph>, MobileError> {
         self.session.word_paragraph_at(doc, page, x, y)
     }
