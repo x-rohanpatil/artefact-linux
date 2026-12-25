@@ -343,7 +343,6 @@ export component ViewerView inherits VerticalLayout {
     in property <[SearchHitRow]> search-hits;
     in property <int> active-hit-idx: -1;
     in-out property <string> search-query: "";
-    in-out property <string> word-insert-text: "";
 
     // Sheets state & stats
     in property <[SheetTabRow]> sheet-tabs;
@@ -422,8 +421,6 @@ export component ViewerView inherits VerticalLayout {
     callback prev-search-hit();
     callback next-search-hit();
     callback highlight-active-hit();
-    callback word-insert(string);
-    callback word-toggle-bold();
     callback select-sheet(int);
     callback select-cell(int, int);
     callback commit-cell(string);
@@ -513,7 +510,7 @@ export component ViewerView inherits VerticalLayout {
                 spacing: 4px;
                 alignment: end;
 
-                if root.doc-kind-id == 0 || root.doc-kind-id == 2: VerticalLayout {
+                if root.doc-kind-id != 3: VerticalLayout {
                     alignment: center;
                     ToolbarDropBtn {
                         label: "Pages";
@@ -754,100 +751,6 @@ export component ViewerView inherits VerticalLayout {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    // Inline Word quick-edit toolbar (DOCX/DOC/ODT/RTF)
-    if root.doc-kind-id == 1 && !root.is-fullscreen: Rectangle {
-        height: 44px;
-        background: Theme.glass-strong;
-        Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
-
-        HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 14px;
-            spacing: 8px;
-
-            Text {
-                text: "WORD EDIT";
-                font-family: Theme.font-sans;
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 0.9px;
-                color: Candy.word-blue;
-                vertical-alignment: center;
-            }
-
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 30px;
-                y: 7px;
-                border-radius: 8px;
-                background: Theme.input-bg;
-                border-width: word-in.has-focus ? 1.5px : 1px;
-                border-color: word-in.has-focus ? Candy.word-blue.with-alpha(0.7) : Theme.rim;
-
-                TouchArea {
-                    width: 100%;
-                    height: 100%;
-                    mouse-cursor: MouseCursor.text;
-                    clicked => { word-in.focus(); }
-                }
-
-                if root.word-insert-text == "": Text {
-                    x: 10px;
-                    width: parent.width - 20px;
-                    height: parent.height;
-                    text: "Type text to insert into document and press Enter...";
-                    font-family: Theme.font-sans;
-                    font-size: 12px;
-                    color: Theme.ink-faint;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-
-                word-in := TextInput {
-                    x: 10px;
-                    width: parent.width - 20px;
-                    height: parent.height;
-                    text <=> root.word-insert-text;
-                    font-family: Theme.font-sans;
-                    font-size: 12.5px;
-                    color: Theme.ink;
-                    vertical-alignment: center;
-                    accepted => {
-                        if root.word-insert-text != "" {
-                            root.word-insert(root.word-insert-text);
-                            root.word-insert-text = "";
-                        }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                CandyPill {
-                    pill-height: 28px;
-                    label: "Insert";
-                    tint: Candy.word-blue;
-                    clicked => {
-                        if root.word-insert-text != "" {
-                            root.word-insert(root.word-insert-text);
-                            root.word-insert-text = "";
-                        }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                CandyPill {
-                    pill-height: 28px;
-                    label: "B";
-                    filled: false;
-                    clicked => { root.word-toggle-bold(); }
                 }
             }
         }
@@ -1096,7 +999,7 @@ export component ViewerView inherits VerticalLayout {
                     property <bool> selecting: false;
                     property <bool> drawing: false;
 
-                    mouse-cursor: (root.doc-kind-id == 0 || root.doc-kind-id == 2)
+                    mouse-cursor: root.doc-kind-id != 3
                         ? (root.reader-tool == 0
                             ? MouseCursor.text
                             : (root.reader-tool == 2 || root.reader-tool == 3
@@ -1113,7 +1016,7 @@ export component ViewerView inherits VerticalLayout {
                             }
                             self.drag-last-x = self.mouse-x;
                             self.drag-last-y = self.mouse-y;
-                            if (root.doc-kind-id == 0 || root.doc-kind-id == 2) && root.reader-tool == 0 {
+                            if root.doc-kind-id != 3 && root.reader-tool == 0 {
                                 self.selecting = true;
                                 root.select-text-begin(self.mouse-x / 1px, self.mouse-y / 1px);
                             } else if root.doc-kind-id == 0 && root.reader-tool == 2 {
@@ -1588,8 +1491,8 @@ export component ViewerView inherits VerticalLayout {
                         spacing: 3px;
                         alignment: center;
 
-                        // PDF & PPTX selection & markup tools (Pencil & Text temporarily removed until upstream API audit)
-                        if root.doc-kind-id == 0 || root.doc-kind-id == 2: HorizontalLayout {
+                        // PDF, Word & PPTX selection & markup tools (full layout parity)
+                        if root.doc-kind-id != 3: HorizontalLayout {
                             height: parent.height;
                             spacing: 2px;
                             alignment: center;
@@ -1815,7 +1718,7 @@ export component ViewerView inherits VerticalLayout {
             }
 
             // ---- POPOVER 1: Soft Pastel Highlight Swatches (opens above bottom pill in fullscreen) ----
-            if root.open-menu == 1 && (root.doc-kind-id == 0 || root.doc-kind-id == 2): Rectangle {
+            if root.open-menu == 1 && root.doc-kind-id != 3: Rectangle {
                 x: Math.max(12px, (parent.width - self.width) / 2 - 110px);
                 y: root.is-fullscreen ? (parent.height - 102px) : 58px;
                 width: 174px;
@@ -1847,8 +1750,8 @@ export component ViewerView inherits VerticalLayout {
             }
 
             // ---- DROPDOWN 2: Pages Menu (strictly content-fitted height!) ----
-            if root.open-menu == 2 && (root.doc-kind-id == 0 || root.doc-kind-id == 2): Rectangle {
-                x: Math.max(12px, parent.width - self.width - (root.doc-kind-id == 2 ? 290px : 210px));
+            if root.open-menu == 2 && root.doc-kind-id != 3: Rectangle {
+                x: Math.max(12px, parent.width - self.width - (root.doc-kind-id == 2 ? 290px : (root.doc-kind-id == 1 ? 306px : 210px)));
                 y: 6px;
                 width: 196px;
                 height: pages-menu-col.preferred-height;
@@ -1993,7 +1896,7 @@ export component ViewerView inherits VerticalLayout {
                     }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-left; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.prev-search-hit(); } } }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-right; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.next-search-hit(); } } }
-                    if root.doc-kind-id == 0 || root.doc-kind-id == 2: VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; disabled: root.search-hits.length == 0; icon-tint: root.search-hits.length > 0 ? Candy.tangerine : Theme.ink-faint; clicked => { root.highlight-active-hit(); } } }
+                    if root.doc-kind-id != 3: VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; disabled: root.search-hits.length == 0; icon-tint: root.search-hits.length > 0 ? Candy.tangerine : Theme.ink-faint; clicked => { root.highlight-active-hit(); } } }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.search-open = false; } } }
                 }
             }

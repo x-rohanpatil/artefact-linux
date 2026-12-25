@@ -4239,9 +4239,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, d.kind, s.current_page + 1)
             };
-            if kind == DocumentKind::Slides {
+            if kind != DocumentKind::Pdf {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let msg = if kind == DocumentKind::Word {
+                        "Page editing isn't supported for Word files yet — Export PDF to organize"
+                    } else {
+                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
+                    };
+                    show_toast(&u, &mut st.borrow_mut(), msg, true);
                 }
                 return;
             }
@@ -4266,9 +4271,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, d.kind, s.current_page + 1)
             };
-            if kind == DocumentKind::Slides {
+            if kind != DocumentKind::Pdf {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let msg = if kind == DocumentKind::Word {
+                        "Page editing isn't supported for Word files yet — Export PDF to organize"
+                    } else {
+                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
+                    };
+                    show_toast(&u, &mut st.borrow_mut(), msg, true);
                 }
                 return;
             }
@@ -4293,9 +4303,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, d.kind, s.current_page + 1)
             };
-            if kind == DocumentKind::Slides {
+            if kind != DocumentKind::Pdf {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let msg = if kind == DocumentKind::Word {
+                        "Page editing isn't supported for Word files yet — Export PDF to organize"
+                    } else {
+                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
+                    };
+                    show_toast(&u, &mut st.borrow_mut(), msg, true);
                 }
                 return;
             }
@@ -4325,9 +4340,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, d.kind, s.current_page + 2)
             };
-            if kind == DocumentKind::Slides {
+            if kind != DocumentKind::Pdf {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let msg = if kind == DocumentKind::Word {
+                        "Page editing isn't supported for Word files yet — Export PDF to organize"
+                    } else {
+                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
+                    };
+                    show_toast(&u, &mut st.borrow_mut(), msg, true);
                 }
                 return;
             }
@@ -4352,9 +4372,16 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_open_page_manager(move || {
             let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
-            if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) {
-                show_toast(&u, &mut s, "Slide organizing isn't supported for .pptx yet — export as PDF to organize", true);
-                return;
+            if let Some(kind) = s.active_doc.as_ref().map(|d| d.kind) {
+                if kind != DocumentKind::Pdf {
+                    let msg = if kind == DocumentKind::Word {
+                        "Page organizing isn't supported for Word files yet — Export PDF to organize"
+                    } else {
+                        "Slide organizing isn't supported for .pptx yet — Export PDF to organize"
+                    };
+                    show_toast(&u, &mut s, msg, true);
+                    return;
+                }
             }
             if s.doc_pages.len() <= 1 {
                 show_toast(&u, &mut s, "Cannot delete the only page", true);
@@ -4583,9 +4610,14 @@ fn main() -> Result<(), slint::PlatformError> {
             let merge_args = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                if d.kind == DocumentKind::Slides {
+                if d.kind != DocumentKind::Pdf {
+                    let msg = if d.kind == DocumentKind::Word {
+                        "Merging isn't supported for Word files yet — Export PDF to merge"
+                    } else {
+                        "Merging isn't supported for .pptx yet — Export PDF to merge"
+                    };
                     drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), "Merging isn't supported for .pptx yet — export as PDF to merge", true);
+                    show_toast(&u, &mut st.borrow_mut(), msg, true);
                     return;
                 }
                 let base_path = s
@@ -4751,9 +4783,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 };
-                if d.kind == DocumentKind::Slides {
+                if d.kind != DocumentKind::Pdf {
+                    let msg = if d.kind == DocumentKind::Word {
+                        "Markup annotations aren't supported for Word files yet — Export PDF to annotate"
+                    } else {
+                        "Markup annotations aren't supported for .pptx yet — Export PDF to annotate"
+                    };
                     drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — export as PDF to annotate", true);
+                    show_toast(&u, &mut st.borrow_mut(), msg, true);
                     return;
                 }
                 let Some(page) = s.sel_page else {
@@ -5565,9 +5602,14 @@ fn main() -> Result<(), slint::PlatformError> {
             let target = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                if d.kind == DocumentKind::Slides {
+                if d.kind != DocumentKind::Pdf {
+                    let msg = if d.kind == DocumentKind::Word {
+                        "Markup annotations aren't supported for Word files yet — Export PDF to annotate"
+                    } else {
+                        "Markup annotations aren't supported for .pptx yet — Export PDF to annotate"
+                    };
                     drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — export as PDF to annotate", true);
+                    show_toast(&u, &mut st.borrow_mut(), msg, true);
                     return;
                 }
                 let idx = s.active_hit_idx;
@@ -5696,39 +5738,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // ---- Word Editing ----
-    {
-        let st = state.clone();
-        let eng = engine.clone();
-        let rf = trigger_refresh.clone();
-        let ui_w = ui_weak.clone();
-        ui.on_viewer_word_insert(move |text| {
-            let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else {
-                return;
-            };
-            match eng.word_command(doc_id, "text.insert", serde_json::json!({ "text": text.as_str() })) {
-                Ok(_) => rf(),
-                Err(e) => {
-                    if let Some(u) = ui_w.upgrade() {
-                        show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
-                    }
-                }
-            }
-        });
-    }
-    {
-        let st = state.clone();
-        let eng = engine.clone();
-        let rf = trigger_refresh.clone();
-        ui.on_viewer_word_bold(move || {
-            let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else {
-                return;
-            };
-            if eng.word_command(doc_id, "format.bold", serde_json::json!({})).is_ok() {
-                rf();
-            }
-        });
-    }
-
     // ---- Excel Spreadsheet Grid ----
     {
         let st = state.clone();

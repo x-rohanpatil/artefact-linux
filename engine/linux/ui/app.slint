@@ -197,7 +197,6 @@ export component MainWindow inherits Window {
     in-out property <string> search-query: "";
     in-out property <string> new-comment-text: "";
     in-out property <string> quick-highlight-text: "";
-    in-out property <string> word-insert-text: "";
     in property <[SheetTabRow]> sheet-tabs;
     in property <int> active-sheet: 0;
     in property <string> active-sheet-name: "";
@@ -416,8 +415,6 @@ export component MainWindow inherits Window {
     callback viewer-highlight-hit(int, float, float, float, float);
     callback viewer-add-comment(string);
     callback viewer-delete-comment(int, int);
-    callback viewer-word-insert(string);
-    callback viewer-word-bold();
     callback viewer-select-sheet(int);
     callback viewer-select-cell(int, int);
     callback viewer-commit-cell(string);
@@ -787,7 +784,6 @@ export component MainWindow inherits Window {
                         search-hits: root.search-hits;
                         active-hit-idx: root.active-hit-idx;
                         search-query <=> root.search-query;
-                        word-insert-text <=> root.word-insert-text;
                         sheet-tabs: root.sheet-tabs;
                         active-sheet: root.active-sheet;
                         active-sheet-name: root.active-sheet-name;
@@ -862,8 +858,6 @@ export component MainWindow inherits Window {
                         prev-search-hit => { root.viewer-prev-search-hit(); }
                         next-search-hit => { root.viewer-next-search-hit(); }
                         highlight-active-hit => { root.viewer-highlight-active-hit(); }
-                        word-insert(t) => { root.viewer-word-insert(t); }
-                        word-toggle-bold => { root.viewer-word-bold(); }
                         select-sheet(s) => { root.viewer-select-sheet(s); }
                         select-cell(r, c) => { root.viewer-select-cell(r, c); }
                         commit-cell(v) => { root.viewer-commit-cell(v); }
