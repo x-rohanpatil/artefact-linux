@@ -21,9 +21,24 @@ pub fn specs() -> Vec<CommandSpec> {
                 Some("portrait") => false,
                 _ => !sect(s).landscape,
             };
-            with_sect(s, |x| x.set_landscape(land))
+            if p::str(v, "apply") == Some("document") {
+                for block in &mut s.doc.body {
+                    if matches!(&**block, Block::Para(p) if p.section.is_some()) {
+                        let p = std::sync::Arc::make_mut(block);
+                        if let Block::Para(para) = p
+                            && let Some(sec) = para.section.as_mut()
+                        {
+                            sec.set_landscape(land);
+                        }
+                    }
+                }
+                s.doc.last_section.set_landscape(land);
+                Ok(serde_json::to_value(sect(s)).unwrap_or(Value::Null))
+            } else {
+                with_sect(s, |x| x.set_landscape(land))
+            }
         })
-        .params(r#"{"value": "portrait|landscape"}"#),
+        .params(r#"{"value"?: "portrait|landscape", "apply"?: "section|document"}"#),
         CommandSpec::new("layout.size", "Size", "Layout › Page Setup", size).params(r#"{"name"?: "Letter|Legal|A4|…", "width"?: pt, "height"?: pt} (each side clamped to 7.2–1584 pt, 0.1–22 in; the section keeps its orientation)"#),
         CommandSpec::new("layout.columns", "Columns", "Layout › Page Setup", columns)
             .params(

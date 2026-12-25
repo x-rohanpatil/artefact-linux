@@ -4494,6 +4494,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_toggle_orientation(move || {
             let (doc_id, kind, page_0) = {
@@ -4506,9 +4508,47 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             match eng.word_rotate_page(doc_id, page_0) {
                 Ok(_) => {
-                    st.borrow_mut().page_cache.clear_doc(doc_id);
-                    rf();
-                    if let Some(u) = ui_w.upgrade() {
+                    let Some(u) = ui_w.upgrade() else { return };
+                    if let Ok(info) = eng.document(doc_id) {
+                        let mut s = st.borrow_mut();
+                        // Immediately invalidate every cached page bitmap and thumbnail preview.
+                        s.page_cache.clear_doc(doc_id);
+                        s.pending_markups.retain(|(d, _, _, _)| *d != doc_id);
+                        s.last_visible_key = None;
+                        let new_len = info.pages.len() as u32;
+                        s.word_page_rotations.retain(|&k, _| k < new_len);
+                        let effective_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
+                        let active_rots = s.word_page_rotations.clone();
+                        if let Some(tab) = s.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                            tab.info = info.clone();
+                            tab.pages = effective_pages.clone();
+                            tab.word_page_rotations = active_rots;
+                        }
+                        s.doc_pages = effective_pages;
+                        if !s.doc_pages.is_empty() && s.current_page >= s.doc_pages.len() as u32 {
+                            s.current_page = s.doc_pages.len() as u32 - 1;
+                        }
+                        let cur = s.current_page;
+                        sync_doc_meta(&u, &info);
+                        u.set_doc_page_size(format_page_size(s.doc_pages.get(cur as usize)).into());
+                        s.active_doc = Some(info);
+                        sync_open_docs(&u, &s);
+                        recompute_layout(&u, &mut s);
+                        sync_visible_slices(&u, &mut s, true);
+                        sync_thumb_preview(&u, &mut s, cur);
+                        if u.get_page_manager_open() {
+                            sync_page_manager(&u, &mut s);
+                        }
+                        dispatch_visible_renders(&u, &mut s, &w, &rc);
+                        show_toast(
+                            &u,
+                            &mut s,
+                            "Toggled page orientation (Portrait / Landscape)",
+                            false,
+                        );
+                    } else {
+                        st.borrow_mut().page_cache.clear_doc(doc_id);
+                        rf();
                         show_toast(
                             &u,
                             &mut st.borrow_mut(),

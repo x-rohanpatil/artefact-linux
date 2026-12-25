@@ -601,7 +601,7 @@ impl EngineBridge {
 
     pub fn word_rotate_page(&self, doc: u64, page_0based: u32) -> Result<String, MobileError> {
         let _ = self.word_command(doc, "caret.set", json!({ "page": page_0based, "x": 1.0, "y": 1.0 }));
-        self.word_command(doc, "layout.orientation", json!({}))
+        self.word_command(doc, "layout.orientation", json!({ "apply": "document" }))
     }
 
     pub fn word_duplicate_page(&self, doc: u64, page_0based: u32) -> Result<String, MobileError> {
