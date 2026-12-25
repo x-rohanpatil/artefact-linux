@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use artefact::{
     CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, MobileSession,
-    OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, TextRange, ToolInfo,
-    WidgetInfo, WordCaret, WordParagraph,
+    OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, SheetStats,
+    TextRange, ToolInfo, WidgetInfo, WordCaret, WordParagraph,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
@@ -644,12 +644,60 @@ impl EngineBridge {
         self.session.sheets(doc)
     }
 
-    pub fn sheet_axes(&self, doc: u64, sheet: u32, rows: u32, cols: u32) -> Result<SheetAxes, MobileError> {
-        self.session.sheet_axes(doc, sheet, 0, rows, 0, cols)
+    pub fn sheet_axes_range(
+        &self,
+        doc: u64,
+        sheet: u32,
+        row0: u32,
+        rows: u32,
+        col0: u32,
+        cols: u32,
+    ) -> Result<SheetAxes, MobileError> {
+        self.session.sheet_axes(doc, sheet, row0, rows, col0, cols)
     }
 
-    pub fn sheet_cells(&self, doc: u64, sheet: u32, rows: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
-        self.session.sheet_cells(doc, sheet, 0, rows, 0, cols)
+    pub fn sheet_cells_range(
+        &self,
+        doc: u64,
+        sheet: u32,
+        row0: u32,
+        rows: u32,
+        col0: u32,
+        cols: u32,
+    ) -> Result<Vec<CellView>, MobileError> {
+        self.session.sheet_cells(doc, sheet, row0, rows, col0, cols)
+    }
+
+    pub fn sheet_stats(
+        &self,
+        doc: u64,
+        sheet: u32,
+        area: CellSpan,
+    ) -> Result<SheetStats, MobileError> {
+        self.session.sheet_stats(doc, sheet, area)
+    }
+
+    pub fn sheet_find(
+        &self,
+        doc: u64,
+        sheet: u32,
+        query: &str,
+        case_sensitive: bool,
+        limit: u32,
+    ) -> Result<Vec<CellSpan>, MobileError> {
+        self.session.sheet_find(doc, sheet, query.to_string(), case_sensitive, limit)
+    }
+
+    pub fn sheet_command(
+        &self,
+        doc: u64,
+        sheet: u32,
+        area: CellSpan,
+        command: &str,
+        params: serde_json::Value,
+    ) -> Result<String, MobileError> {
+        self.session
+            .sheet_command(doc, sheet, area, command.to_string(), params.to_string())
     }
 
     pub fn sheet_input(&self, doc: u64, sheet: u32, row: u32, col: u32) -> Result<String, MobileError> {

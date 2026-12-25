@@ -12,11 +12,11 @@ import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow, OpenDocTabRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowHeader, GridCellData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow } from "viewer.slint";
 import { NotesView, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow, WorkspacePalette } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
+export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowHeader, GridCellData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -203,11 +203,32 @@ export component MainWindow inherits Window {
     in property <int> sheet-row-count: 0;
     in property <int> sheet-col-count: 0;
     in property <[GridColHeader]> grid-cols;
-    in property <[GridRowData]> grid-rows;
+    in property <[GridRowHeader]> grid-rows;
+    in property <[GridCellData]> grid-cells;
     in property <int> selected-row: 0;
     in property <int> selected-col: 0;
     in-out property <string> formula-text: "";
     in property <string> selected-cell-ref: "A1";
+    in-out property <bool> sheet-editing: false;
+    in property <length> sheet-sel-x: 0px;
+    in property <length> sheet-sel-y: 0px;
+    in property <length> sheet-sel-w: 116px;
+    in property <length> sheet-sel-h: 28px;
+    in property <length> sheet-range-x: 0px;
+    in property <length> sheet-range-y: 0px;
+    in property <length> sheet-range-w: 116px;
+    in property <length> sheet-range-h: 28px;
+    in property <bool> sheet-has-range: false;
+    in property <length> sheet-content-w: 1000px;
+    in property <length> sheet-content-h: 2800px;
+    in property <length> sheet-scroll-x: 0px;
+    in property <length> sheet-scroll-y: 0px;
+    in property <bool> sheet-active-bold: false;
+    in property <bool> sheet-active-italic: false;
+    in property <string> sheet-active-align: "l";
+    in property <string> sheet-stats-text: "";
+    in property <int> sheet-find-count: 0;
+    in property <int> sheet-find-active: -1;
 
     // Notes & Lists 3-pane workspace
     in property <int> notes-view-mode: 0;
@@ -417,8 +438,31 @@ export component MainWindow inherits Window {
     callback viewer-add-comment(string);
     callback viewer-delete-comment(int, int);
     callback viewer-select-sheet(int);
-    callback viewer-select-cell(int, int);
-    callback viewer-commit-cell(string);
+    callback sheet-viewport-resized(float, float);
+    callback sheet-scroll(float, float, bool);
+    callback sheet-scroll-to-frac(float, float);
+    callback sheet-pointer-down(float, float, bool);
+    callback sheet-pointer-move(float, float);
+    callback sheet-pointer-up();
+    callback sheet-double-click(float, float);
+    callback sheet-col-header-click(int, bool);
+    callback sheet-row-header-click(int, bool);
+    callback sheet-col-resize-begin(int);
+    callback sheet-col-resize-drag(int, float);
+    callback sheet-col-resize-end(int);
+    callback sheet-col-autofit(int);
+    callback sheet-begin-edit(string, bool);
+    callback sheet-commit-edit(string, int, int);
+    callback sheet-cancel-edit();
+    callback sheet-formula-edited();
+    callback sheet-move-selection(int, int, bool);
+    callback sheet-clear-selection();
+    callback sheet-format(string, string);
+    callback sheet-structure(string);
+
+    public function focus-main() {
+        key-scope.focus();
+    }
 
     // Sync Theme global from Rust properties
     changed dark-mode => { Theme.dark = root.dark-mode; }
@@ -484,8 +528,18 @@ export component MainWindow inherits Window {
             }
             if ev.modifiers.control {
                 if ev.text == "b" || ev.text == "B" {
-                    root.toggle-sidebar();
+                    if root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3 && !root.sheet-editing {
+                        root.sheet-format("bold", "");
+                    } else {
+                        root.toggle-sidebar();
+                    }
                     return accept;
+                }
+                if ev.text == "i" || ev.text == "I" {
+                    if root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3 && !root.sheet-editing {
+                        root.sheet-format("italic", "");
+                        return accept;
+                    }
                 }
                 if ev.text == "o" || ev.text == "O" {
                     root.open-file-dialog();
@@ -508,7 +562,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 if ev.text == "f" || ev.text == "F" {
-                    if root.doc-open && root.doc-kind-id != 3 {
+                    if root.doc-open {
                         root.active-tab = 1;
                         root.viewer-search-open = true;
                         root.viewer-text-editor-open = false;
@@ -552,7 +606,7 @@ export component MainWindow inherits Window {
                     return accept;
                 }
             }
-            if ev.text == "?" && !root.password-modal-open {
+            if ev.text == "?" && !root.password-modal-open && !(root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3) {
                 root.shortcuts-modal-open = !root.shortcuts-modal-open;
                 return accept;
             }
@@ -585,7 +639,8 @@ export component MainWindow inherits Window {
                     root.shortcuts-modal-open = false;
                     return accept;
                 }
-                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-text-editor-open || root.viewer-right-open || root.has-text-selection || root.reader-tool == 2) {
+                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-text-editor-open || root.viewer-right-open || root.has-text-selection || root.reader-tool == 2 || root.sheet-editing) {
+                    if root.sheet-editing { root.sheet-cancel-edit(); }
                     root.viewer-open-menu = 0;
                     root.viewer-search-open = false;
                     root.viewer-text-editor-open = false;
@@ -600,6 +655,61 @@ export component MainWindow inherits Window {
                 }
                 if root.is-fullscreen {
                     root.exit-fullscreen();
+                    return accept;
+                }
+            }
+            if root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3 && !root.sheet-editing && !root.viewer-search-open && !root.shortcuts-modal-open && !root.password-modal-open {
+                if ev.text == Key.F2 {
+                    root.sheet-begin-edit("", false);
+                    return accept;
+                }
+                if ev.text == Key.Delete || ev.text == Key.Backspace {
+                    root.sheet-clear-selection();
+                    return accept;
+                }
+                if ev.text == Key.DownArrow {
+                    root.sheet-move-selection(1, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.UpArrow {
+                    root.sheet-move-selection(-1, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.RightArrow {
+                    root.sheet-move-selection(0, 1, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.LeftArrow {
+                    root.sheet-move-selection(0, -1, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.Tab {
+                    root.sheet-move-selection(0, ev.modifiers.shift ? -1 : 1, false);
+                    return accept;
+                }
+                if ev.text == Key.Return || ev.text == "\n" {
+                    root.sheet-move-selection(ev.modifiers.shift ? -1 : 1, 0, false);
+                    return accept;
+                }
+                if ev.text == Key.PageDown {
+                    root.sheet-move-selection(20, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.PageUp {
+                    root.sheet-move-selection(-20, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.Home {
+                    root.sheet-move-selection(ev.modifiers.control ? -1000000 : 0, -1000000, false);
+                    return accept;
+                }
+                if ev.text == Key.End {
+                    root.sheet-move-selection(0, 1000000, false);
+                    return accept;
+                }
+                // Printable single character -> type-to-edit (filtered in Rust)
+                if !ev.modifiers.control && !ev.modifiers.alt && !ev.modifiers.meta && ev.text != "" {
+                    root.sheet-begin-edit(ev.text, true);
                     return accept;
                 }
             }
@@ -792,10 +902,31 @@ export component MainWindow inherits Window {
                         sheet-col-count: root.sheet-col-count;
                         grid-cols: root.grid-cols;
                         grid-rows: root.grid-rows;
+                        grid-cells: root.grid-cells;
                         selected-row: root.selected-row;
                         selected-col: root.selected-col;
                         formula-text <=> root.formula-text;
                         selected-cell-ref: root.selected-cell-ref;
+                        sheet-editing <=> root.sheet-editing;
+                        sheet-sel-x: root.sheet-sel-x;
+                        sheet-sel-y: root.sheet-sel-y;
+                        sheet-sel-w: root.sheet-sel-w;
+                        sheet-sel-h: root.sheet-sel-h;
+                        sheet-range-x: root.sheet-range-x;
+                        sheet-range-y: root.sheet-range-y;
+                        sheet-range-w: root.sheet-range-w;
+                        sheet-range-h: root.sheet-range-h;
+                        sheet-has-range: root.sheet-has-range;
+                        sheet-content-w: root.sheet-content-w;
+                        sheet-content-h: root.sheet-content-h;
+                        sheet-scroll-x: root.sheet-scroll-x;
+                        sheet-scroll-y: root.sheet-scroll-y;
+                        sheet-active-bold: root.sheet-active-bold;
+                        sheet-active-italic: root.sheet-active-italic;
+                        sheet-active-align: root.sheet-active-align;
+                        sheet-stats-text: root.sheet-stats-text;
+                        sheet-find-count: root.sheet-find-count;
+                        sheet-find-active: root.sheet-find-active;
                         back-to-desk => { root.active-tab = 0; }
                         select-open-doc(idx) => { root.select-open-doc(idx); }
                         close-open-doc(idx) => { root.close-open-doc(idx); }
@@ -861,8 +992,28 @@ export component MainWindow inherits Window {
                         next-search-hit => { root.viewer-next-search-hit(); }
                         highlight-active-hit => { root.viewer-highlight-active-hit(); }
                         select-sheet(s) => { root.viewer-select-sheet(s); }
-                        select-cell(r, c) => { root.viewer-select-cell(r, c); }
-                        commit-cell(v) => { root.viewer-commit-cell(v); }
+                        sheet-viewport-resized(vw, vh) => { root.sheet-viewport-resized(vw, vh); }
+                        sheet-scroll(dx, dy, sh) => { root.sheet-scroll(dx, dy, sh); }
+                        sheet-scroll-to-frac(fx, fy) => { root.sheet-scroll-to-frac(fx, fy); }
+                        sheet-pointer-down(x, y, sh) => { root.sheet-pointer-down(x, y, sh); }
+                        sheet-pointer-move(x, y) => { root.sheet-pointer-move(x, y); }
+                        sheet-pointer-up => { root.sheet-pointer-up(); }
+                        sheet-double-click(x, y) => { root.sheet-double-click(x, y); }
+                        sheet-col-header-click(c, sh) => { root.sheet-col-header-click(c, sh); }
+                        sheet-row-header-click(r, sh) => { root.sheet-row-header-click(r, sh); }
+                        sheet-col-resize-begin(c) => { root.sheet-col-resize-begin(c); }
+                        sheet-col-resize-drag(c, dx) => { root.sheet-col-resize-drag(c, dx); }
+                        sheet-col-resize-end(c) => { root.sheet-col-resize-end(c); }
+                        sheet-col-autofit(c) => { root.sheet-col-autofit(c); }
+                        sheet-begin-edit(t, rep) => { root.sheet-begin-edit(t, rep); }
+                        sheet-commit-edit(t, dr, dc) => { root.sheet-commit-edit(t, dr, dc); }
+                        sheet-cancel-edit => { root.sheet-cancel-edit(); }
+                        sheet-formula-edited => { root.sheet-formula-edited(); }
+                        sheet-move-selection(dr, dc, sh) => { root.sheet-move-selection(dr, dc, sh); }
+                        sheet-clear-selection => { root.sheet-clear-selection(); }
+                        sheet-format(k, v) => { root.sheet-format(k, v); }
+                        sheet-structure(a) => { root.sheet-structure(a); }
+                        sheet-focus-main => { key-scope.focus(); }
                     }
 
                     if root.active-tab == 2: NotesView {

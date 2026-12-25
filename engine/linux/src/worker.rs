@@ -7,8 +7,8 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 
 use artefact::{
-    CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, OutlineEntry, RenderedImage,
-    SearchHit, SheetAxes, SheetInfo,
+    CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, OutlineEntry,
+    RenderedImage, SearchHit, SheetInfo,
 };
 
 use crate::engine_bridge::EngineBridge;
@@ -37,11 +37,15 @@ pub enum WorkerJob {
     LoadSheet {
         doc_id: u64,
         sheet: u32,
+        row0: u32,
         rows: u32,
+        col0: u32,
         cols: u32,
     },
     Search {
         doc_id: u64,
+        kind: DocumentKind,
+        sheet: u32,
         page_count: u32,
         query: String,
         case_sensitive: bool,
@@ -146,13 +150,19 @@ pub enum WorkerEvent {
         doc_id: u64,
         sheet: u32,
         info: SheetInfo,
-        axes: SheetAxes,
+        col_widths_pt: Vec<f32>,
         cells: Vec<CellView>,
     },
     SearchFinished {
         doc_id: u64,
         query: String,
         hits: Vec<SearchHit>,
+    },
+    SheetSearchFinished {
+        doc_id: u64,
+        sheet: u32,
+        query: String,
+        hits: Vec<CellSpan>,
     },
     DocRefreshed {
         info: DocumentInfo,
@@ -458,7 +468,9 @@ impl WorkerPool {
                         WorkerJob::LoadSheet {
                             doc_id,
                             sheet,
+                            row0,
                             rows,
+                            col0,
                             cols,
                         } => {
                             let Ok(all_sheets) = engine.sheets(doc_id) else {
@@ -467,46 +479,57 @@ impl WorkerPool {
                             let Some(info) = all_sheets.get(sheet as usize).cloned() else {
                                 continue;
                             };
-                            // Load full sheet rows (virtualized in Slint ListView) instead of truncating at 60/80 rows
-                            let r = if rows == 0 {
-                                info.rows.max(40).min(5000)
-                            } else {
-                                rows.max(info.rows.min(5000)).max(1)
-                            };
-                            let c = if cols == 0 {
-                                info.cols.max(12).min(52)
-                            } else {
-                                cols.max(info.cols.min(52)).max(1)
-                            };
-                            let axes = engine.sheet_axes(doc_id, sheet, r, c).unwrap_or(SheetAxes {
-                                col_widths: vec![72.0; c as usize],
-                                row_heights: vec![20.0; r as usize],
-                            });
+                            // Fetch column widths across used columns (fast, capped at 512 cols)
+                            // and ONLY the visible cell viewport slice so 10,000+ row files render instantly.
+                            let total_cols = info.cols.max(26).min(512);
+                            let total_rows = info.rows.max(100);
+                            let vis_rows = rows.max(40).min(80).min(total_rows);
+                            let vis_cols = cols.max(16).min(48).min(total_cols);
+                            let safe_r0 = row0.min(total_rows.saturating_sub(vis_rows));
+                            let safe_c0 = col0.min(total_cols.saturating_sub(vis_cols));
+                            let col_widths_pt = engine
+                                .sheet_axes_range(doc_id, sheet, 0, 1, 0, total_cols)
+                                .map(|a| a.col_widths)
+                                .unwrap_or_else(|_| vec![48.0; total_cols as usize]);
                             let cells = engine
-                                .sheet_cells(doc_id, sheet, r, c)
+                                .sheet_cells_range(doc_id, sheet, safe_r0, vis_rows, safe_c0, vis_cols)
                                 .unwrap_or_default();
                             on_event(WorkerEvent::SheetLoaded {
                                 doc_id,
                                 sheet,
                                 info,
-                                axes,
+                                col_widths_pt,
                                 cells,
                             });
                         }
                         WorkerJob::Search {
                             doc_id,
+                            kind,
+                            sheet,
                             page_count,
                             query,
                             case_sensitive,
                         } => {
-                            let hits = engine
-                                .find_all(doc_id, page_count, &query, case_sensitive, false)
-                                .unwrap_or_default();
-                            on_event(WorkerEvent::SearchFinished {
-                                doc_id,
-                                query,
-                                hits,
-                            });
+                            if kind == DocumentKind::Sheets {
+                                let hits = engine
+                                    .sheet_find(doc_id, sheet, &query, case_sensitive, 500)
+                                    .unwrap_or_default();
+                                on_event(WorkerEvent::SheetSearchFinished {
+                                    doc_id,
+                                    sheet,
+                                    query,
+                                    hits,
+                                });
+                            } else {
+                                let hits = engine
+                                    .find_all(doc_id, page_count, &query, case_sensitive, false)
+                                    .unwrap_or_default();
+                                on_event(WorkerEvent::SearchFinished {
+                                    doc_id,
+                                    query,
+                                    hits,
+                                });
+                            }
                         }
                         WorkerJob::RunSave {
                             doc_id,
