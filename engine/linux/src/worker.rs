@@ -65,6 +65,10 @@ pub enum WorkerJob {
         base_stem: String,
         current_folder: Option<PathBuf>,
     },
+    PickMergeWord {
+        doc_id: u64,
+        current_folder: Option<PathBuf>,
+    },
     PickSignatureImage {
         doc_id: u64,
         page_1based: u32,
@@ -170,6 +174,9 @@ pub enum WorkerEvent {
     MergeCompleted {
         out_path: String,
     },
+    WordMerged {
+        doc_id: u64,
+    },
     SplitCompleted {
         out_dir: String,
     },
@@ -236,6 +243,27 @@ impl WorkerPool {
                                 let out_s = out.to_string_lossy().into_owned();
                                 match eng.combine_pdfs(&paths, &out_s) {
                                     Ok(_) => cb(WorkerEvent::MergeCompleted { out_path: out_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Merge failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickMergeWord {
+                            doc_id,
+                            current_folder,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(append_path) =
+                                    portal::open_single_word_dialog(current_folder)
+                                else {
+                                    return;
+                                };
+                                let path_s = append_path.to_string_lossy().into_owned();
+                                match eng.word_merge_file(doc_id, &path_s) {
+                                    Ok(_) => cb(WorkerEvent::WordMerged { doc_id }),
                                     Err(e) => cb(WorkerEvent::Error {
                                         message: format!("Merge failed: {e}"),
                                     }),

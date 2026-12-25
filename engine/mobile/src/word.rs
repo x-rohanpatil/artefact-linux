@@ -213,13 +213,26 @@ impl OfficeDoc for WordDocument {
         let (doc, layout, _) = self.snapshot();
         let p = page_of(&layout, page)?;
         let opts = render_options();
-        let out = match tile {
-            None => wordcraft_engine::render::render_page(&doc, p, scale, &opts),
-            Some(t) => {
-                let view = Affine::translate((-f64::from(t.x), -f64::from(t.y))) * Affine::scale(f64::from(scale));
-                wordcraft_engine::render::render_region(&doc, p, t.width.max(1), t.height.max(1), view, &opts)
-            }
+        let mut items = Vec::new();
+        // Prepend solid white paper fill since `render_items` draws on transparency.
+        items.push(Draw::Fill {
+            rect: wordcraft_engine::Rect::new(0.0, 0.0, p.w, p.h),
+            color: wordcraft_engine::doc::Rgb(255, 255, 255),
+            alpha: 1.0,
+            text_bg: false,
+        });
+        items.extend(page_display(&doc, p, &display_options()));
+        soften_highlights(&mut items);
+        let area = match tile {
+            None => wordcraft_engine::Rect::new(0.0, 0.0, p.w, p.h),
+            Some(t) => wordcraft_engine::Rect::new(
+                t.x as f32 / scale.max(0.01),
+                t.y as f32 / scale.max(0.01),
+                t.width.max(1) as f32 / scale.max(0.01),
+                t.height.max(1) as f32 / scale.max(0.01),
+            ),
         };
+        let out = wordcraft_engine::render::render_items(&doc, &items, area, scale, &opts);
         Ok(RenderedImage { width: out.width, height: out.height, rgba: out.pixels })
     }
 
@@ -319,6 +332,40 @@ fn page_of(layout: &DocLayout, page: u32) -> Result<&Page, MobileError> {
         .pages
         .get(page as usize)
         .ok_or_else(|| MobileError::Render(format!("page {} is out of range: the document has {n} pages", u64::from(page) + 1)))
+}
+
+/// Map OOXML neon `Highlight` presets to soft, translucent pastel highlighter shades on screen
+/// while keeping standard OOXML `Highlight` enum serialization intact on save.
+fn soften_highlights(draws: &mut [Draw]) {
+    use wordcraft_engine::doc::Rgb;
+    for d in draws {
+        match d {
+            Draw::Fill { color, alpha, text_bg: true, .. } => {
+                let pastel = match *color {
+                    Rgb(255, 255, 0) => Some((Rgb(255, 240, 102), 0.42)),   // Yellow -> soft pastel yellow
+                    Rgb(0, 255, 0) => Some((Rgb(134, 239, 172), 0.42)),     // BrightGreen -> soft mint green
+                    Rgb(0, 255, 255) => Some((Rgb(147, 197, 253), 0.42)),   // Turquoise -> soft sky blue
+                    Rgb(255, 0, 255) => Some((Rgb(249, 168, 212), 0.42)),   // Pink -> soft rose pink
+                    Rgb(0, 0, 255) => Some((Rgb(196, 181, 253), 0.38)),     // Blue -> soft lavender
+                    Rgb(255, 0, 0) => Some((Rgb(253, 164, 175), 0.38)),     // Red -> soft rose
+                    Rgb(128, 128, 0) => Some((Rgb(253, 186, 116), 0.42)),   // DarkYellow -> soft peach
+                    Rgb(0, 128, 128) => Some((Rgb(153, 246, 228), 0.40)),   // Teal -> soft aqua
+                    Rgb(0, 128, 0) => Some((Rgb(134, 239, 172), 0.38)),     // Green -> soft mint
+                    Rgb(128, 0, 128) => Some((Rgb(216, 180, 254), 0.38)),   // Violet -> soft lavender
+                    Rgb(0, 0, 128) => Some((Rgb(147, 197, 253), 0.35)),     // DarkBlue -> soft sky
+                    Rgb(128, 0, 0) => Some((Rgb(252, 165, 165), 0.35)),     // DarkRed -> soft coral
+                    _ => None,
+                };
+                if let Some((rgb, a)) = pastel {
+                    *color = rgb;
+                    *alpha = (*alpha * a).clamp(0.0, 1.0);
+                }
+            }
+            Draw::Figure { draws, .. } => soften_highlights(draws),
+            Draw::Clip { items, .. } => soften_highlights(items),
+            _ => {}
+        }
+    }
 }
 
 /// The glyphs of `draws` (and of the groups in them) as text glyphs, in page points. Glyphs that

@@ -2098,6 +2098,27 @@ fn handle_worker_event(
                 password: None,
             });
         }
+        WorkerEvent::WordMerged { doc_id } => {
+            show_toast(&ui, &mut st, "Document merged", false);
+            if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
+                st.page_cache.clear_doc(doc_id);
+                let bucket = zoom_bucket(st.zoom_pct);
+                let (pw, ph) = st
+                    .doc_pages
+                    .get(st.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                let scale = raster_scale_for_page(bucket, pw, ph);
+                let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                worker.send(WorkerJob::RefreshDocState {
+                    doc_id,
+                    page: st.current_page,
+                    scale,
+                    zoom_bucket: bucket,
+                    request_id: req_id,
+                });
+            }
+        }
         WorkerEvent::SplitCompleted { out_dir } => {
             show_toast(&ui, &mut st, format!("Split PDF saved to {out_dir}"), false);
         }
@@ -4256,18 +4277,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, d.kind, s.current_page + 1)
             };
-            if kind != DocumentKind::Pdf {
+            if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    let msg = if kind == DocumentKind::Word {
-                        "Page editing isn't supported for Word files yet — Export PDF to organize"
-                    } else {
-                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
-                    };
-                    show_toast(&u, &mut st.borrow_mut(), msg, true);
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
                 }
                 return;
             }
-            match eng.rotate_page(doc_id, p, 90) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_rotate_page(doc_id, p.saturating_sub(1))
+            } else {
+                eng.rotate_page(doc_id, p, 90)
+            };
+            match res {
                 Ok(_) => rf(),
                 Err(e) => {
                     if let Some(u) = ui_w.upgrade() {
@@ -4288,18 +4309,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, d.kind, s.current_page + 1)
             };
-            if kind != DocumentKind::Pdf {
+            if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    let msg = if kind == DocumentKind::Word {
-                        "Page editing isn't supported for Word files yet — Export PDF to organize"
-                    } else {
-                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
-                    };
-                    show_toast(&u, &mut st.borrow_mut(), msg, true);
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
                 }
                 return;
             }
-            match eng.rotate_page(doc_id, p, -90) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_rotate_page(doc_id, p.saturating_sub(1))
+            } else {
+                eng.rotate_page(doc_id, p, -90)
+            };
+            match res {
                 Ok(_) => rf(),
                 Err(e) => {
                     if let Some(u) = ui_w.upgrade() {
@@ -4320,18 +4341,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, d.kind, s.current_page + 1)
             };
-            if kind != DocumentKind::Pdf {
+            if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    let msg = if kind == DocumentKind::Word {
-                        "Page editing isn't supported for Word files yet — Export PDF to organize"
-                    } else {
-                        "Slide editing isn't supported for .pptx yet — Export PDF to organize"
-                    };
-                    show_toast(&u, &mut st.borrow_mut(), msg, true);
+                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
                 }
                 return;
             }
-            match eng.duplicate_page(doc_id, p) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_duplicate_page(doc_id, p.saturating_sub(1))
+            } else {
+                eng.duplicate_page(doc_id, p)
+            };
+            match res {
                 Ok(_) => {
                     rf();
                     if let Some(u) = ui_w.upgrade() {
@@ -4399,16 +4420,14 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_open_page_manager(move || {
             let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
-            if let Some(kind) = s.active_doc.as_ref().map(|d| d.kind) {
-                if kind != DocumentKind::Pdf {
-                    let msg = if kind == DocumentKind::Word {
-                        "Page organizing isn't supported for Word files yet — Export PDF to organize"
-                    } else {
-                        "Slide organizing isn't supported for .pptx yet — Export PDF to organize"
-                    };
-                    show_toast(&u, &mut s, msg, true);
-                    return;
-                }
+            if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) {
+                show_toast(
+                    &u,
+                    &mut s,
+                    "Slide organizing isn't supported for .pptx yet — Export PDF to organize",
+                    true,
+                );
+                return;
             }
             if s.doc_pages.len() <= 1 {
                 show_toast(&u, &mut s, "Cannot delete the only page", true);
@@ -4462,9 +4481,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_page_manager_delete_selected(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            let (doc_id, pages_1based, count) = {
+            let (doc_id, kind, pages_0based, pages_1based, count) = {
                 let mut s = st.borrow_mut();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
                 let total = s.doc_pages.len();
                 let sel_count = s.page_manager_selected.len();
                 if sel_count == 0 {
@@ -4474,12 +4493,18 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut s, "Keep at least 1 page in the document", true);
                     return;
                 }
-                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
-                pages.sort_unstable();
+                let mut p0: Vec<u32> = s.page_manager_selected.iter().copied().collect();
+                p0.sort_unstable();
+                let p1: Vec<u32> = p0.iter().map(|&p| p + 1).collect();
                 s.page_manager_selected.clear();
-                (doc_id, pages, sel_count)
+                (doc_id, kind, p0, p1, sel_count)
             };
-            match eng.delete_pages(doc_id, &pages_1based) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_delete_pages(doc_id, &pages_0based)
+            } else {
+                eng.delete_pages(doc_id, &pages_1based)
+            };
+            match res {
                 Ok(_) => {
                     u.set_page_manager_open(false);
                     rf();
@@ -4503,15 +4528,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_page_manager_rotate(move |deg| {
             let Some(u) = ui_w.upgrade() else { return };
-            let (doc_id, pages_1based) = {
+            let (doc_id, kind, pages_0based, pages_1based) = {
                 let s = st.borrow();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
-                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
-                pages.sort_unstable();
-                if pages.is_empty() { return; }
-                (doc_id, pages)
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
+                let mut p0: Vec<u32> = s.page_manager_selected.iter().copied().collect();
+                p0.sort_unstable();
+                if p0.is_empty() { return; }
+                let p1: Vec<u32> = p0.iter().map(|&p| p + 1).collect();
+                (doc_id, kind, p0, p1)
             };
-            match eng.rotate_pages(doc_id, &pages_1based, deg) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_rotate_page(doc_id, pages_0based[0])
+            } else {
+                eng.rotate_pages(doc_id, &pages_1based, deg)
+            };
+            match res {
                 Ok(_) => {
                     rf();
                     let mut s = st.borrow_mut();
@@ -4530,9 +4561,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_page_manager_move(move |delta| {
             let Some(u) = ui_w.upgrade() else { return };
-            let (doc_id, pages_1based, to_1based, next_sel) = {
+            let (doc_id, kind, pages_1based, to_1based, next_sel) = {
                 let s = st.borrow();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
                 let total = s.doc_pages.len() as i32;
                 let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
                 pages.sort_unstable();
@@ -4551,9 +4582,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     .enumerate()
                     .map(|(i, _)| (target as usize + i).saturating_sub(1) as u32)
                     .collect();
-                (doc_id, pages, target, new_sel)
+                (doc_id, kind, pages, target, new_sel)
             };
-            match eng.move_pages(doc_id, &pages_1based, to_1based) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_move_page(doc_id, pages_1based[0] - 1, to_1based - 1)
+            } else {
+                eng.move_pages(doc_id, &pages_1based, to_1based)
+            };
+            match res {
                 Ok(_) => {
                     if let Ok(info) = eng.document(doc_id) {
                         let mut s = st.borrow_mut();
@@ -4578,16 +4614,21 @@ fn main() -> Result<(), slint::PlatformError> {
             if from_idx == to_idx || from_idx < 0 || to_idx < 0 {
                 return;
             }
-            let (doc_id, from_1, to_1) = {
+            let (doc_id, kind, from_1, to_1) = {
                 let s = st.borrow();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
                 let total = s.doc_pages.len() as i32;
                 if from_idx >= total || to_idx >= total {
                     return;
                 }
-                (doc_id, from_idx as u32 + 1, to_idx as u32 + 1)
+                (doc_id, kind, from_idx as u32 + 1, to_idx as u32 + 1)
             };
-            match eng.move_pages(doc_id, &[from_1], to_1) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_move_page(doc_id, from_1 - 1, to_1 - 1)
+            } else {
+                eng.move_pages(doc_id, &[from_1], to_1)
+            };
+            match res {
                 Ok(_) => {
                     if let Ok(info) = eng.document(doc_id) {
                         let mut s = st.borrow_mut();
@@ -4637,14 +4678,24 @@ fn main() -> Result<(), slint::PlatformError> {
             let merge_args = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                if d.kind != DocumentKind::Pdf {
-                    let msg = if d.kind == DocumentKind::Word {
-                        "Merging isn't supported for Word files yet — Export PDF to merge"
-                    } else {
-                        "Merging isn't supported for .pptx yet — Export PDF to merge"
-                    };
+                if d.kind == DocumentKind::Slides {
                     drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), msg, true);
+                    show_toast(
+                        &u,
+                        &mut st.borrow_mut(),
+                        "Merging isn't supported for .pptx yet — Export PDF to merge",
+                        true,
+                    );
+                    return;
+                }
+                if d.kind == DocumentKind::Word {
+                    let folder = doc_preferred_folder(&s);
+                    let doc_id = d.id;
+                    drop(s);
+                    w.send(WorkerJob::PickMergeWord {
+                        doc_id,
+                        current_folder: folder,
+                    });
                     return;
                 }
                 let base_path = s

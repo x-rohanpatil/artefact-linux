@@ -599,6 +599,27 @@ impl EngineBridge {
         self.word_command(doc, "insert.blankPage", json!({}))
     }
 
+    pub fn word_rotate_page(&self, doc: u64, page_0based: u32) -> Result<String, MobileError> {
+        let _ = self.word_command(doc, "caret.set", json!({ "page": page_0based, "x": 1.0, "y": 1.0 }));
+        self.word_command(doc, "layout.orientation", json!({}))
+    }
+
+    pub fn word_duplicate_page(&self, doc: u64, page_0based: u32) -> Result<String, MobileError> {
+        self.word_command(doc, "page.duplicate", json!({ "page": page_0based }))
+    }
+
+    pub fn word_delete_pages(&self, doc: u64, pages_0based: &[u32]) -> Result<String, MobileError> {
+        self.word_command(doc, "page.delete", json!({ "pages": pages_0based }))
+    }
+
+    pub fn word_move_page(&self, doc: u64, from_0based: u32, to_0based: u32) -> Result<String, MobileError> {
+        self.word_command(doc, "page.move", json!({ "from": from_0based, "to": to_0based }))
+    }
+
+    pub fn word_merge_file(&self, doc: u64, path: &str) -> Result<String, MobileError> {
+        self.word_command(doc, "page.merge", json!({ "path": path }))
+    }
+
     pub fn word_paragraph_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<WordParagraph>, MobileError> {
         self.session.word_paragraph_at(doc, page, x, y)
     }
