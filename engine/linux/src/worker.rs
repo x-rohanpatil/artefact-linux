@@ -1,15 +1,17 @@
 //! Background worker threads so heavy PDF/Office/thumbnail/portal work never blocks Slint's UI thread.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use artefact::{
     CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, OutlineEntry,
     RenderedImage, SearchHit, SheetInfo,
 };
+use deckcraft_model::Presentation;
 
 use crate::engine_bridge::EngineBridge;
 use crate::portal;
@@ -85,6 +87,7 @@ pub enum WorkerJob {
     },
     PickExtractDestination {
         doc_id: u64,
+        is_word: bool,
         pages_1based: Vec<u32>,
         suggested_name: String,
         preferred_folder: Option<PathBuf>,
@@ -201,6 +204,7 @@ pub enum WorkerEvent {
 pub struct WorkerPool {
     tx: Sender<WorkerJob>,
     render_epoch: Arc<AtomicU64>,
+    deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>>,
 }
 
 impl WorkerPool {
@@ -212,6 +216,9 @@ impl WorkerPool {
         let on_event = Arc::new(on_event);
         let render_epoch = Arc::new(AtomicU64::new(0));
         let worker_epoch = render_epoch.clone();
+        let deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let worker_decks = deck_map.clone();
         thread::Builder::new()
             .name("artefact-worker".into())
             .spawn(move || {
@@ -323,6 +330,7 @@ impl WorkerPool {
                         }
                         WorkerJob::PickExtractDestination {
                             doc_id,
+                            is_word,
                             pages_1based,
                             suggested_name,
                             preferred_folder,
@@ -330,16 +338,22 @@ impl WorkerPool {
                             let cb = on_event.clone();
                             let eng = engine.clone();
                             thread::spawn(move || {
+                                let ext = if is_word { "docx" } else { "pdf" };
                                 let Some(out) = portal::save_file_dialog(
                                     "Extract Selected Pages",
                                     &suggested_name,
                                     preferred_folder,
-                                    Some("pdf"),
+                                    Some(ext),
                                 ) else {
                                     return;
                                 };
                                 let out_s = out.to_string_lossy().into_owned();
-                                match eng.extract_pages(doc_id, &pages_1based, &out_s) {
+                                let res = if is_word {
+                                    eng.word_extract_pages(doc_id, &pages_1based, &out_s)
+                                } else {
+                                    eng.extract_pages(doc_id, &pages_1based, &out_s)
+                                };
+                                match res {
                                     Ok(_) => cb(WorkerEvent::ExtractCompleted { out_path: out_s }),
                                     Err(e) => cb(WorkerEvent::Error {
                                         message: format!("Extract failed: {e}"),
@@ -366,6 +380,7 @@ impl WorkerPool {
                         } => {
                             let cb = on_event.clone();
                             let eng = engine.clone();
+                            let decks = worker_decks.clone();
                             thread::spawn(move || {
                                 if let Some(path) = portal::save_file_dialog(
                                     &title,
@@ -375,8 +390,8 @@ impl WorkerPool {
                                 ) {
                                     let p = path.to_string_lossy().into_owned();
                                     match export_format {
-                                        Some(fmt) => run_export(&eng, doc_id, kind, &fmt, &p, &cb),
-                                        None => run_save(&eng, doc_id, kind, &p, true, &cb),
+                                        Some(fmt) => run_export(&eng, &decks, doc_id, kind, &fmt, &p, &cb),
+                                        None => run_save(&eng, &decks, doc_id, kind, &p, true, &cb),
                                     }
                                 }
                             });
@@ -426,6 +441,50 @@ impl WorkerPool {
                         } => {
                             // Drop stale off-screen/superseded render requests immediately
                             if epoch < worker_epoch.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            let deck_pres = if kind == DocumentKind::Slides {
+                                worker_decks.lock().ok().and_then(|m| m.get(&doc_id).cloned())
+                            } else {
+                                None
+                            };
+                            if let Some(pres) = deck_pres {
+                                match crate::deck_session::render_slide_rotated(&pres, page, scale, rotation_deg) {
+                                    Ok(image) => {
+                                        let slide_notes = pres
+                                            .slides
+                                            .get(page as usize)
+                                            .map(|s| s.notes.text().trim().to_string())
+                                            .unwrap_or_default();
+                                        let page_text = pres
+                                            .slides
+                                            .get(page as usize)
+                                            .map(|s| {
+                                                s.shapes
+                                                    .iter()
+                                                    .filter_map(|sh| sh.text.as_ref())
+                                                    .map(|tb| tb.text())
+                                                    .collect::<Vec<_>>()
+                                                    .join("\n")
+                                            })
+                                            .unwrap_or_default();
+                                        on_event(WorkerEvent::PageRendered {
+                                            doc_id,
+                                            page,
+                                            zoom_bucket,
+                                            request_id,
+                                            image,
+                                            page_text,
+                                            slide_notes,
+                                        });
+                                    }
+                                    Err(error) => on_event(WorkerEvent::PageRenderFailed {
+                                        doc_id,
+                                        page,
+                                        zoom_bucket,
+                                        error,
+                                    }),
+                                }
                                 continue;
                             }
                             match engine.render_page(doc_id, page, scale) {
@@ -537,7 +596,7 @@ impl WorkerPool {
                             path,
                             save_as,
                         } => {
-                            run_save(&engine, doc_id, kind, &path, save_as, &on_event);
+                            run_save(&engine, &worker_decks, doc_id, kind, &path, save_as, &on_event);
                         }
                         WorkerJob::RunExport {
                             doc_id,
@@ -545,7 +604,7 @@ impl WorkerPool {
                             format,
                             out_path,
                         } => {
-                            run_export(&engine, doc_id, kind, &format, &out_path, &on_event);
+                            run_export(&engine, &worker_decks, doc_id, kind, &format, &out_path, &on_event);
                         }
                         WorkerJob::RefreshDocState {
                             doc_id,
@@ -596,7 +655,20 @@ impl WorkerPool {
             })
             .expect("spawn artefact-worker");
 
-        Self { tx, render_epoch }
+        Self { tx, render_epoch, deck_map }
+    }
+
+    pub fn set_deck_pres(&self, doc_id: u64, pres: Option<Arc<Presentation>>) {
+        if let Ok(mut map) = self.deck_map.lock() {
+            match pres {
+                Some(p) => {
+                    map.insert(doc_id, p);
+                }
+                None => {
+                    map.remove(&doc_id);
+                }
+            }
+        }
     }
 
     pub fn bump_render_epoch(&self) -> u64 {
@@ -627,6 +699,7 @@ fn format_fs_error(path: &str, err: &str) -> String {
 
 fn run_save(
     engine: &Arc<EngineBridge>,
+    decks: &Arc<Mutex<HashMap<u64, Arc<Presentation>>>>,
     doc_id: u64,
     kind: DocumentKind,
     path: &str,
@@ -638,7 +711,18 @@ fn run_save(
             .save_pdf(doc_id, if save_as { Some(path) } else { None })
             .map(|_| ()),
         DocumentKind::Word | DocumentKind::Sheets => engine.save_office(doc_id, path),
-        DocumentKind::Slides => engine.export_office(doc_id, "pptx", path),
+        DocumentKind::Slides => {
+            let deck_pres = decks.lock().ok().and_then(|m| m.get(&doc_id).cloned());
+            if let Some(pres) = deck_pres {
+                deckcraft_pptx::export(&pres)
+                    .map_err(|e| MobileError::Command(e.to_string()))
+                    .and_then(|bytes| {
+                        std::fs::write(path, bytes).map_err(|e| MobileError::Command(e.to_string()))
+                    })
+            } else {
+                engine.export_office(doc_id, "pptx", path)
+            }
+        }
     };
     match res {
         Ok(()) => on_event(WorkerEvent::Saved {
@@ -654,6 +738,7 @@ fn run_save(
 
 fn run_export(
     engine: &Arc<EngineBridge>,
+    decks: &Arc<Mutex<HashMap<u64, Arc<Presentation>>>>,
     doc_id: u64,
     kind: DocumentKind,
     format: &str,
@@ -683,6 +768,19 @@ fn run_export(
             "txt" => engine.export_pdf_text(doc_id, None).and_then(write_text_file),
             _ => engine.save_pdf(doc_id, Some(out_path)).map(|_| ()),
         },
+        DocumentKind::Slides if format == "pdf" => {
+            let deck_pres = decks.lock().ok().and_then(|m| m.get(&doc_id).cloned());
+            if let Some(pres) = deck_pres {
+                deckcraft_pdf::export(&pres, &deckcraft_pdf::PdfOptions::default())
+                    .map_err(|e| MobileError::Command(e.to_string()))
+                    .and_then(|bytes| {
+                        std::fs::write(out_path, bytes)
+                            .map_err(|e| MobileError::Command(e.to_string()))
+                    })
+            } else {
+                engine.export_office(doc_id, format, out_path)
+            }
+        }
         _ => engine.export_office(doc_id, format, out_path),
     };
     match res {

@@ -616,6 +616,54 @@ impl EngineBridge {
         self.word_command(doc, "page.move", json!({ "from": from_0based, "to": to_0based }))
     }
 
+    pub fn word_extract_pages(&self, doc: u64, pages_1based: &[u32], out_path: &str) -> Result<String, MobileError> {
+        let total = self.document(doc)?.pages.len() as u32;
+        if total == 0 {
+            return Err(MobileError::Command("document has no pages".into()));
+        }
+        let keep: std::collections::HashSet<u32> = pages_1based
+            .iter()
+            .filter_map(|&p| (p >= 1 && p <= total).then_some(p - 1))
+            .collect();
+        if keep.is_empty() {
+            return Err(MobileError::Command("no valid pages selected to extract".into()));
+        }
+        let to_delete: Vec<u32> = (0..total).filter(|p| !keep.contains(p)).collect();
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = std::env::temp_dir().join(format!(
+            "artefact_word_extract_{}_{}_{}.docx",
+            doc,
+            std::process::id(),
+            nanos
+        ));
+        let tmp_str = tmp_path.to_string_lossy().into_owned();
+
+        // export_office captures unsaved edits without clearing the live document's dirty flag.
+        self.export_office(doc, "docx", &tmp_str)?;
+        if to_delete.is_empty() {
+            let res = std::fs::copy(&tmp_path, out_path)
+                .map(|_| out_path.to_string())
+                .map_err(|e| MobileError::Command(format!("could not write {out_path}: {e}")));
+            let _ = std::fs::remove_file(&tmp_path);
+            return res;
+        }
+
+        let res = (|| {
+            let tmp_doc = self.open(&tmp_str, None)?.id;
+            let op_res = self
+                .word_delete_pages(tmp_doc, &to_delete)
+                .and_then(|_| self.save_office(tmp_doc, out_path));
+            let _ = self.close(tmp_doc, true);
+            op_res.map(|_| out_path.to_string())
+        })();
+        let _ = std::fs::remove_file(&tmp_path);
+        res
+    }
+
     pub fn word_merge_file(&self, doc: u64, path: &str) -> Result<String, MobileError> {
         self.word_command(doc, "page.merge", json!({ "path": path }))
     }

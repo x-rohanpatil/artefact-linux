@@ -4,6 +4,7 @@
 //! linked directly to the Artefact Rust core (`artefact-mobile` / `pdfcraft-*` / WordCraft /
 //! DeckCraft / GridCraft / LightCraft) with zero FFI overhead.
 
+mod deck_session;
 mod engine_bridge;
 mod models;
 mod portal;
@@ -255,6 +256,41 @@ fn rgb_to_slint(rgb: u32) -> slint::Color {
     slint::Color::from_rgb_u8(((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8)
 }
 
+fn rgb_luminance(rgb: u32) -> f32 {
+    let r = ((rgb >> 16) & 0xFF) as f32 / 255.0;
+    let g = ((rgb >> 8) & 0xFF) as f32 / 255.0;
+    let b = (rgb & 0xFF) as f32 / 255.0;
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn safe_sheet_ink(ink: u32, fill: Option<u32>, dark_canvas: bool) -> (bool, slint::Color) {
+    let bg_is_light = match fill {
+        Some(f) => rgb_luminance(f) > 0.5,
+        None => !dark_canvas,
+    };
+    if bg_is_light {
+        if ink == 0 {
+            return if dark_canvas {
+                (true, rgb_to_slint(0x1E293B))
+            } else {
+                (false, slint::Color::default())
+            };
+        }
+        let rgb = if rgb_luminance(ink) > 0.75 { 0x1E293B } else { ink };
+        (true, rgb_to_slint(rgb))
+    } else if ink == 0 {
+        if dark_canvas {
+            (false, slint::Color::default())
+        } else {
+            (true, rgb_to_slint(0xEEF1FF))
+        }
+    } else if fill.is_none() && rgb_luminance(ink) < 0.25 {
+        (true, rgb_to_slint(0xEEF1FF))
+    } else {
+        (true, rgb_to_slint(ink))
+    }
+}
+
 fn format_sheet_num(v: f64) -> String {
     if !v.is_finite() {
         return v.to_string();
@@ -465,6 +501,7 @@ fn sheet_sync_viewport(
         None
     };
 
+    let dark_canvas = ui.get_dark_mode();
     let mut cell_items: Vec<GridCellData> = Vec::with_capacity(sv.visible_cells.len() + 8);
     let mut rendered_keys: HashSet<(u32, u32)> = HashSet::with_capacity(sv.visible_cells.len());
     for (&(r, c), cv) in &sv.visible_cells {
@@ -482,6 +519,7 @@ fn sheet_sync_viewport(
             "r" => 2,
             _ => 0,
         };
+        let (has_ink, ink) = safe_sheet_ink(cv.ink, cv.fill, dark_canvas);
         cell_items.push(GridCellData {
             row: r as i32,
             col: c as i32,
@@ -495,8 +533,8 @@ fn sheet_sync_viewport(
             align,
             has_fill: cv.fill.is_some(),
             fill: cv.fill.map(rgb_to_slint).unwrap_or_default(),
-            has_ink: cv.ink != 0,
-            ink: if cv.ink != 0 { rgb_to_slint(cv.ink) } else { slint::Color::default() },
+            has_ink,
+            ink,
             is_match,
             is_active_match,
         });
@@ -663,6 +701,7 @@ struct OpenDocTab {
     last_page_text: String,
     last_slide_notes: String,
     word_page_rotations: HashMap<u32, i32>,
+    deck_session: Option<deck_session::DeckSession>,
 }
 
 struct AppState {
@@ -677,6 +716,7 @@ struct AppState {
     pending_password_path: Option<String>,
     doc_pages: Vec<PageInfo>,
     word_page_rotations: HashMap<u32, i32>,
+    deck_session: Option<deck_session::DeckSession>,
     doc_outline: Vec<OutlineEntry>,
     doc_comments: Vec<CommentInfo>,
     search_query: String,
@@ -851,10 +891,69 @@ fn resolve_dark(choice: ThemeChoice) -> bool {
 }
 
 fn detect_system_dark() -> bool {
-    // Check GTK_THEME or COLORFGBG as lightweight hint; default light if unknown.
+    // 1. XDG Desktop Portal (works across KDE, GNOME, Hyprland, Sway, COSMIC)
+    if let Ok(out) = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            if s.contains("uint32 1") {
+                return true;
+            }
+            if s.contains("uint32 2") {
+                return false;
+            }
+        }
+    }
+    // 2. gsettings color-scheme / gtk-theme fallback
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if s.contains("prefer-dark") {
+                return true;
+            }
+            if s.contains("prefer-light") {
+                return false;
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if s.contains("dark") {
+                return true;
+            }
+        }
+    }
+    // 3. Lightweight environment variable hints
     if let Ok(t) = std::env::var("GTK_THEME") {
         if t.to_ascii_lowercase().contains("dark") {
             return true;
+        }
+    }
+    if let Ok(fgbg) = std::env::var("COLORFGBG") {
+        if let Some(bg) = fgbg.rsplit(';').next().and_then(|v| v.trim().parse::<i32>().ok()) {
+            if (0..8).contains(&bg) {
+                return true;
+            }
         }
     }
     false
@@ -925,7 +1024,7 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
         .collect();
     ui.set_recents(ModelRc::new(VecModel::from(recents)));
 
-    let desk_notes: Vec<NoteCardData> = state
+    let mut desk_notes: Vec<NoteCardData> = state
         .library
         .notes
         .iter()
@@ -949,6 +1048,43 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
             pinned: n.pinned,
         })
         .collect();
+    if state.desk_filter == 0 || state.desk_filter == 4 {
+        for t in state.library.tasks.iter().filter(|t| !t.archived) {
+            if state.desk_filter == 0 && t.subtasks.is_empty() {
+                continue;
+            }
+            let title = if t.title.trim().is_empty() {
+                "Untitled Checklist"
+            } else {
+                t.title.as_str()
+            };
+            let matches_q = q.is_empty()
+                || title.to_ascii_lowercase().contains(&q)
+                || t.description.to_ascii_lowercase().contains(&q)
+                || t.subtasks
+                    .iter()
+                    .any(|st| st.text.to_ascii_lowercase().contains(&q));
+            if !matches_q {
+                continue;
+            }
+            let summary = if !t.subtasks.is_empty() {
+                let done = t.subtasks.iter().filter(|st| st.done).count();
+                format!("{}/{} completed", done, t.subtasks.len())
+            } else if !t.description.trim().is_empty() {
+                t.description.clone()
+            } else {
+                "Click to add checklist items".to_string()
+            };
+            desk_notes.push(NoteCardData {
+                id: format!("task:{}", t.id).into(),
+                title: title.into(),
+                summary: summary.into(),
+                date_label: format_date_ms(t.updated).into(),
+                is_list: true,
+                pinned: false,
+            });
+        }
+    }
     ui.set_desk_notes(ModelRc::new(VecModel::from(desk_notes)));
 }
 
@@ -1346,6 +1482,7 @@ fn save_active_doc_snapshot(ui: &MainWindow, state: &mut AppState) {
     tab.last_page_text = state.last_page_text.clone();
     tab.last_slide_notes = ui.get_slide_notes().to_string();
     tab.word_page_rotations = state.word_page_rotations.clone();
+    tab.deck_session = state.deck_session.clone();
 }
 
 fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
@@ -1402,11 +1539,13 @@ fn activate_doc_tab(
     let tab_text = state.open_docs[idx].last_page_text.clone();
     let tab_notes = state.open_docs[idx].last_slide_notes.clone();
     let tab_word_rots = state.open_docs[idx].word_page_rotations.clone();
+    let tab_deck = state.open_docs[idx].deck_session.clone();
 
     state.active_doc = Some(tab_info.clone());
     state.active_doc_path = Some(tab_path);
     state.doc_pages = tab_pages;
     state.word_page_rotations = tab_word_rots;
+    state.deck_session = tab_deck;
     state.doc_outline = tab_outline.clone();
     state.doc_comments = tab_comments.clone();
     state.sheets = tab_sheets.clone();
@@ -1924,7 +2063,8 @@ fn word_highlight_color(idx: i32) -> &'static str {
         1 => "brightGreen",
         2 => "turquoise",
         3 => "pink",
-        4 => "blue",
+        4 => "darkYellow",
+        5 => "violet",
         _ => "yellow",
     }
 }
@@ -1934,8 +2074,20 @@ fn highlight_color_hex(idx: i32) -> &'static str {
         1 => "#86EFAC",
         2 => "#93C5FD",
         3 => "#F9A8D4",
-        4 => "#FDBA74",
+        4 => "#FED7AA",
+        5 => "#DDD6FE",
         _ => "#FFF066",
+    }
+}
+
+fn highlight_color_rgb(idx: i32) -> (u8, u8, u8) {
+    match idx {
+        1 => (0x86, 0xEF, 0xAC),
+        2 => (0x93, 0xC5, 0xFD),
+        3 => (0xF9, 0xA8, 0xD4),
+        4 => (0xFE, 0xD7, 0xAA),
+        5 => (0xDD, 0xD6, 0xFE),
+        _ => (0xFF, 0xF0, 0x66),
     }
 }
 
@@ -1944,13 +2096,69 @@ fn markup_overlay_color(idx: i32, kind: &str) -> slint::Color {
         "underline" => slint::Color::from_argb_u8(0xCC, 0x25, 0x63, 0xEB),
         "strikeout" => slint::Color::from_argb_u8(0xCC, 0xDC, 0x26, 0x26),
         _ => match idx {
-            1 => slint::Color::from_argb_u8(0x57, 0x86, 0xEF, 0xAC), // ~34% soft green
-            2 => slint::Color::from_argb_u8(0x57, 0x93, 0xC5, 0xFD), // ~34% soft blue
-            3 => slint::Color::from_argb_u8(0x57, 0xF9, 0xA8, 0xD4), // ~34% soft pink
-            4 => slint::Color::from_argb_u8(0x57, 0xFD, 0xBA, 0x74), // ~34% soft orange
-            _ => slint::Color::from_argb_u8(0x57, 0xFF, 0xF0, 0x66), // ~34% soft yellow
+            1 => slint::Color::from_argb_u8(0x57, 0x86, 0xEF, 0xAC), // ~34% pastel green
+            2 => slint::Color::from_argb_u8(0x57, 0x93, 0xC5, 0xFD), // ~34% pastel blue
+            3 => slint::Color::from_argb_u8(0x57, 0xF9, 0xA8, 0xD4), // ~34% pastel pink
+            4 => slint::Color::from_argb_u8(0x66, 0xFB, 0x92, 0x3C), // translucent pastel orange
+            5 => slint::Color::from_argb_u8(0x66, 0xA7, 0x8B, 0xFA), // translucent pastel purple
+            _ => slint::Color::from_argb_u8(0x57, 0xFF, 0xF0, 0x66), // ~34% pastel yellow
         },
     }
+}
+
+fn sync_deck_state(
+    ui: &MainWindow,
+    state: &mut AppState,
+    worker: &WorkerPool,
+    req_counter: &AtomicU64,
+    keep_stale_page: Option<u32>,
+) {
+    let Some(ds) = state.deck_session.clone() else { return };
+    let Some(mut info) = state.active_doc.clone() else { return };
+    let doc_id = info.id;
+    let new_pages = ds.page_infos();
+    let count_changed = new_pages.len() != state.doc_pages.len();
+    info.pages = new_pages.clone();
+    info.dirty = ds.dirty;
+    info.undo = ds.undo_label();
+    info.redo = ds.redo_label();
+    info.read_only_reason = None;
+    info.allows_annotation = true;
+    info.allows_assembly = true;
+
+    worker.set_deck_pres(doc_id, Some(ds.pres()));
+    state.doc_pages = new_pages.clone();
+    state.active_doc = Some(info.clone());
+    if !new_pages.is_empty() && state.current_page as usize >= new_pages.len() {
+        state.current_page = (new_pages.len() - 1) as u32;
+        ui.set_current_page(state.current_page as i32);
+    }
+    if let Some(idx) = state.active_doc_idx {
+        if let Some(tab) = state.open_docs.get_mut(idx) {
+            tab.info = info.clone();
+            tab.pages = new_pages;
+            tab.deck_session = Some(ds);
+        }
+    }
+    if count_changed {
+        state.page_cache.clear_doc(doc_id);
+    } else if let Some(p) = keep_stale_page {
+        state.page_cache.invalidate_keep_stale(doc_id, Some(p));
+    } else {
+        state.page_cache.clear_doc(doc_id);
+    }
+    sync_doc_meta(ui, &info);
+    sync_open_docs(ui, state);
+    ui.set_doc_page_size(format_page_size(state.doc_pages.get(state.current_page as usize)).into());
+    recompute_layout(ui, state);
+    sync_visible_slices(ui, state, true);
+    if ui.get_slide_strip_open() {
+        sync_slide_thumbs(ui, state);
+    }
+    if ui.get_page_manager_open() {
+        sync_page_manager(ui, state);
+    }
+    dispatch_visible_renders(ui, state, worker, req_counter);
 }
 
 fn ink_color_hex(idx: i32) -> &'static str {
@@ -2547,13 +2755,30 @@ fn handle_worker_event(
 
             let default_zoom = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
             let default_vm = if st.settings.reader_horizontal { 1 } else { 0 };
+            let mut open_info = info.clone();
+            let deck_session = if info.kind == DocumentKind::Slides
+                && path.to_ascii_lowercase().ends_with(".pptx")
+            {
+                match deck_session::DeckSession::open(&path, None) {
+                    Ok(ds) => {
+                        worker.set_deck_pres(info.id, Some(ds.pres()));
+                        open_info.read_only_reason = None;
+                        open_info.allows_annotation = true;
+                        open_info.allows_assembly = true;
+                        Some(ds)
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
             let new_idx = if let Some(pos) = st.open_docs.iter().position(|t| !path.is_empty() && t.path == path) {
                 pos
             } else {
                 st.open_docs.push(OpenDocTab {
-                    info: info.clone(),
+                    info: open_info.clone(),
                     path,
-                    pages: info.pages.clone(),
+                    pages: open_info.pages.clone(),
                     outline,
                     comments,
                     sheets,
@@ -2573,6 +2798,7 @@ fn handle_worker_event(
                     last_page_text: String::new(),
                     last_slide_notes: String::new(),
                     word_page_rotations: HashMap::new(),
+                    deck_session,
                 });
                 st.open_docs.len() - 1
             };
@@ -2817,12 +3043,27 @@ fn handle_worker_event(
             message,
         } => {
             show_toast(&ui, &mut st, message, false);
-            if let Ok(info) = engine.document(doc_id) {
+            if let Ok(mut info) = engine.document(doc_id) {
                 if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                    if let Some(ds) = tab.deck_session.as_mut() {
+                        ds.dirty = false;
+                        ds.path = path.clone();
+                        info.pages = ds.page_infos();
+                        info.dirty = false;
+                        info.undo = ds.undo_label();
+                        info.redo = ds.redo_label();
+                        info.read_only_reason = None;
+                        info.allows_annotation = true;
+                        info.allows_assembly = true;
+                    }
                     tab.info = info.clone();
                     tab.path = path.clone();
                 }
                 if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
+                    if let Some(ds) = st.deck_session.as_mut() {
+                        ds.dirty = false;
+                        ds.path = path.clone();
+                    }
                     sync_doc_meta(&ui, &info);
                     st.active_doc = Some(info);
                     st.active_doc_path = Some(path);
@@ -2921,7 +3162,6 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_system_font(settings.system_font);
     ui.set_reading_night_mode(settings.reading_night_mode);
     ui.set_default_zoom_pct(settings.default_zoom_pct);
-    ui.set_author_name(settings.author_name.clone().into());
     ui.set_sidebar_collapsed(settings.sidebar_collapsed);
     ui.set_reader_dark_canvas(settings.reader_dark_canvas);
     let initial_view_mode = if settings.reader_horizontal { 1 } else { 0 };
@@ -2950,6 +3190,7 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_password_path: None,
         doc_pages: Vec::new(),
         word_page_rotations: HashMap::new(),
+        deck_session: None,
         doc_outline: Vec::new(),
         doc_comments: Vec::new(),
         search_query: String::new(),
@@ -3160,6 +3401,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let closed = s.open_docs.remove(i);
+            w.set_deck_pres(closed.info.id, None);
             let _ = eng.close(closed.info.id, true);
             s.page_cache.clear_doc(closed.info.id);
             u.set_page_manager_open(false);
@@ -3170,6 +3412,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.active_doc_path = None;
                 s.doc_pages.clear();
                 s.word_page_rotations.clear();
+                s.deck_session = None;
                 s.doc_outline.clear();
                 s.doc_comments.clear();
                 s.search_hits.clear();
@@ -3384,6 +3627,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_toggle_theme(move || {
             let mut s = st.borrow_mut();
@@ -3393,11 +3637,13 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(u) = ui_w.upgrade() {
                 u.set_dark_mode(now_dark);
                 u.set_theme_choice(s.settings.theme.as_index());
+                sheet_sync_viewport(&u, &mut s, &eng, false);
             }
         });
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_theme_changed(move |idx| {
             let mut s = st.borrow_mut();
@@ -3405,6 +3651,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_settings(&s.settings);
             if let Some(u) = ui_w.upgrade() {
                 u.set_dark_mode(resolve_dark(s.settings.theme));
+                sheet_sync_viewport(&u, &mut s, &eng, false);
             }
         });
     }
@@ -3457,14 +3704,6 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_zoom_default_changed(move |z| {
             let mut s = st.borrow_mut();
             s.settings.default_zoom_pct = z;
-            let _ = s.paths.save_settings(&s.settings);
-        });
-    }
-    {
-        let st = state.clone();
-        ui.on_author_changed(move |a| {
-            let mut s = st.borrow_mut();
-            s.settings.author_name = a.to_string();
             let _ = s.paths.save_settings(&s.settings);
         });
     }
@@ -3904,6 +4143,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Saved task", false);
@@ -3975,6 +4215,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_active_task_collections(&u, &s);
                 }
@@ -3995,6 +4236,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_active_task_collections(&u, &s);
                 }
@@ -4039,6 +4281,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_active_task_collections(&u, &s);
                 }
@@ -4138,6 +4381,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.inspector_kind = 0;
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                 }
@@ -4158,6 +4402,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Deleted task", false);
@@ -4170,12 +4415,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_new_note(move || {
             let mut s = st.borrow_mut();
-            let tone = ((s.library.notes.len() % 7) + 1) as i32;
-            let note = Note::new_sticky("Sticky Note", "", tone);
+            let note = Note::new_text("Untitled Note", "");
             let id = note.id.clone();
             s.library.notes.insert(0, note);
             s.active_note_id = Some(id);
-            s.notes_view_mode = 3;
+            s.notes_view_mode = 4;
             s.inspector_kind = 2;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
@@ -4226,6 +4470,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.inspector_kind = 1;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
+                sync_dashboard(&u, &s);
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
                 u.set_active_tab(2);
@@ -4237,10 +4482,52 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_open_note(move |id| {
             let mut s = st.borrow_mut();
-            s.active_note_id = Some(id.to_string());
-            s.inspector_kind = 2;
-            s.notes_view_mode = 3;
+            let id_str = id.as_str();
+            if let Some(tid) = id_str.strip_prefix("task:") {
+                s.active_task_id = Some(tid.to_string());
+                s.notes_view_mode = 0;
+                s.inspector_kind = 1;
+            } else if let Some(pos) = s.library.notes.iter().position(|n| n.id == id_str && n.kind == NoteKind::List) {
+                // Convert legacy NoteKind::List checklist into a TaskItem with live subtask checkboxes.
+                let note = s.library.notes.remove(pos);
+                let list_id = s
+                    .library
+                    .task_lists
+                    .first()
+                    .map(|l| l.id.clone())
+                    .unwrap_or_default();
+                let mut task = TaskItem::new(note.title, list_id, today_iso());
+                task.description = note.body;
+                task.subtasks = note
+                    .items
+                    .into_iter()
+                    .map(|it| SubTask {
+                        id: it.id,
+                        text: it.text,
+                        done: it.done,
+                    })
+                    .collect();
+                let tid = task.id.clone();
+                s.library.tasks.insert(0, task);
+                s.active_task_id = Some(tid);
+                s.active_note_id = None;
+                s.notes_view_mode = 0;
+                s.inspector_kind = 1;
+                let _ = s.paths.save_library(&s.library);
+            } else {
+                let is_sticky = s
+                    .library
+                    .notes
+                    .iter()
+                    .find(|n| n.id == id_str)
+                    .map(|n| n.is_sticky)
+                    .unwrap_or(false);
+                s.active_note_id = Some(id_str.to_string());
+                s.inspector_kind = 2;
+                s.notes_view_mode = if is_sticky { 3 } else { 4 };
+            }
             if let Some(u) = ui_w.upgrade() {
+                sync_dashboard(&u, &s);
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
                 u.set_active_tab(2);
@@ -4257,7 +4544,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     n.title = title.to_string();
                     n.body = body.to_string();
                     n.tone = tone.clamp(0, 7);
-                    n.is_sticky = true;
                     n.touch();
                 }
                 s.inspector_kind = 0;
@@ -4268,6 +4554,74 @@ fn main() -> Result<(), slint::PlatformError> {
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Saved note", false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_toggle_pin_note(move |id| {
+            let mut s = st.borrow_mut();
+            let id_str = id.as_str();
+            if let Some(tid) = id_str.strip_prefix("task:") {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.touch();
+                    if let Some(u) = ui_w.upgrade() {
+                        show_toast(&u, &mut s, "Pinning checklists isn't available yet", false);
+                    }
+                }
+                return;
+            }
+            if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id_str) {
+                n.pinned = !n.pinned;
+                n.touch();
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    if s.active_note_id.as_deref() == Some(id_str) {
+                        sync_inspector(&u, &s);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_remove_note(move |id| {
+            let mut s = st.borrow_mut();
+            let id_str = id.as_str();
+            if let Some(tid) = id_str.strip_prefix("task:") {
+                if s.library.tasks.iter().any(|t| t.id == tid) {
+                    s.library.tasks.retain(|t| t.id != tid);
+                    if s.active_task_id.as_deref() == Some(tid) {
+                        s.active_task_id = None;
+                        s.inspector_kind = 0;
+                    }
+                    let _ = s.paths.save_library(&s.library);
+                    if let Some(u) = ui_w.upgrade() {
+                        sync_dashboard(&u, &s);
+                        sync_notes_workspace(&u, &s);
+                        sync_inspector(&u, &s);
+                        show_toast(&u, &mut s, "Deleted checklist", false);
+                    }
+                }
+                return;
+            }
+            if s.library.notes.iter().any(|n| n.id == id_str) {
+                s.library.notes.retain(|n| n.id != id_str);
+                if s.active_note_id.as_deref() == Some(id_str) {
+                    s.active_note_id = None;
+                    s.inspector_kind = 0;
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, "Deleted note", false);
                 }
             }
         });
@@ -5049,7 +5403,15 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
+                    let mut s = st.borrow_mut();
+                    if let Some(ds) = s.deck_session.as_mut() {
+                        ds.rotate_slides(&[page_0 as usize], 90);
+                        let rot = ds.rotation_of(page_0 as usize);
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Rotated slide 90° right ({rot}°)"), false);
+                    } else {
+                        show_toast(&u, &mut s, "Rotation is supported for .pptx files", true);
+                    }
                 }
                 return;
             }
@@ -5094,7 +5456,15 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
+                    let mut s = st.borrow_mut();
+                    if let Some(ds) = s.deck_session.as_mut() {
+                        ds.rotate_slides(&[page_0 as usize], -90);
+                        let rot = ds.rotation_of(page_0 as usize);
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Rotated slide 90° left ({rot}°)"), false);
+                    } else {
+                        show_toast(&u, &mut s, "Rotation is supported for .pptx files", true);
+                    }
                 }
                 return;
             }
@@ -5203,6 +5573,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_duplicate_page(move || {
             let (doc_id, kind, p) = {
@@ -5212,7 +5584,18 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — Export PDF to organize", true);
+                    let mut s = st.borrow_mut();
+                    let res = s.deck_session.as_mut().map(|ds| ds.duplicate_slide(p.saturating_sub(1) as usize));
+                    match res {
+                        Some(Ok(new_idx)) => {
+                            s.current_page = new_idx as u32;
+                            u.set_current_page(new_idx as i32);
+                            sync_deck_state(&u, &mut s, &w, &rc, None);
+                            show_toast(&u, &mut s, "Slide duplicated", false);
+                        }
+                        Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                        None => show_toast(&u, &mut s, "Slide editing requires a .pptx file", true),
+                    }
                 }
                 return;
             }
@@ -5240,6 +5623,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_insert_blank_page(move || {
             let (doc_id, kind, page_0, pw, ph) = {
@@ -5254,12 +5639,18 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(
-                        &u,
-                        &mut st.borrow_mut(),
-                        "Slide editing isn't supported for .pptx yet — Export PDF to organize",
-                        true,
-                    );
+                    let mut s = st.borrow_mut();
+                    let res = s.deck_session.as_mut().map(|ds| ds.add_blank_slide(page_0 as usize));
+                    match res {
+                        Some(Ok(new_idx)) => {
+                            s.current_page = new_idx as u32;
+                            u.set_current_page(new_idx as i32);
+                            sync_deck_state(&u, &mut s, &w, &rc, None);
+                            show_toast(&u, &mut s, "Added blank slide", false);
+                        }
+                        Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                        None => show_toast(&u, &mut s, "Slide editing requires a .pptx file", true),
+                    }
                 }
                 return;
             }
@@ -5347,6 +5738,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_delete_selected(move || {
             let Some(u) = ui_w.upgrade() else { return };
@@ -5368,6 +5761,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.page_manager_selected.clear();
                 (doc_id, kind, p0, p1, sel_count)
             };
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let idxs: Vec<usize> = pages_0based.iter().map(|&p| p as usize).collect();
+                let res = s.deck_session.as_mut().map(|ds| ds.delete_slides(&idxs));
+                match res {
+                    Some(Ok(())) => {
+                        u.set_page_manager_open(false);
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Deleted {count} slide(s)"), false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                    None => show_toast(&u, &mut s, "Slide editing requires a .pptx file", true),
+                }
+                return;
+            }
             let res = if kind == DocumentKind::Word {
                 eng.word_delete_pages(doc_id, &pages_0based)
             } else {
@@ -5411,6 +5819,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 let p1: Vec<u32> = p0.iter().map(|&p| p + 1).collect();
                 (doc_id, kind, p0, p1)
             };
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let idxs: Vec<usize> = pages_0based.iter().map(|&p| p as usize).collect();
+                if let Some(ds) = s.deck_session.as_mut() {
+                    ds.rotate_slides(&idxs, deg);
+                    sync_deck_state(&u, &mut s, &w, &rc, None);
+                    show_toast(&u, &mut s, format!("Rotated {} slide(s)", idxs.len()), false);
+                } else {
+                    show_toast(&u, &mut s, "Rotation requires a .pptx file", true);
+                }
+                return;
+            }
             if kind == DocumentKind::Word {
                 let mut s = st.borrow_mut();
                 for &p in &pages_0based {
@@ -5468,58 +5888,111 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_move(move |delta| {
             let Some(u) = ui_w.upgrade() else { return };
-            let (doc_id, kind, pages_1based, to_1based, next_sel) = {
+            let (doc_id, kind, total, pages_1based, to_1based, next_sel) = {
                 let s = st.borrow();
                 let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
-                let total = s.doc_pages.len() as i32;
+                let total = s.doc_pages.len();
                 let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
                 pages.sort_unstable();
                 if pages.is_empty() || total <= 1 { return; }
-                let first = pages[0] as i32;
-                let last = *pages.last().unwrap() as i32;
-                let target = if delta < 0 {
+                let first = pages[0] as usize;
+                let last = *pages.last().unwrap() as usize;
+                let k = pages.len();
+                let insert_pos = if delta < 0 {
                     if first <= 1 { return; }
-                    (first - 1) as u32
+                    first - 2
                 } else {
                     if last >= total { return; }
-                    (first + 1) as u32
+                    first.min(total - k)
                 };
-                let new_sel: HashSet<u32> = pages
-                    .iter()
-                    .enumerate()
-                    .map(|(i, _)| (target as usize + i).saturating_sub(1) as u32)
-                    .collect();
-                (doc_id, kind, pages, target, new_sel)
+                let target = (insert_pos + 1) as u32;
+                let new_sel: HashSet<u32> = (insert_pos..insert_pos + k).map(|i| i as u32).collect();
+                (doc_id, kind, total, pages, target, new_sel)
             };
-            let res = if kind == DocumentKind::Word {
-                eng.word_move_page(doc_id, pages_1based[0] - 1, to_1based - 1)
-            } else {
-                eng.move_pages(doc_id, &pages_1based, to_1based)
-            };
-            match res {
-                Ok(_) => {
-                    if let Ok(info) = eng.document(doc_id) {
-                        let mut s = st.borrow_mut();
-                        if kind == DocumentKind::Word {
-                            remap_word_rotations_move(
-                                &mut s.word_page_rotations,
-                                (pages_1based[0] - 1) as usize,
-                                (to_1based - 1) as usize,
-                            );
-                            s.doc_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
-                        } else {
-                            s.doc_pages = info.pages.clone();
-                        }
-                        s.active_doc = Some(info);
-                        s.page_manager_selected = next_sel;
-                        sync_page_manager(&u, &mut s);
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let sel_0: Vec<usize> = pages_1based.iter().map(|&p| (p - 1) as usize).collect();
+                let insert_pos = (to_1based as usize).saturating_sub(1);
+                let res = s.deck_session.as_mut().map(|ds| ds.move_slides(&sel_0, insert_pos));
+                match res {
+                    Some(Ok(new_idxs)) => {
+                        s.page_manager_selected = new_idxs.into_iter().map(|i| i as u32).collect();
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
                     }
-                    rf();
+                    Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                    None => show_toast(&u, &mut s, "Reordering requires a .pptx file", true),
                 }
-                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+                return;
+            }
+            if kind == DocumentKind::Word {
+                let selected_0: Vec<usize> = pages_1based.iter().map(|&p| (p - 1) as usize).collect();
+                let insert_pos = (to_1based as usize).saturating_sub(1);
+                let mut order: Vec<usize> = (0..total).collect();
+                let mut rots = st.borrow().word_page_rotations.clone();
+                let mut move_err = None;
+                // Pass 1: move pages shifting right, from right to left so targets stay valid.
+                for i in (0..selected_0.len()).rev() {
+                    let target = insert_pos + i;
+                    let Some(cur) = order.iter().position(|&x| x == selected_0[i]) else { continue };
+                    if cur < target {
+                        if let Err(e) = eng.word_move_page(doc_id, cur as u32, target as u32) {
+                            move_err = Some(e);
+                            break;
+                        }
+                        let item = order.remove(cur);
+                        order.insert(target, item);
+                        remap_word_rotations_move(&mut rots, cur, target);
+                    }
+                }
+                // Pass 2: move pages shifting left, from left to right.
+                if move_err.is_none() {
+                    for i in 0..selected_0.len() {
+                        let target = insert_pos + i;
+                        let Some(cur) = order.iter().position(|&x| x == selected_0[i]) else { continue };
+                        if cur > target {
+                            if let Err(e) = eng.word_move_page(doc_id, cur as u32, target as u32) {
+                                move_err = Some(e);
+                                break;
+                            }
+                            let item = order.remove(cur);
+                            order.insert(target, item);
+                            remap_word_rotations_move(&mut rots, cur, target);
+                        }
+                    }
+                }
+                if let Ok(info) = eng.document(doc_id) {
+                    let mut s = st.borrow_mut();
+                    s.word_page_rotations = rots;
+                    s.doc_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
+                    s.active_doc = Some(info);
+                    if move_err.is_none() {
+                        s.page_manager_selected = next_sel;
+                    }
+                    sync_page_manager(&u, &mut s);
+                }
+                rf();
+                if let Some(e) = move_err {
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                }
+            } else {
+                match eng.move_pages(doc_id, &pages_1based, to_1based) {
+                    Ok(_) => {
+                        if let Ok(info) = eng.document(doc_id) {
+                            let mut s = st.borrow_mut();
+                            s.doc_pages = info.pages.clone();
+                            s.active_doc = Some(info);
+                            s.page_manager_selected = next_sel;
+                            sync_page_manager(&u, &mut s);
+                        }
+                        rf();
+                    }
+                    Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+                }
             }
         });
     }
@@ -5527,6 +6000,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_drag_move(move |from_idx, to_idx| {
             let Some(u) = ui_w.upgrade() else { return };
@@ -5542,6 +6017,23 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 (doc_id, kind, from_idx as u32 + 1, to_idx as u32 + 1)
             };
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let res = s
+                    .deck_session
+                    .as_mut()
+                    .map(|ds| ds.drag_move_slide((from_1 - 1) as usize, (to_1 - 1) as usize));
+                match res {
+                    Some(Ok(())) => {
+                        s.page_manager_selected.clear();
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Moved slide {} to position {}", from_1, to_1), false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                    None => show_toast(&u, &mut s, "Reordering requires a .pptx file", true),
+                }
+                return;
+            }
             let res = if kind == DocumentKind::Word {
                 eng.word_move_page(doc_id, from_1 - 1, to_1 - 1)
             } else {
@@ -5588,10 +6080,13 @@ fn main() -> Result<(), slint::PlatformError> {
             pages.sort_unstable();
             if pages.is_empty() { return; }
             let stem = doc_stem(&d.name);
+            let is_word = d.kind == DocumentKind::Word;
+            let ext = if is_word { "docx" } else { "pdf" };
             w.send(WorkerJob::PickExtractDestination {
                 doc_id: d.id,
+                is_word,
                 pages_1based: pages,
-                suggested_name: format!("{stem}_extracted.pdf"),
+                suggested_name: format!("{stem}_extracted.{ext}"),
                 preferred_folder: doc_preferred_folder(&s),
             });
         });
@@ -5782,6 +6277,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_markup_selection(move |kind| {
             let Some(u) = ui_w.upgrade() else { return };
@@ -5792,16 +6289,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 };
-                if d.kind == DocumentKind::Slides {
-                    drop(s);
-                    show_toast(
-                        &u,
-                        &mut st.borrow_mut(),
-                        "Markup annotations aren't supported for .pptx yet — Export PDF to annotate",
-                        true,
-                    );
-                    return;
-                }
                 let Some(page) = s.sel_page else {
                     drop(s);
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
@@ -5823,6 +6310,51 @@ fn main() -> Result<(), slint::PlatformError> {
                 )
             };
             let hl_idx = u.get_highlight_color_idx();
+            if target.1 == DocumentKind::Slides {
+                let sel_text = st.borrow().sel_text.clone();
+                let color_rgb = (kind.as_str() == "highlight").then(|| highlight_color_rgb(hl_idx));
+                let res = {
+                    let mut s = st.borrow_mut();
+                    s.deck_session.as_mut().map(|ds| {
+                        ds.markup_slide_selection(
+                            target.2 as usize,
+                            &target.4,
+                            &sel_text,
+                            kind.as_str(),
+                            color_rgb,
+                        )
+                    })
+                };
+                match res {
+                    Some(Ok(_)) => {
+                        let overlay_tint = markup_overlay_color(hl_idx, kind.as_str());
+                        let mut s = st.borrow_mut();
+                        for r in &target.4 {
+                            let overlay_rect = match kind.as_str() {
+                                "underline" => [r[0], r[3] - 1.5, r[2], r[3]],
+                                "strikeout" => {
+                                    let mid = (r[1] + r[3]) * 0.5;
+                                    [r[0], mid - 0.75, r[2], mid + 0.75]
+                                }
+                                _ => *r,
+                            };
+                            s.pending_markups
+                                .push((target.0, target.2, overlay_rect, overlay_tint));
+                        }
+                        clear_selection(&u, &mut s);
+                        sync_deck_state(&u, &mut s, &w, &rc, Some(target.2));
+                        let label = match kind.as_str() {
+                            "underline" => "Underline added",
+                            "strikeout" => "Strikethrough added",
+                            _ => "Highlight added",
+                        };
+                        show_toast(&u, &mut s, label, false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut st.borrow_mut(), e, true),
+                    None => show_toast(&u, &mut st.borrow_mut(), "Slide editing requires a .pptx file", true),
+                }
+                return;
+            }
             let res = if target.1 == DocumentKind::Word {
                 let (Some(anchor), Some(focus)) = (target.5, target.6) else {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
@@ -6320,6 +6852,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_undo(move || {
             let Some((id, kind)) = st.borrow().active_doc.as_ref().map(|d| (d.id, d.kind)) else {
@@ -6327,7 +6861,11 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Presentations open read-only in this version", true);
+                    let mut s = st.borrow_mut();
+                    let changed = s.deck_session.as_mut().map(|ds| ds.undo()).unwrap_or(false);
+                    if changed {
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                    }
                 }
                 return;
             }
@@ -6351,6 +6889,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_redo(move || {
             let Some((id, kind)) = st.borrow().active_doc.as_ref().map(|d| (d.id, d.kind)) else {
@@ -6358,7 +6898,11 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Presentations open read-only in this version", true);
+                    let mut s = st.borrow_mut();
+                    let changed = s.deck_session.as_mut().map(|ds| ds.redo()).unwrap_or(false);
+                    if changed {
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                    }
                 }
                 return;
             }
@@ -6739,17 +7283,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_highlight_active_hit(move || {
             let Some(u) = ui_w.upgrade() else { return };
             let target = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                if d.kind == DocumentKind::Slides {
-                    drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — Export PDF to annotate", true);
-                    return;
-                }
                 let idx = s.active_hit_idx;
                 if idx < 0 || idx as usize >= s.search_hits.len() {
                     return;
@@ -6762,6 +7303,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 (d.id, d.kind, h.range.page + 1, [r[0], r[1], r[2], r[3]])
             };
             let hl_idx = u.get_highlight_color_idx();
+            if target.1 == DocumentKind::Slides {
+                let color_rgb = Some(highlight_color_rgb(hl_idx));
+                let slide_idx = (target.2 - 1) as usize;
+                let res = {
+                    let mut s = st.borrow_mut();
+                    s.deck_session.as_mut().map(|ds| {
+                        ds.markup_slide_selection(slide_idx, &[target.3], "", "highlight", color_rgb)
+                    })
+                };
+                match res {
+                    Some(Ok(_)) => {
+                        let tint = markup_overlay_color(hl_idx, "highlight");
+                        let mut s = st.borrow_mut();
+                        s.pending_markups.push((target.0, target.2 - 1, target.3, tint));
+                        sync_deck_state(&u, &mut s, &w, &rc, Some(target.2 - 1));
+                        show_toast(&u, &mut s, "Highlight added", false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut st.borrow_mut(), e, true),
+                    None => show_toast(&u, &mut st.borrow_mut(), "Slide editing requires a .pptx file", true),
+                }
+                return;
+            }
             let res = if target.1 == DocumentKind::Word {
                 let r = target.3;
                 let cy = (r[1] + r[3]) * 0.5;

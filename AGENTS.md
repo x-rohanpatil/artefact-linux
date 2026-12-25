@@ -9,8 +9,8 @@
 ## 2. Strict UI & Layout Discipline (Slint 1.19)
 - **No Stretched Dropdowns or Popovers:** Every dropdown menu and popover must size tightly to its content (`preferred-height` + comfortable padding)—never leave empty vertical whitespace below menu items.
 - **No Redundant Bars or Duplicate Buttons:** Never duplicate buttons across headers and grids, and never add full-width floating bars that obscure the document.
-- **Calm, Human-Crafted Visuals:** Avoid loud neon/yellow highlights, generic top accent bars, or rainbow-colored elements. Keep surfaces calm and cohesive across Light and Dark themes.
-- **Universal Checkmarks & Hover Deletes:** Use crisp `✓` checkmarks everywhere instead of empty round radio circles. Keep delete (`🗑`) icons hidden or understated until row/card hover (turning red on hover) without flickering.
+- **Crisp Aesthetic Palette & Scoped Muted Tones:** UI buttons, badges, and chips use crisp aesthetic colors (`Candy` tokens, soft green Save buttons, soft coral-pink `#FF5B4F` / `#F87171` close/delete icons). Document highlighters use translucent pastel shades. **Only spreadsheet alphabet/text colors** use calm, muted contrast / dusty-ink tones (never harsh primary neons or invisible pale pastels).
+- **Universal Checkmarks & Visible Actions:** Use crisp `✓` checkmarks everywhere instead of empty round radio circles. Keep delete (`🗑`) icons on recent document cards and close/remove (`×`) icons on sidebar open docs and workspaces clearly visible (soft coral-pink `#F87171`, deepening to `#FF5B4F` on hover) without flickering.
 - **Document Properties (`i`):** Keep `i` strictly for read-only metadata beside the document filename—never bury file actions (`Save As`, exports) inside `i`.
 
 ## 3. Quality, Safety & Verification

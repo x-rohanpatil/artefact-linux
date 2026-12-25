@@ -20,6 +20,7 @@ export component IconBtn inherits Rectangle {
     in property <bool> disabled: false;
     in property <length> btn-size: 34px;
     in property <color> icon-tint: danger ? Candy.tomato : (active ? Candy.sky : Theme.ink);
+    out property <bool> has-hover: touch.has-hover;
     callback clicked();
 
     width: btn-size;
@@ -55,6 +56,7 @@ export component CandyPill inherits Rectangle {
     callback clicked();
 
     height: pill-height;
+    min-width: label == "" ? pill-height : 0px;
     horizontal-stretch: 0;
     border-radius: Theme.radius-pill;
     background: disabled ? Theme.line : (filled ? (touch.pressed ? tint.darker(0.18) : (touch.has-hover ? tint.brighter(0.08) : tint)) : (touch.pressed ? Theme.glass-active : (touch.has-hover ? Theme.glass-hover : Theme.glass)));
@@ -63,9 +65,9 @@ export component CandyPill inherits Rectangle {
     animate background { duration: 130ms; }
 
     HorizontalLayout {
-        padding-left: icon != "" ? 12px : 16px;
-        padding-right: 16px;
-        spacing: 7px;
+        padding-left: label == "" ? 0px : (icon != "" ? 12px : 16px);
+        padding-right: label == "" ? 0px : 16px;
+        spacing: (icon != "" && label != "") ? 7px : 0px;
         alignment: center;
 
         if icon != "": VerticalLayout {
@@ -77,7 +79,7 @@ export component CandyPill inherits Rectangle {
             }
         }
 
-        Text {
+        if label != "": Text {
             text: root.label;
             font-family: Theme.font-sans;
             font-size: 13px;

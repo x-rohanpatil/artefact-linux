@@ -317,8 +317,14 @@ dependencies = [
  "artefact-mobile",
  "ashpd",
  "chrono",
+ "deckcraft-fonts",
+ "deckcraft-model",
+ "deckcraft-pdf",
+ "deckcraft-pptx",
+ "deckcraft-render",
  "dirs",
  "futures-lite",
+ "gridcraft-xlsx",
  "log",
  "pdfcraft-automation",
  "pdfcraft-engine",
@@ -334,6 +340,7 @@ dependencies = [
  "uuid",
  "wayland-client",
  "wayland-protocols",
+ "wordcraft-fonts",
 ]
 
 [[package]]
