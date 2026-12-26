@@ -1,43 +1,53 @@
 # Artefact for Linux (`artefact-linux`)
 
-> **Disclaimer:** This is an **unofficial**, independent Linux desktop port and is **not affiliated with, maintained by, or endorsed by** the official [Artefact](https://github.com/Chethan616/Artefact) project or its authors. The project name is temporary while in early development.
+> **Disclaimer:** This is an **unofficial**, independent desktop port. It is **not affiliated with, maintained by, or endorsed by** the official [Artefact](https://github.com/ArtefactApp/Artefact) project or its authors. The project name is temporary.
 
-A native Linux desktop port of [Artefact](https://github.com/Chethan616/Artefact), built with **Slint** and powered directly by Artefact's pure Rust document engine (`PdfCraft`, `WordCraft`, `DeckCraft`, `GridCraft`, and `LightCraft`).
+A native desktop port of [Artefact](https://github.com/ArtefactApp/Artefact), the open-source Android document app. It is built with **Slint** and runs directly on Artefact's Rust document engines: [PdfCraft](https://github.com/storytold/pdfcraft), [WordCraft](https://github.com/storytold/wordcraft), [DeckCraft](https://github.com/storytold/deckcraft), [GridCraft](https://github.com/storytold/gridcraft) and [LightCraft](https://github.com/storytold/lightcraft).
 
-> **Status:** Early working prototype (Phases 1 & 2 complete). Tested on CachyOS (Arch Linux / Wayland / Hyprland).
+> **Status:** Early prototype. Developed and tested on CachyOS (Arch Linux, Wayland, Hyprland) only. Expect rough edges.
 
-## Features Currently Working
-- **Offline Rust Core:** Direct native integration with Artefact's Rust engine (`engine/mobile` linked directly with zero FFI overhead).
-- **Document Viewer & Workbench:** Open and view PDFs, Word documents (`.docx`, `.doc`, `.odt`, `.rtf`), spreadsheets (`.xlsx`, `.xls`, `.ods`, `.csv`), and slides (`.pptx`) with zoom, search, bookmarks, comments, and highlight export.
-- **Desk Dashboard, Notes & Checklists:** Local XDG persistence (`~/.config/artefact` and `~/.local/share/artefact`) with live Markdown preview and interactive task lists.
-- **Native Wayland Support:** XDG Desktop Portals (`ashpd`) for native file/folder pickers and Wayland clipboard support.
+## What works today
 
-## Roadmap / Known Gaps
-- [ ] Trackpad pinch-to-zoom (`winit` gesture handling) and smooth kinetic scrolling
-- [ ] Collapsible / distraction-free full-screen reading mode
-- [ ] Cursor-based on-canvas PDF text selection, annotations, and inline DOCX editing
-- [ ] Full parity with mobile PDF/image tools (PhotoEditor UI, page tools, OCR)
-- [ ] True backdrop blur / glass reflections
+- **PDF:** view, search, text selection, highlight / underline / strikethrough, page tools, outline and bookmarks.
+- **Word and rich text** (`.docx`, `.odt`, `.rtf`, `.md`, `.txt`): view and mark up text, undo/redo, save back to the original format.
+- **Excel and CSV** (`.xlsx`, `.ods`, `.csv`): fast grid for large files, in-cell editing with a formula bar, column resize, basic formatting, sorting, live selection stats.
+- **PowerPoint** (`.pptx`): slide strip, speaker notes, slide reordering, fullscreen presentation mode with laser pointer.
+- **Desk:** recent documents, notes, checklists and sticky notes with Markdown preview. Data is stored locally under `~/.config/artefact` and `~/.local/share/artefact`.
+- **Desktop integration:** native two-finger pinch zoom on Wayland, Ctrl+scroll zoom, collapsible sidebar, F11 fullscreen reading, native file dialogs through XDG portals.
 
-## Build & Run from Source (Linux)
+Everything runs offline. Documents never leave your machine.
 
-### Prerequisites
-- Rust toolchain (pinned in `engine/rust-toolchain.toml`)
-- Standard Wayland / X11 development headers (`fontconfig`, `freetype2`, `libxkbcommon`, `wayland`)
+## Roadmap
 
-### Run
+- [ ] PDF tools: merge, split, compress, create from images
+- [ ] Photo editor UI on top of LightCraft
+- [ ] OCR and QR tools
+- [ ] Glass effect polish and smoother animations
+- [ ] Packaging: `.desktop` entry, icon, PKGBUILD, stripped release binary
+- [ ] Windows and macOS builds (Slint is cross-platform, some Linux-only code needs gating first)
+
+## Build and run
+
+Requirements: the Rust toolchain pinned in `engine/rust-toolchain.toml`, plus the usual Wayland / X11 development headers (`fontconfig`, `freetype2`, `libxkbcommon`, `wayland`).
+
 ```bash
 cd engine
 cargo run -p artefact-linux
 ```
 
-### Build Optimized Release Binary
+Optimized build:
+
 ```bash
 cd engine
 cargo build --release -p artefact-linux
 ./target/release/artefact-linux
 ```
 
-## Credits & License
-- **Upstream Project & Rust Engine:** Built on [Artefact](https://github.com/Chethan616/Artefact) by the ArtefactApp / ArtCraft Team and storytold's document engines.
-- **License:** Dual-licensed under the **MIT License** or **Apache License 2.0**, matching the upstream repository. See `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, and `ATTRIBUTION.md` for full details.
+## Changes to upstream code
+
+The core engine crates are used as they are, with one exception: the highlight colour palette in the vendored `engine/vendor/wordcraft-engine` was changed to softer pastel shades. The Android app code under `android/` is unchanged and is not used by the Linux build.
+
+## Credits and license
+
+- The app design, Rust engine and document crates come from [Artefact](https://github.com/ArtefactApp/Artefact), which is built on [PdfCraft for Android](https://github.com/artcraft-android/pdfcraft-android) by the ArtCraft Team and the engines by storytold. All credit for those goes to them.
+- This port is licensed under **MIT OR Apache-2.0**, matching upstream. See `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `ATTRIBUTION.md`.
