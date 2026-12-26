@@ -58,7 +58,7 @@ component ShortcutRow inherits HorizontalLayout {
 }
 
 export component MainWindow inherits Window {
-    title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — Artefact") : "Artefact";
+    title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — " + Theme.app-name) : Theme.app-name;
     preferred-width: 1360px;
     preferred-height: 860px;
     min-width: 900px;

@@ -309,7 +309,7 @@ export component Sidebar inherits Rectangle {
                 alignment: center;
                 horizontal-stretch: 1;
                 Text {
-                    text: "Artefact";
+                    text: Theme.app-name;
                     font-family: Theme.font-sans;
                     font-size: 14.5px;
                     font-weight: 600;
@@ -335,7 +335,7 @@ export component Sidebar inherits Rectangle {
         Rectangle {
             height: 38px;
             border-radius: Theme.radius-pill;
-            background: open-touch.pressed ? Candy.sky.darker(0.18) : (open-touch.has-hover ? Candy.sky.brighter(0.08) : Candy.sky);
+            background: open-touch.pressed ? Theme.primary.darker(0.18) : (open-touch.has-hover ? Theme.primary.brighter(0.08) : Theme.primary);
             animate background { duration: 130ms; }
 
             HorizontalLayout {
