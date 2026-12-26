@@ -677,7 +677,7 @@ export component ViewerView inherits VerticalLayout {
                             pill-height: 29px;
                             label: Theme.toolbar-labels ? "Save" : "";
                             icon: Icons.save;
-                            filled: false;
+                            tint: Theme.primary;
                             clicked => { root.open-menu = 0; root.save(); }
                         }
                     }
@@ -738,7 +738,7 @@ export component ViewerView inherits VerticalLayout {
                             pill-height: 29px;
                             label: Theme.toolbar-labels ? "Save" : "";
                             icon: Icons.save;
-                            tint: root.doc-dirty ? Candy.sky : Candy.mint;
+                            tint: Theme.primary;
                             clicked => { root.open-menu = 0; root.save(); }
                         }
                     }
@@ -2355,7 +2355,7 @@ export component ViewerView inherits VerticalLayout {
                             background: root.sheet-active-italic ? Candy.sheet-green.with-alpha(0.22) : (i-ta.has-hover ? Theme.glass-hover : transparent);
                             border-width: root.sheet-active-italic ? 1px : 0px;
                             border-color: Candy.sheet-green.with-alpha(0.5);
-                            Text { text: "I"; font-family: Theme.font-serif; font-italic: true; font-size: 14px; font-weight: 600; color: root.sheet-active-italic ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "I"; font-family: Theme.font-sans; font-italic: true; font-size: 14px; font-weight: 600; color: root.sheet-active-italic ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
                             i-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-format("italic", ""); } }
                         }
                     }
@@ -2528,7 +2528,7 @@ export component ViewerView inherits VerticalLayout {
                         }
                     }
 
-                    Text { text: "fx"; font-family: Theme.font-serif; font-italic: true; font-size: 15px; color: Theme.ink-soft; vertical-alignment: center; }
+                    Text { text: "fx"; font-family: Theme.font-sans; font-italic: true; font-size: 15px; color: Theme.ink-soft; vertical-alignment: center; }
 
                     VerticalLayout {
                         alignment: center;

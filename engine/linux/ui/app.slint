@@ -5,7 +5,7 @@ import "../../assets/fonts/Inter-Regular.ttf";
 import "../../assets/fonts/Inter-Medium.ttf";
 import "../../assets/fonts/Inter-SemiBold.ttf";
 import "../../assets/fonts/JetBrainsMono-Regular.ttf";
-import "../../assets/fonts/SourceSerif4-Semibold.ttf";
+import "../assets/fonts/outfit.ttf";
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -1688,7 +1688,7 @@ export component MainWindow inherits Window {
                                 pill-height: 32px;
                                 label: "Choose Folder & Split";
                                 icon: Icons.split;
-                                tint: Candy.grape;
+                                tint: Theme.primary;
                                 clicked => {
                                     root.split-modal-open = false;
                                     root.viewer-run-split(Math.max(1, root.split-every-pages.to-float()));
@@ -1832,7 +1832,7 @@ export component MainWindow inherits Window {
                                 border-color: Theme.rim;
                                 Text {
                                     text: root.sig-typed-name != "" ? root.sig-typed-name : "Preview";
-                                    font-family: Theme.font-serif;
+                                    font-family: Theme.font-display;
                                     font-italic: true;
                                     font-size: 28px;
                                     color: root.sig-typed-name != "" ? #172033 : #17203344;
@@ -1860,7 +1860,7 @@ export component MainWindow inherits Window {
                                         pill-height: 32px;
                                         label: "Choose Image & Place";
                                         icon: Icons.folder-open;
-                                        tint: Candy.grape;
+                                        tint: Theme.primary;
                                         clicked => {
                                             root.signature-modal-open = false;
                                             root.sig-pick-image();
@@ -2062,7 +2062,7 @@ export component MainWindow inherits Window {
                                 pill-height: 32px;
                                 label: "Apply Form Fields";
                                 icon: Icons.check;
-                                tint: Candy.mint;
+                                tint: Theme.primary;
                                 clicked => { root.form-apply-all(); }
                             }
                         }
@@ -2736,7 +2736,7 @@ export component MainWindow inherits Window {
                                     pill-height: 32px;
                                     label: "Save";
                                     icon: Icons.save;
-                                    tint: root.active-note-dirty ? Candy.sky : Candy.mint;
+                                    tint: Theme.primary;
                                     clicked => {
                                         root.popup-adding-list = false;
                                         root.popup-adding-tag = false;
@@ -2952,7 +2952,7 @@ export component MainWindow inherits Window {
                                     pill-height: 32px;
                                     label: "Save";
                                     icon: Icons.save;
-                                    tint: root.active-note-dirty ? Candy.sky : Candy.mint;
+                                    tint: Theme.primary;
                                     clicked => {
                                         root.note-save(root.active-note-title, root.active-note-body, root.active-note-tone);
                                     }

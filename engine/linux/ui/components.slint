@@ -49,7 +49,7 @@ export component IconBtn inherits Rectangle {
 export component CandyPill inherits Rectangle {
     in property <string> label;
     in property <string> icon: "";
-    in property <color> tint: Candy.sky;
+    in property <color> tint: Theme.primary;
     in property <bool> filled: true;
     in property <bool> disabled: false;
     in property <length> pill-height: 36px;
@@ -103,9 +103,9 @@ export component DeskChip inherits Rectangle {
 
     height: 32px;
     border-radius: Theme.radius-pill;
-    background: selected ? (Theme.dark ? Candy.sky : Candy.chip) : (touch.has-hover ? Theme.glass-hover : Theme.glass);
+    background: selected ? Theme.pill-active-bg : (touch.has-hover ? Theme.glass-hover : Theme.glass);
     border-width: 1px;
-    border-color: selected ? (Theme.dark ? Candy.sky : #D7DC4F) : Theme.rim;
+    border-color: selected ? Theme.pill-active-border : Theme.rim;
     animate background { duration: 140ms; }
 
     HorizontalLayout {
@@ -118,7 +118,7 @@ export component DeskChip inherits Rectangle {
             font-family: Theme.font-sans;
             font-size: 12.5px;
             font-weight: selected ? 600 : 500;
-            color: selected ? (Theme.dark ? #FFFFFF : #172033) : Theme.ink;
+            color: selected ? Theme.pill-active-ink : Theme.ink;
             vertical-alignment: center;
         }
     }

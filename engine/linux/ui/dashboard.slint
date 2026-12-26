@@ -58,7 +58,7 @@ component ToolBentoTile inherits Rectangle {
 
         Text {
             text: root.title;
-            font-family: Theme.clean ? Theme.font-sans : Theme.font-serif;
+            font-family: Theme.font-display;
             font-size: Theme.clean ? 18px : 24px;
             font-weight: Theme.clean ? 700 : 600;
             color: root.text-color;
@@ -375,7 +375,7 @@ export component DashboardView inherits Flickable {
                         : root.filter-index == 2 ? "Office"
                         : root.filter-index == 3 ? "Notes"
                         : "Checklists";
-                    font-family: Theme.clean ? Theme.font-sans : (root.filter-index == 1 ? Theme.font-serif : Theme.font-sans);
+                    font-family: Theme.font-display;
                     font-size: 40px;
                     font-weight: 700;
                     color: Theme.hero;
@@ -554,7 +554,7 @@ export component ToolsView inherits Flickable {
             spacing: 4px;
             Text {
                 text: "Tools";
-                font-family: Theme.clean ? Theme.font-sans : Theme.font-serif;
+                font-family: Theme.font-display;
                 font-size: 40px;
                 font-weight: 700;
                 color: Theme.hero;
