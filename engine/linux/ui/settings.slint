@@ -452,14 +452,58 @@ export component SettingsView inherits VerticalLayout {
                         SettingRow {
                             icon: Icons.zoom-in;
                             title: "Default Zoom";
-                            subtitle: "Starting scale when opening PDF and Word documents";
+                            subtitle: "Starting scale (25%–400%) when opening PDF and Word documents";
                             HorizontalLayout {
                                 spacing: 6px;
                                 alignment: center;
-                                DeskChip { label: "75%"; selected: root.default-zoom-pct == 75; clicked => { root.default-zoom-pct = 75; root.zoom-changed(75); } }
-                                DeskChip { label: "100%"; selected: root.default-zoom-pct == 100; clicked => { root.default-zoom-pct = 100; root.zoom-changed(100); } }
-                                DeskChip { label: "125%"; selected: root.default-zoom-pct == 125; clicked => { root.default-zoom-pct = 125; root.zoom-changed(125); } }
-                                DeskChip { label: "150%"; selected: root.default-zoom-pct == 150; clicked => { root.default-zoom-pct = 150; root.zoom-changed(150); } }
+                                Text {
+                                    text: "25–400";
+                                    font-family: Theme.font-sans;
+                                    font-size: 11px * Theme.ui-scale;
+                                    color: Theme.ink-faint;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    width: 68px;
+                                    height: 32px;
+                                    border-radius: 8px;
+                                    background: Theme.input-bg;
+                                    border-width: 1px;
+                                    border-color: zoom-input.has-focus ? Theme.primary : Theme.rim;
+
+                                    zoom-input := TextInput {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        height: parent.height;
+                                        text: root.default-zoom-pct;
+                                        input-type: number;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        font-family: Theme.font-sans;
+                                        font-size: 12.5px * Theme.ui-scale;
+                                        font-weight: 600;
+                                        color: Theme.ink;
+                                        edited => {
+                                            if self.text != "" {
+                                                root.zoom-changed(Math.round(self.text.to-float()));
+                                            }
+                                        }
+                                        accepted => {
+                                            if self.text != "" {
+                                                root.zoom-changed(Math.round(self.text.to-float()));
+                                            }
+                                            self.text = root.default-zoom-pct;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "%";
+                                    font-family: Theme.font-sans;
+                                    font-size: 12.5px * Theme.ui-scale;
+                                    font-weight: 600;
+                                    color: Theme.ink-soft;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.line; }

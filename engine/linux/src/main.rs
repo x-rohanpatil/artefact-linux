@@ -3606,7 +3606,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or_default();
         st.inspector_kind = 0;
         st.active_task_id = None;
-        st.zoom_pct = st.settings.default_zoom_pct;
+        st.zoom_pct = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
         st.zoom_f = st.zoom_pct as f32;
         sync_workspaces(&ui, &st);
         sync_dashboard(&ui, &st);
@@ -4225,10 +4225,15 @@ fn main() -> Result<(), slint::PlatformError> {
 
     {
         let st = state.clone();
+        let ui_w = ui_weak.clone();
         ui.on_zoom_default_changed(move |z| {
+            let clamped = z.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
             let mut s = st.borrow_mut();
-            s.settings.default_zoom_pct = z;
+            s.settings.default_zoom_pct = clamped;
             let _ = s.paths.save_settings(&s.settings);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_default_zoom_pct(clamped);
+            }
         });
     }
     {
