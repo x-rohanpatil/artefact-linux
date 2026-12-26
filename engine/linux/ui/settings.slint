@@ -2,7 +2,7 @@
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, DeskChip, ToggleSwitch, CandyPill } from "components.slint";
+import { GlassPanel, DeskChip, ToggleSwitch, CandyPill, PageHeader } from "components.slint";
 
 component SettingRow inherits HorizontalLayout {
     in property <string> icon;
@@ -76,17 +76,16 @@ export component SettingsView inherits Flickable {
     content-height: col.preferred-height + 48px;
 
     col := VerticalLayout {
-        width: Math.min(root.width, 820px);
-        x: (root.width - self.width) / 2;
-        padding: 32px;
-        spacing: 20px;
+        width: root.width;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 24px;
+        padding-bottom: 32px;
+        spacing: 18px;
 
-        Text {
-            text: "Settings";
-            font-family: Theme.font-display;
-            font-size: 36px;
-            font-weight: 700;
-            color: Theme.hero;
+        PageHeader {
+            title: "Settings";
+            subtitle: "Appearance, reading defaults, and local storage";
         }
 
         // Appearance

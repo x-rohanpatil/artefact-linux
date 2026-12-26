@@ -2,7 +2,7 @@
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, DeskChip, KindBadge, SearchBox, IconBtn } from "components.slint";
+import { GlassPanel, DeskChip, KindBadge, SearchBox, IconBtn, PageHeader } from "components.slint";
 
 export struct RecentCardData {
     path: string,
@@ -366,27 +366,13 @@ export component DashboardView inherits Flickable {
         VerticalLayout {
             spacing: 10px;
 
-            VerticalLayout {
-                spacing: 4px;
-
-                Text {
-                    text: root.filter-index == 0 ? "Desk"
-                        : root.filter-index == 1 ? "PDFs"
-                        : root.filter-index == 2 ? "Office"
-                        : root.filter-index == 3 ? "Notes"
-                        : "Checklists";
-                    font-family: Theme.font-display;
-                    font-size: 40px;
-                    font-weight: 700;
-                    color: Theme.hero;
-                }
-
-                Text {
-                    text: "Your local documents, notes, and checklists";
-                    font-family: Theme.font-sans;
-                    font-size: 13.5px;
-                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
-                }
+            PageHeader {
+                title: root.filter-index == 0 ? "Desk"
+                    : root.filter-index == 1 ? "PDFs"
+                    : root.filter-index == 2 ? "Office"
+                    : root.filter-index == 3 ? "Notes"
+                    : "Checklists";
+                subtitle: "Your local documents, notes, and checklists";
             }
 
             HorizontalLayout {
@@ -547,24 +533,15 @@ export component ToolsView inherits Flickable {
 
     content := VerticalLayout {
         width: root.width;
-        padding: 32px;
-        spacing: 22px;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 24px;
+        padding-bottom: 32px;
+        spacing: 18px;
 
-        VerticalLayout {
-            spacing: 4px;
-            Text {
-                text: "Tools";
-                font-family: Theme.font-display;
-                font-size: 40px;
-                font-weight: 700;
-                color: Theme.hero;
-            }
-            Text {
-                text: "Edit, annotate, organize, and manage your PDFs, Office files, notes, and checklists.";
-                font-family: Theme.font-sans;
-                font-size: 13.5px;
-                color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
-            }
+        PageHeader {
+            title: "Tools";
+            subtitle: "Edit, annotate, organize, and manage your PDFs, Office files, notes, and checklists.";
         }
 
         // Row 1

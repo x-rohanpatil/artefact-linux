@@ -6,6 +6,27 @@ import { Icon, Icons } from "icons.slint";
 // 3-level frosted liquid-glass surface (0=surface, 1=raised, 2=overlay).
 // Uses pre-blurred aurora clipped to window coordinates via source-clip; falls back to
 // opaque frosted white over document pages or solid flat panel in Clean mode.
+export component PageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle: "";
+    spacing: 4px;
+
+    Text {
+        text: root.title;
+        font-family: Theme.font-display;
+        font-size: 40px;
+        font-weight: 700;
+        color: Theme.hero;
+    }
+
+    if root.subtitle != "": Text {
+        text: root.subtitle;
+        font-family: Theme.font-sans;
+        font-size: 13.5px;
+        color: Theme.ink-soft;
+    }
+}
+
 export component GlassPanel inherits Rectangle {
     in property <length> corner: Theme.radius-card;
     in property <int> level: 0; // 0=surface, 1=raised, 2=overlay
