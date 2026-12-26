@@ -711,6 +711,7 @@ struct AppState {
     thumbs: HashMap<String, Image>,
     open_docs: Vec<OpenDocTab>,
     active_doc_idx: Option<usize>,
+    backdrop_req_id: u64,
     active_doc: Option<DocumentInfo>,
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
@@ -3114,6 +3115,12 @@ fn handle_worker_event(
                 password: None,
             });
         }
+        WorkerEvent::ModalBackdropReady { image, request_id } => {
+            if request_id == st.backdrop_req_id && !ui.get_clean_appearance() {
+                ui.set_modal_backdrop_image(to_slint_image(image));
+                ui.set_modal_backdrop_ready(true);
+            }
+        }
         WorkerEvent::SignatureAdded => {
             show_toast(&ui, &mut st, "Signature placed", false);
             if let Some(d) = st.active_doc.as_ref() {
@@ -3185,6 +3192,7 @@ fn main() -> Result<(), slint::PlatformError> {
         thumbs: HashMap::new(),
         open_docs: Vec::new(),
         active_doc_idx: None,
+        backdrop_req_id: 0,
         active_doc: None,
         active_doc_path: None,
         pending_password_path: None,
@@ -8227,6 +8235,53 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     _ => {}
                 }
+            }
+        });
+    }
+
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_modal_backdrop_requested(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let req_id = {
+                let mut s = st.borrow_mut();
+                s.backdrop_req_id = s.backdrop_req_id.wrapping_add(1);
+                s.backdrop_req_id
+            };
+            if u.get_clean_appearance() {
+                u.set_modal_backdrop_ready(false);
+                u.set_modal_backdrop_image(Image::default());
+                return;
+            }
+            u.set_modal_overlay_suppressed(true);
+            let snap = u.window().take_snapshot();
+            u.set_modal_overlay_suppressed(false);
+            match snap {
+                Ok(buf) => {
+                    let image = artefact::RenderedImage {
+                        width: buf.width(),
+                        height: buf.height(),
+                        rgba: buf.as_bytes().to_vec(),
+                    };
+                    w.send(WorkerJob::BlurBackdrop { image, request_id: req_id });
+                }
+                Err(e) => {
+                    log::warn!("take_snapshot unavailable for modal backdrop: {e}");
+                    u.set_modal_backdrop_ready(false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_modal_backdrop_clear(move || {
+            st.borrow_mut().backdrop_req_id = st.borrow().backdrop_req_id.wrapping_add(1);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_modal_backdrop_ready(false);
+                u.set_modal_backdrop_image(Image::default());
             }
         });
     }

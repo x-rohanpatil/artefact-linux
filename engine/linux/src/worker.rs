@@ -110,6 +110,10 @@ pub enum WorkerJob {
         request_id: u64,
         rotation_deg: i32,
     },
+    BlurBackdrop {
+        image: RenderedImage,
+        request_id: u64,
+    },
     Shutdown,
 }
 
@@ -199,6 +203,10 @@ pub enum WorkerEvent {
         out_path: String,
     },
     SignatureAdded,
+    ModalBackdropReady {
+        image: RenderedImage,
+        request_id: u64,
+    },
 }
 
 pub struct WorkerPool {
@@ -225,6 +233,13 @@ impl WorkerPool {
                 while let Ok(job) = rx.recv() {
                     match job {
                         WorkerJob::Shutdown => break,
+                        WorkerJob::BlurBackdrop { image, request_id } => {
+                            let blurred = blur_rgba_downsampled(&image, 4, 6);
+                            on_event(WorkerEvent::ModalBackdropReady {
+                                image: blurred,
+                                request_id,
+                            });
+                        }
                         WorkerJob::PickOpenDocument { current_folder } => {
                             let cb = on_event.clone();
                             thread::spawn(move || {
@@ -799,4 +814,86 @@ fn file_name(path: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string())
+}
+
+/// Downsamples `src` by `factor` and runs a 3-pass separable box blur (smooth Gaussian
+/// approximation) on the worker thread so modal backdrops stay fast and silky.
+fn blur_rgba_downsampled(src: &RenderedImage, factor: usize, radius: usize) -> RenderedImage {
+    let f = factor.max(1);
+    let sw = src.width as usize;
+    let sh = src.height as usize;
+    let dw = (sw / f).max(1);
+    let dh = (sh / f).max(1);
+    if sw == 0 || sh == 0 || src.rgba.len() < sw * sh * 4 {
+        return RenderedImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 0],
+        };
+    }
+
+    let mut cur = vec![0u8; dw * dh * 4];
+    for y in 0..dh {
+        let sy = (y * f).min(sh - 1);
+        for x in 0..dw {
+            let sx = (x * f).min(sw - 1);
+            let si = (sy * sw + sx) * 4;
+            let di = (y * dw + x) * 4;
+            cur[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
+        }
+    }
+
+    let mut tmp = vec![0u8; dw * dh * 4];
+    let r = radius.max(1).min(dw.max(dh));
+    for _ in 0..3 {
+        // Horizontal pass
+        for y in 0..dh {
+            let row = y * dw;
+            for x in 0..dw {
+                let x0 = x.saturating_sub(r);
+                let x1 = (x + r).min(dw - 1);
+                let mut acc = [0u32; 4];
+                let count = (x1 - x0 + 1) as u32;
+                for xx in x0..=x1 {
+                    let i = (row + xx) * 4;
+                    acc[0] += u32::from(cur[i]);
+                    acc[1] += u32::from(cur[i + 1]);
+                    acc[2] += u32::from(cur[i + 2]);
+                    acc[3] += u32::from(cur[i + 3]);
+                }
+                let oi = (row + x) * 4;
+                tmp[oi] = (acc[0] / count) as u8;
+                tmp[oi + 1] = (acc[1] / count) as u8;
+                tmp[oi + 2] = (acc[2] / count) as u8;
+                tmp[oi + 3] = 255;
+            }
+        }
+        // Vertical pass
+        for x in 0..dw {
+            for y in 0..dh {
+                let y0 = y.saturating_sub(r);
+                let y1 = (y + r).min(dh - 1);
+                let mut acc = [0u32; 4];
+                let count = (y1 - y0 + 1) as u32;
+                for yy in y0..=y1 {
+                    let i = (yy * dw + x) * 4;
+                    acc[0] += u32::from(tmp[i]);
+                    acc[1] += u32::from(tmp[i + 1]);
+                    acc[2] += u32::from(tmp[i + 2]);
+                    acc[3] += u32::from(tmp[i + 3]);
+                }
+                let oi = (y * dw + x) * 4;
+                cur[oi] = (acc[0] / count) as u8;
+                cur[oi + 1] = (acc[1] / count) as u8;
+                cur[oi + 2] = (acc[2] / count) as u8;
+                cur[oi + 3] = 255;
+            }
+        }
+    }
+
+    RenderedImage {
+        width: dw as u32,
+        height: dh as u32,
+        rgba: cur,
+    }
 }

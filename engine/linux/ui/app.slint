@@ -230,6 +230,26 @@ export component MainWindow inherits Window {
     in property <int> sheet-find-count: 0;
     in property <int> sheet-find-active: -1;
 
+    in-out property <bool> modal-backdrop-ready: false;
+    in-out property <image> modal-backdrop-image;
+    in-out property <bool> modal-overlay-suppressed: false;
+    property <bool> any-modal-open: root.shortcuts-modal-open
+        || root.page-manager-open
+        || root.split-modal-open
+        || root.signature-modal-open
+        || root.forms-modal-open
+        || root.password-modal-open
+        || (root.active-tab == 2 && (root.inspector-kind == 1 || root.inspector-kind == 2));
+    changed any-modal-open => {
+        if self.any-modal-open {
+            root.modal-backdrop-requested();
+        } else {
+            root.modal-backdrop-clear();
+        }
+    }
+    callback modal-backdrop-requested();
+    callback modal-backdrop-clear();
+
     // Notes & Lists 3-pane workspace
     in property <int> notes-view-mode: 0;
     in property <string> notes-view-title: "All Tasks";
@@ -1081,11 +1101,32 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Keyboard Shortcuts Reference Modal (`?` / `Ctrl+/`)
-            if root.shortcuts-modal-open: Rectangle {
+            // Shared blurred window snapshot backdrop (or lighter tinted dim fallback)
+            if root.any-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: Theme.overlay-scrim;
+                background: root.modal-backdrop-ready ? transparent : Theme.overlay-scrim;
+
+                if root.modal-backdrop-ready: Image {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.modal-backdrop-image;
+                    image-fit: fill;
+                }
+                if root.modal-backdrop-ready: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    background: Theme.dark ? #07091838 : #0F172A1E;
+                }
+            }
+
+            // Keyboard Shortcuts Reference Modal (`?` / `Ctrl+/`)
+            if root.shortcuts-modal-open && !root.modal-overlay-suppressed: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -1094,6 +1135,7 @@ export component MainWindow inherits Window {
                 }
 
                 GlassPanel {
+                    level: 2;
                     width: 620px;
                     height: 490px;
                     x: (parent.width - self.width) / 2;
@@ -1242,10 +1284,10 @@ export component MainWindow inherits Window {
             }
 
             // Multi-Page Delete / Page Manager Modal
-            if root.page-manager-open: Rectangle {
+            if root.page-manager-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -1259,7 +1301,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 24px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 36px;
@@ -1584,10 +1626,10 @@ export component MainWindow inherits Window {
             }
 
             // Split PDF Modal
-            if root.split-modal-open: Rectangle {
+            if root.split-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea { width: parent.width; height: parent.height; clicked => { root.split-modal-open = false; } }
 
@@ -1597,7 +1639,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 32px;
@@ -1689,10 +1731,10 @@ export component MainWindow inherits Window {
             }
 
             // Place Signature Modal (Draw / Type / Image)
-            if root.signature-modal-open: Rectangle {
+            if root.signature-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea { width: parent.width; height: parent.height; clicked => { root.signature-modal-open = false; } }
 
@@ -1702,7 +1744,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 32px;
@@ -1916,10 +1958,10 @@ export component MainWindow inherits Window {
             }
 
             // Fill Form Fields Modal
-            if root.forms-modal-open: Rectangle {
+            if root.forms-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea { width: parent.width; height: parent.height; clicked => { root.forms-modal-open = false; } }
 
@@ -1929,7 +1971,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 32px;
@@ -2060,10 +2102,10 @@ export component MainWindow inherits Window {
             }
 
             // Expanded Centered Task Editor Popup
-            if root.active-tab == 2 && root.inspector-kind == 1: Rectangle {
+            if root.active-tab == 2 && root.inspector-kind == 1 && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -2081,7 +2123,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 24px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 36px;
@@ -2740,10 +2782,10 @@ export component MainWindow inherits Window {
             }
 
             // Expanded Centered Sticky Note Popup Editor (handles all notes uniformly)
-            if root.active-tab == 2 && root.inspector-kind == 2: Rectangle {
+            if root.active-tab == 2 && root.inspector-kind == 2 && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -2953,12 +2995,13 @@ export component MainWindow inherits Window {
             }
 
             // Password Prompt Modal (for encrypted PDF / Office docs)
-            if root.password-modal-open: Rectangle {
+            if root.password-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: Theme.overlay-scrim;
+                background: transparent;
 
                 GlassPanel {
+                    level: 2;
                     width: 400px;
                     height: 220px;
                     x: (parent.width - self.width) / 2;
