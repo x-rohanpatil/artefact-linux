@@ -37,3 +37,7 @@ Check every section in **both** Light and Dark themes (plus Clean Flat Appearanc
 ## Dark Sticky Notes & Spreadsheet Tab Bar
 - [ ] **Dark sticky notes:** Butter, Peach, Sage, Sky, Lavender, Blush, and Orchid cards appear as muted, low-saturation tinted slate-pastels with crisp readable text (no neon gold/crimson/blue/violet).
 - [ ] **Spreadsheet bottom bar:** Horizontal green pill scrollbar sits in its own strip below the grid cells, and the sheet tab bar sits in its own row strictly below that — neither overlaps cells or each other.
+
+## Tools Launcher Checklist
+- [ ] **Mixed-size bento tiles:** `Merge PDFs`, `Split PDF`, `Images to PDF`, `Export Office to PDF`, `Protect PDF`, `Unlock PDF`, and `Rotate / Extract` look crisp in Light, Dark, and Clean Flat modes (`Desk Notes`, `Checklists`, and `Pin Workspace` are removed).
+- [ ] **Portal workflow:** Clicking each tile opens the options dialog + native portal file picker, displays progress while running on the worker thread, prompts for output file/folder, and shows the toast with a working **Open result** button.

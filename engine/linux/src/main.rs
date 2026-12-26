@@ -9347,14 +9347,21 @@ mod tests {
                 .count();
                 assert!(note_panels >= 2, "Notes must render two non-collapsed panes (got {note_panels})");
 
-                // Tools must render non-zero height bento tiles
+                // Tools must render all 7 mixed-size bento tiles and omit removed Desk/Notes tiles
                 ui.set_active_tab(3);
-                let tool_texts = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                let tool_labels: Vec<String> = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
                     &ui, "Text",
                 )
                 .filter(|t| t.size().height > 0.0)
-                .count();
-                assert!(tool_texts >= 10, "Tools must render all bento tool labels (got {tool_texts})");
+                .filter_map(|t| t.accessible_label().map(|s| s.to_string()))
+                .collect();
+                assert!(tool_labels.len() >= 14, "Tools must render all 7 bento tool tiles (got {})", tool_labels.len());
+                for removed in ["Desk Notes", "Pin Workspace", "Checklists"] {
+                    assert!(
+                        !tool_labels.iter().any(|l| l == removed),
+                        "removed tile '{removed}' should not appear on Tools page"
+                    );
+                }
 
                 // Settings two-panel layout: verify non-zero panel & detail heights + row counts in EVERY section
                 ui.set_active_tab(4);
@@ -9417,6 +9424,144 @@ mod tests {
         ui.invoke_confirm_close_unsaved_yes();
         assert!(!ui.get_confirm_unsaved_modal_open());
         ui.invoke_modal_backdrop_clear();
+
+        // Tool launcher options modal: open and close EVERY tool dialog (1..=7) + file reorder + toast result
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_tool_launch(move |kind_id| {
+                let Some(u) = ui_w.upgrade() else { return };
+                let Some(_kind) = worker::ToolKind::from_id(kind_id) else { return };
+                let (title, subtitle, _) = tool_meta(kind_id);
+                {
+                    let mut s = st.borrow_mut();
+                    s.tool_files.clear();
+                    sync_tool_files(&u, &s);
+                }
+                u.set_tool_modal_kind(kind_id);
+                u.set_tool_modal_title(title.into());
+                u.set_tool_modal_subtitle(subtitle.into());
+                u.set_tool_running(false);
+                u.set_tool_progress_text("".into());
+                u.set_tool_progress_frac(0.0);
+                u.set_tool_modal_open(true);
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_tool_close(move || {
+                st.borrow_mut().tool_files.clear();
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_tool_running(false);
+                    u.set_tool_modal_open(false);
+                }
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_tool_remove_file(move |idx| {
+                let Some(u) = ui_w.upgrade() else { return };
+                let mut s = st.borrow_mut();
+                let i = idx.max(0) as usize;
+                if i < s.tool_files.len() {
+                    s.tool_files.remove(i);
+                    sync_tool_files(&u, &s);
+                }
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_tool_move_file(move |idx, delta| {
+                let Some(u) = ui_w.upgrade() else { return };
+                let mut s = st.borrow_mut();
+                let len = s.tool_files.len();
+                let i = idx.max(0) as usize;
+                if i >= len || len < 2 { return; }
+                let target = if delta < 0 {
+                    if i == 0 { return; }
+                    i - 1
+                } else {
+                    if i + 1 >= len { return; }
+                    i + 1
+                };
+                s.tool_files.swap(i, target);
+                sync_tool_files(&u, &s);
+            });
+        }
+        ui.set_active_tab(3);
+        for kind_id in 1..=7 {
+            let kind = worker::ToolKind::from_id(kind_id).expect("valid tool kind");
+            ui.invoke_tool_launch(kind_id);
+            assert!(ui.get_tool_modal_open(), "tool {kind_id} modal did not open");
+            assert!(ui.get_any_modal_open(), "tool {kind_id} must set any-modal-open");
+            assert_eq!(ui.get_tool_modal_kind(), kind_id);
+            assert!(!ui.get_tool_modal_title().is_empty());
+            ui.invoke_modal_backdrop_requested();
+
+            // Feed sample picked files and exercise reorder/remove on multi-file tools
+            handle_worker_event(
+                &ui_weak,
+                &state,
+                &engine,
+                &worker,
+                &req_counter,
+                &backdrop_req_id,
+                WorkerEvent::ToolFilesPicked {
+                    kind: kind.clone(),
+                    append: false,
+                    paths: vec!["/tmp/a.pdf".into(), "/tmp/b.pdf".into()],
+                },
+            );
+            assert_eq!(ui.get_tool_files().row_count(), 2);
+            ui.invoke_tool_move_file(0, 1);
+            assert_eq!(state.borrow().tool_files.first().map(String::as_str), Some("/tmp/b.pdf"));
+            ui.invoke_tool_remove_file(1);
+            assert_eq!(ui.get_tool_files().row_count(), 1);
+
+            // Simulate progress + completion -> closes dialog and shows "Open result" toast
+            handle_worker_event(
+                &ui_weak,
+                &state,
+                &engine,
+                &worker,
+                &req_counter,
+                &backdrop_req_id,
+                WorkerEvent::ToolProgress {
+                    kind: kind.clone(),
+                    message: "Working…".into(),
+                    fraction: 0.5,
+                },
+            );
+            assert!(ui.get_tool_running());
+            handle_worker_event(
+                &ui_weak,
+                &state,
+                &engine,
+                &worker,
+                &req_counter,
+                &backdrop_req_id,
+                WorkerEvent::ToolFinished {
+                    kind,
+                    message: "Done".into(),
+                    result_path: "/tmp/out.pdf".into(),
+                    is_dir: kind_id == 2,
+                },
+            );
+            assert!(!ui.get_tool_modal_open());
+            assert!(ui.get_toast_visible());
+            assert!(ui.get_toast_has_result());
+            ui.invoke_modal_backdrop_clear();
+
+            // Re-open and close cleanly via X/Cancel
+            ui.invoke_tool_launch(kind_id);
+            assert!(ui.get_tool_modal_open());
+            ui.invoke_tool_close();
+            assert!(!ui.get_tool_modal_open());
+            assert!(!ui.get_any_modal_open());
+        }
 
         // Open and close every modal and invoke inner callbacks (including re-entrant borrows)
         ui.set_shortcuts_modal_open(true);
@@ -9694,5 +9839,188 @@ mod tests {
         assert!(legacy.confirm_unsaved_close);
         assert!(legacy.remember_last_page);
         assert_eq!(legacy.recents_limit, 40);
+    }
+
+    fn write_minimal_png(path: &Path) {
+        fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(tag);
+            out.extend_from_slice(data);
+            let mut crc_buf = Vec::with_capacity(4 + data.len());
+            crc_buf.extend_from_slice(tag);
+            crc_buf.extend_from_slice(data);
+            out.extend_from_slice(&crc32(&crc_buf).to_be_bytes());
+        }
+        fn adler32(bytes: &[u8]) -> u32 {
+            let (mut s1, mut s2) = (1u32, 0u32);
+            for &b in bytes {
+                s1 = (s1 + u32::from(b)) % 65521;
+                s2 = (s2 + s1) % 65521;
+            }
+            (s2 << 16) | s1
+        }
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&4u32.to_be_bytes());
+        ihdr.extend_from_slice(&4u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
+        push_chunk(&mut png, b"IHDR", &ihdr);
+
+        let mut raw = Vec::with_capacity(4 * 13);
+        for y in 0..4u8 {
+            raw.push(0); // filter: none
+            for x in 0..4u8 {
+                raw.extend_from_slice(&[80 + x * 40, 120 + y * 25, 220]);
+            }
+        }
+        let len = raw.len() as u16;
+        let mut zlib = vec![0x78, 0x01, 0x01];
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw);
+        zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+        push_chunk(&mut png, b"IDAT", &zlib);
+        push_chunk(&mut png, b"IEND", &[]);
+        std::fs::write(path, png).expect("write minimal png");
+    }
+
+    #[test]
+    fn engine_runs_all_seven_tools() {
+        let tmp = make_temp_dir("tools");
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let sample_pdf = manifest_dir.join("../mobile/tests/data/highlights-evince.pdf");
+        let sample_pdf_str = sample_pdf.to_string_lossy().into_owned();
+        let sample_docx = tmp.join("sample.docx");
+        let sample_png = tmp.join("sample.png");
+        make_minimal_docx(&sample_docx);
+        write_minimal_png(&sample_png);
+
+        let engine = EngineBridge::new();
+        let base_info = engine.open(&sample_pdf_str, None).expect("open sample pdf");
+        let base_pages = base_info.pages.len();
+        let _ = engine.close(base_info.id, true);
+
+        let base_opts = |kind, paths| worker::ToolRunOptions {
+            kind,
+            paths,
+            split_every: 1,
+            image_dpi: Some(72.0),
+            open_password: String::new(),
+            permissions_password: String::new(),
+            printing: "high".into(),
+            allow_copy: false,
+            page_spec: "all".into(),
+            rotate_deg: 90,
+            rotate_extract_mode: 0,
+        };
+
+        // 1. Merge PDFs
+        let merged = tmp.join("merged.pdf");
+        let merged_str = merged.to_string_lossy().into_owned();
+        worker::run_tool_job(
+            &engine,
+            &base_opts(
+                worker::ToolKind::MergePdfs,
+                vec![sample_pdf_str.clone(), sample_pdf_str.clone()],
+            ),
+            &merged_str,
+        )
+        .expect("merge pdfs");
+        let m_info = engine.open(&merged_str, None).expect("open merged pdf");
+        assert_eq!(m_info.pages.len(), base_pages * 2);
+        let _ = engine.close(m_info.id, true);
+
+        // 2. Split PDF
+        let split_dir = tmp.join("split");
+        std::fs::create_dir_all(&split_dir).expect("create split dir");
+        worker::run_tool_job(
+            &engine,
+            &base_opts(worker::ToolKind::SplitPdf, vec![merged_str.clone()]),
+            &split_dir.to_string_lossy(),
+        )
+        .expect("split pdf");
+        let split_count = std::fs::read_dir(&split_dir)
+            .expect("read split dir")
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("pdf"))
+            .count();
+        assert!(split_count >= 2, "expected >=2 split PDFs, got {split_count}");
+
+        // 3. Images to PDF
+        let from_img = tmp.join("from_img.pdf");
+        let from_img_str = from_img.to_string_lossy().into_owned();
+        worker::run_tool_job(
+            &engine,
+            &base_opts(
+                worker::ToolKind::ImagesToPdf,
+                vec![sample_png.to_string_lossy().into_owned()],
+            ),
+            &from_img_str,
+        )
+        .expect("images to pdf");
+        let i_info = engine.open(&from_img_str, None).expect("open image pdf");
+        assert_eq!(i_info.pages.len(), 1);
+        let _ = engine.close(i_info.id, true);
+
+        // 4. Export Office to PDF (.docx)
+        let from_docx = tmp.join("from_docx.pdf");
+        let from_docx_str = from_docx.to_string_lossy().into_owned();
+        worker::run_tool_job(
+            &engine,
+            &base_opts(
+                worker::ToolKind::OfficeToPdf,
+                vec![sample_docx.to_string_lossy().into_owned()],
+            ),
+            &from_docx_str,
+        )
+        .expect("office to pdf");
+        let d_info = engine.open(&from_docx_str, None).expect("open docx pdf");
+        assert!(!d_info.pages.is_empty());
+        let _ = engine.close(d_info.id, true);
+
+        // 5. Protect PDF
+        let protected = tmp.join("protected.pdf");
+        let protected_str = protected.to_string_lossy().into_owned();
+        let mut prot_opts = base_opts(worker::ToolKind::ProtectPdf, vec![sample_pdf_str]);
+        prot_opts.open_password = "open-pw".into();
+        prot_opts.permissions_password = "owner-pw".into();
+        prot_opts.printing = "low".into();
+        worker::run_tool_job(&engine, &prot_opts, &protected_str).expect("protect pdf");
+        assert!(engine.open(&protected_str, None).is_err(), "protected pdf must require password");
+        let p_info = engine
+            .open(&protected_str, Some("open-pw"))
+            .expect("open protected pdf with password");
+        let _ = engine.close(p_info.id, true);
+
+        // 6. Unlock PDF
+        let unlocked = tmp.join("unlocked.pdf");
+        let unlocked_str = unlocked.to_string_lossy().into_owned();
+        let mut unlock_opts = base_opts(worker::ToolKind::UnlockPdf, vec![protected_str]);
+        unlock_opts.open_password = "owner-pw".into();
+        worker::run_tool_job(&engine, &unlock_opts, &unlocked_str).expect("unlock pdf");
+        let u_info = engine.open(&unlocked_str, None).expect("open unlocked pdf without password");
+        let _ = engine.close(u_info.id, true);
+
+        // 7. Rotate / Extract PDF
+        let rotex = tmp.join("rotex.pdf");
+        let rotex_str = rotex.to_string_lossy().into_owned();
+        let mut rot_opts = base_opts(worker::ToolKind::RotateExtractPdf, vec![merged_str]);
+        rot_opts.page_spec = "1".into();
+        rot_opts.rotate_deg = 90;
+        rot_opts.rotate_extract_mode = 2; // rotate & extract
+        worker::run_tool_job(&engine, &rot_opts, &rotex_str).expect("rotate & extract pdf");
+        let r_info = engine.open(&rotex_str, None).expect("open rotated extracted pdf");
+        assert_eq!(r_info.pages.len(), 1);
+        let _ = engine.close(r_info.id, true);
+
+        // Page range parser edge cases
+        assert_eq!(engine_bridge::parse_page_range("", 5).expect("empty"), vec![1, 2, 3, 4, 5]);
+        assert_eq!(engine_bridge::parse_page_range("1, 3-4", 5).expect("range"), vec![1, 3, 4]);
+        assert!(engine_bridge::parse_page_range("0", 5).is_err());
+        assert!(engine_bridge::parse_page_range("9", 5).is_err());
+        assert!(engine_bridge::parse_page_range("4-2", 5).is_err());
+        assert!(engine_bridge::parse_page_range("abc", 5).is_err());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
