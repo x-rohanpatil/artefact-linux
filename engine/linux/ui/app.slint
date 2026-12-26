@@ -123,9 +123,11 @@ export component MainWindow inherits Window {
     in-out property <int> tool-split-every: 1;
     in-out property <int> tool-image-dpi: 0; // 0=Auto
     in-out property <string> tool-open-password: "";
-    in-out property <string> tool-perm-password: "";
-    in-out property <string> tool-printing-mode: "high";
-    in-out property <bool> tool-allow-copy: false;
+    in-out property <string> tool-confirm-password: "";
+    in-out property <string> tool-owner-password: "";
+    in-out property <bool> tool-show-password: false;
+    in-out property <bool> tool-needs-owner-pw: false;
+    in-out property <string> tool-inline-error: "";
     in-out property <string> tool-page-spec: "all";
     in-out property <int> tool-rotate-deg: 90;
     in-out property <int> tool-rotate-mode: 0; // 0=Rotate, 1=Extract, 2=Rotate+Extract
@@ -3111,11 +3113,12 @@ export component MainWindow inherits Window {
                 GlassPanel {
                     level: 2;
                     width: Math.min(540px, parent.width - 64px);
-                    height: Math.min(520px, parent.height - 80px);
+                    height: Math.min(parent.height - 80px, tool-modal-body.preferred-height);
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
 
-                    VerticalLayout {
+                    tool-modal-body := VerticalLayout {
+                        width: parent.width;
                         padding: 22px;
                         spacing: 12px;
 
@@ -3286,41 +3289,112 @@ export component MainWindow inherits Window {
                         if root.tool-modal-kind == 5: VerticalLayout {
                             spacing: 8px;
                             HorizontalLayout {
-                                spacing: 10px;
-                                Text { text: "Open password"; width: 140px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                spacing: 8px;
+                                Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
-                                    horizontal-stretch: 1; height: 32px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.tool-open-password; input-type: password; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
+                                    TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text <=> root.tool-open-password;
+                                        input-type: root.tool-show-password ? InputType.text : InputType.password;
+                                        font-size: 12.5px;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                        edited => { root.tool-inline-error = ""; }
+                                    }
                                 }
-                            }
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { text: "Permissions pw"; width: 140px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
-                                Rectangle {
-                                    horizontal-stretch: 1; height: 32px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.tool-perm-password; input-type: password; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                IconBtn {
+                                    btn-size: 30px;
+                                    icon: root.tool-show-password ? Icons.eye-off : Icons.eye;
+                                    icon-tint: Theme.ink-soft;
+                                    clicked => { root.tool-show-password = !root.tool-show-password; }
                                 }
-                            }
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Text { text: "Printing"; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
-                                DeskChip { label: "High"; selected: root.tool-printing-mode == "high"; clicked => { root.tool-printing-mode = "high"; } }
-                                DeskChip { label: "Low"; selected: root.tool-printing-mode == "low"; clicked => { root.tool-printing-mode = "low"; } }
-                                DeskChip { label: "None"; selected: root.tool-printing-mode == "none"; clicked => { root.tool-printing-mode = "none"; } }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                Text { text: "Allow copying text & images (needs permissions password)"; font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink-soft; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
-                                ToggleSwitch { checked: root.tool-allow-copy; toggled(v) => { root.tool-allow-copy = v; } }
+                                Text { text: "Confirm password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
+                                    TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text <=> root.tool-confirm-password;
+                                        input-type: root.tool-show-password ? InputType.text : InputType.password;
+                                        font-size: 12.5px;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                        edited => { root.tool-inline-error = ""; }
+                                    }
+                                }
+                                Rectangle { width: 30px; height: 30px; background: transparent; }
+                            }
+                            if root.tool-inline-error != "": Text {
+                                text: root.tool-inline-error;
+                                font-family: Theme.font-sans;
+                                font-size: 11.5px;
+                                font-weight: 500;
+                                color: Candy.tomato;
+                                wrap: word-wrap;
                             }
                         }
 
-                        if root.tool-modal-kind == 6: HorizontalLayout {
-                            spacing: 10px;
-                            Text { text: "Current password"; width: 132px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
-                            Rectangle {
-                                horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.tool-open-password; input-type: password; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                        if root.tool-modal-kind == 6: VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
+                                    TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text <=> root.tool-open-password;
+                                        input-type: root.tool-show-password ? InputType.text : InputType.password;
+                                        font-size: 12.5px;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                        edited => { root.tool-inline-error = ""; }
+                                    }
+                                }
+                                IconBtn {
+                                    btn-size: 30px;
+                                    icon: root.tool-show-password ? Icons.eye-off : Icons.eye;
+                                    icon-tint: Theme.ink-soft;
+                                    clicked => { root.tool-show-password = !root.tool-show-password; }
+                                }
+                            }
+                            if root.tool-inline-error != "": Text {
+                                text: root.tool-inline-error;
+                                font-family: Theme.font-sans;
+                                font-size: 11.5px;
+                                font-weight: 500;
+                                color: root.tool-inline-error == "This file has extra restrictions. Enter its owner password too."
+                                    ? (Theme.dark ? #FCD34D : #B45309)
+                                    : Candy.tomato;
+                                wrap: word-wrap;
+                            }
+                            if root.tool-needs-owner-pw: HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Owner password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
+                                    TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text <=> root.tool-owner-password;
+                                        input-type: root.tool-show-password ? InputType.text : InputType.password;
+                                        font-size: 12.5px;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                        edited => { root.tool-inline-error = ""; }
+                                    }
+                                }
+                                Rectangle { width: 30px; height: 30px; background: transparent; }
                             }
                         }
 
@@ -3374,8 +3448,6 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-
-                        Rectangle { vertical-stretch: 1; }
 
                         HorizontalLayout {
                             alignment: end;

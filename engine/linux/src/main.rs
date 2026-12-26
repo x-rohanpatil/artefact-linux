@@ -1006,8 +1006,8 @@ fn tool_meta(kind_id: i32) -> (&'static str, &'static str, &'static str) {
         2 => ("Split PDF", "Split a PDF into smaller files every N pages.", "split"),
         3 => ("Images to PDF", "Convert PNG, JPEG, TIFF, GIF, or BMP images into a PDF.", "images.pdf"),
         4 => ("Export Office to PDF", "Convert .docx, .xlsx, .pptx, or .rtf to PDF.", "converted.pdf"),
-        5 => ("Protect PDF", "Encrypt a PDF with an open or permissions password.", "protected.pdf"),
-        6 => ("Unlock PDF", "Remove password security from a PDF you can open.", "unlocked.pdf"),
+        5 => ("Protect PDF", "Lock a PDF with a password so only people who know it can open it.", "protected.pdf"),
+        6 => ("Unlock PDF", "Save a copy of this PDF without a password.", "unlocked.pdf"),
         7 => ("Rotate / Extract Pages", "Rotate pages or extract a page range into a new PDF.", "pages.pdf"),
         _ => ("Tool", "", "output.pdf"),
     }
@@ -3436,7 +3436,11 @@ fn handle_worker_event(
             ui.set_tool_progress_text("".into());
             ui.set_tool_progress_frac(0.0);
             ui.set_tool_open_password("".into());
-            ui.set_tool_perm_password("".into());
+            ui.set_tool_confirm_password("".into());
+            ui.set_tool_owner_password("".into());
+            ui.set_tool_show_password(false);
+            ui.set_tool_needs_owner_pw(false);
+            ui.set_tool_inline_error("".into());
             ui.set_tool_modal_open(false);
             show_toast_with_result(&ui, &mut st, message, result_path, is_dir);
         }
@@ -3449,15 +3453,16 @@ fn handle_worker_event(
             }
         }
         WorkerEvent::ToolUnlockError {
-            needs_owner_password: _,
+            needs_owner_password,
             message,
         } => {
             ui.set_tool_running(false);
             ui.set_tool_progress_text("".into());
             ui.set_tool_progress_frac(0.0);
-            if !message.is_empty() {
-                show_toast(&ui, &mut st, message, true);
+            if needs_owner_password {
+                ui.set_tool_needs_owner_pw(true);
             }
+            ui.set_tool_inline_error(message.into());
         }
         WorkerEvent::ToolCancelled => {
             ui.set_tool_running(false);
@@ -4035,9 +4040,11 @@ fn main() -> Result<(), slint::PlatformError> {
             u.set_tool_split_every(1);
             u.set_tool_image_dpi(0);
             u.set_tool_open_password("".into());
-            u.set_tool_perm_password("".into());
-            u.set_tool_printing_mode("high".into());
-            u.set_tool_allow_copy(false);
+            u.set_tool_confirm_password("".into());
+            u.set_tool_owner_password("".into());
+            u.set_tool_show_password(false);
+            u.set_tool_needs_owner_pw(false);
+            u.set_tool_inline_error("".into());
             u.set_tool_page_spec("all".into());
             u.set_tool_rotate_deg(90);
             u.set_tool_rotate_mode(0);
@@ -4132,11 +4139,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 show_toast(&u, &mut st.borrow_mut(), "Choose at least two PDFs to merge", true);
                 return;
             }
-            if matches!(kind, worker::ToolKind::ProtectPdf)
-                && u.get_tool_open_password().trim().is_empty()
-            {
-                show_toast(&u, &mut st.borrow_mut(), "Enter a password to lock this PDF", true);
-                return;
+            if matches!(kind, worker::ToolKind::ProtectPdf) {
+                let pw = u.get_tool_open_password().to_string();
+                let confirm = u.get_tool_confirm_password().to_string();
+                if pw.trim().is_empty() {
+                    u.set_tool_inline_error("Enter a password to lock this PDF.".into());
+                    return;
+                }
+                if pw != confirm {
+                    u.set_tool_inline_error("Passwords do not match.".into());
+                    return;
+                }
+                u.set_tool_inline_error("".into());
+            } else if matches!(kind, worker::ToolKind::UnlockPdf) {
+                u.set_tool_inline_error("".into());
             }
             let (_, _, suggested) = tool_meta(kind_id);
             let folder = paths
@@ -4149,7 +4165,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 split_every: u.get_tool_split_every().max(1) as u32,
                 image_dpi: (dpi_val > 0).then_some(f64::from(dpi_val)),
                 open_password: u.get_tool_open_password().to_string(),
-                owner_password: String::new(),
+                owner_password: u.get_tool_owner_password().to_string(),
                 page_spec: u.get_tool_page_spec().to_string(),
                 rotate_deg: u.get_tool_rotate_deg(),
                 rotate_extract_mode: u.get_tool_rotate_mode(),
@@ -4171,7 +4187,11 @@ fn main() -> Result<(), slint::PlatformError> {
             st.borrow_mut().tool_files.clear();
             if let Some(u) = ui_w.upgrade() {
                 u.set_tool_open_password("".into());
-                u.set_tool_perm_password("".into());
+                u.set_tool_confirm_password("".into());
+                u.set_tool_owner_password("".into());
+                u.set_tool_show_password(false);
+                u.set_tool_needs_owner_pw(false);
+                u.set_tool_inline_error("".into());
                 u.set_tool_running(false);
                 u.set_tool_progress_text("".into());
                 u.set_tool_progress_frac(0.0);

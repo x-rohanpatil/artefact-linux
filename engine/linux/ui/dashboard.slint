@@ -72,7 +72,7 @@ component ToolBentoTile inherits Rectangle {
             text: root.subtitle;
             font-family: Theme.font-sans;
             font-size: 12.5px;
-            color: root.text-color.with-alpha(0.75);
+            color: root.text-color.with-alpha(0.84);
             wrap: word-wrap;
         }
     }
@@ -617,7 +617,7 @@ export component ToolsView inherits Flickable {
                 horizontal-stretch: 1;
                 tile-height: 132px;
                 title: "Protect PDF";
-                subtitle: "Encrypt a PDF with an open or permissions password.";
+                subtitle: "Lock a PDF with a password so only people who know it can open it.";
                 icon: Icons.lock;
                 top-color: Theme.lavender-top;
                 bot-color: Theme.lavender-bot;
@@ -629,7 +629,7 @@ export component ToolsView inherits Flickable {
                 horizontal-stretch: 1;
                 tile-height: 132px;
                 title: "Unlock PDF";
-                subtitle: "Remove password security from a PDF you can open.";
+                subtitle: "Save a copy of this PDF without a password.";
                 icon: Icons.lock;
                 top-color: Theme.peach-top;
                 bot-color: Theme.peach-bot;
