@@ -9,17 +9,18 @@ A native desktop port of [Artefact](https://github.com/ArtefactApp/Artefact), th
 ## What works today
 
 - **PDF:** view, search, text selection, highlight / underline / strikethrough, page tools, outline and bookmarks.
-- **Word and rich text** (`.docx`, `.odt`, `.rtf`, `.md`, `.txt`): view and mark up text, undo/redo, save back to the original format.
+- **Word and rich text** (`.docx`, `.odt`, `.rtf`, `.md`, `.txt`): view and mark up text, undo/redo, save via WordCraft (plain `.md`/`.txt` markup round-trip fidelity is unverified).
 - **Excel and CSV** (`.xlsx`, `.ods`, `.csv`): fast grid for large files, in-cell editing with a formula bar, column resize, basic formatting, sorting, live selection stats.
-- **PowerPoint** (`.pptx`): slide strip, speaker notes, slide reordering, fullscreen presentation mode with laser pointer.
-- **Desk:** recent documents, notes, checklists and sticky notes with Markdown preview. Data is stored locally under `~/.config/artefact` and `~/.local/share/artefact`.
+- **PowerPoint** (`.pptx`): slide strip, read-only speaker notes, slide reordering, fullscreen presentation mode with laser pointer.
+- **PDF tools:** merge, split, images to PDF, export Office to PDF, protect (AES-256), unlock, and rotate / extract pages.
+- **Desk:** recent documents, notes, checklists and sticky notes. Data is stored locally under `~/.config/artefact` and `~/.local/share/artefact`.
 - **Desktop integration:** native two-finger pinch zoom on Wayland, Ctrl+scroll zoom, collapsible sidebar, F11 fullscreen reading, native file dialogs through XDG portals.
 
 Everything runs offline. Documents never leave your machine.
 
 ## Roadmap
 
-- [ ] PDF tools: merge, split, compress, create from images
+- [ ] PDF compress tool
 - [ ] Photo editor UI on top of LightCraft
 - [ ] OCR and QR tools
 - [ ] Glass effect polish and smoother animations
@@ -45,7 +46,7 @@ cargo build --release -p artefact-linux
 
 ## Changes to upstream code
 
-The core engine crates are used as they are, with one exception: the highlight colour palette in the vendored `engine/vendor/wordcraft-engine` was changed to softer pastel shades. The Android app code under `android/` is unchanged and is not used by the Linux build.
+The core engine crates are used as they are, with one exception: the highlight colour palette in the vendored `engine/vendor/wordcraft-engine` was changed to softer pastel shades. The Linux UI also defines its own pastel `HighlightPalette` in `engine/linux/ui/theme.slint` and maps Word highlights to OOXML highlight names (`yellow`, `brightGreen`, `turquoise`, `pink`, `darkYellow`, `violet`). The Android app code under `android/` is unchanged and is not used by the Linux build.
 
 ## Credits and license
 
