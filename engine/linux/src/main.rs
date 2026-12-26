@@ -37,6 +37,7 @@ struct UiContext {
     engine: Arc<EngineBridge>,
     worker: Arc<WorkerPool>,
     req_counter: Arc<AtomicU64>,
+    backdrop_req_id: Arc<AtomicU64>,
 }
 
 thread_local! {
@@ -711,7 +712,6 @@ struct AppState {
     thumbs: HashMap<String, Image>,
     open_docs: Vec<OpenDocTab>,
     active_doc_idx: Option<usize>,
-    backdrop_req_id: u64,
     active_doc: Option<DocumentInfo>,
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
@@ -2689,11 +2689,25 @@ fn handle_worker_event(
     engine: &Arc<EngineBridge>,
     worker: &Arc<WorkerPool>,
     req_counter: &Arc<AtomicU64>,
+    backdrop_req_id: &Arc<AtomicU64>,
     ev: WorkerEvent,
 ) {
     let Some(ui) = ui_weak.upgrade() else {
         return;
     };
+    if let WorkerEvent::ModalBackdropReady { image, request_id } = ev {
+        // Handle outside AppState borrow so stale/late blur results never re-enter or crash.
+        let latest = backdrop_req_id.load(Ordering::Acquire);
+        let valid_buf = (image.width as usize)
+            .checked_mul(image.height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .is_some_and(|need| need > 0 && image.rgba.len() >= need);
+        if request_id == latest && ui.get_any_modal_open() && !ui.get_clean_appearance() && valid_buf {
+            ui.set_modal_backdrop_image(to_slint_image(image));
+            ui.set_modal_backdrop_ready(true);
+        }
+        return;
+    }
     let mut st = state.borrow_mut();
 
     match ev {
@@ -3119,12 +3133,7 @@ fn handle_worker_event(
                 password: None,
             });
         }
-        WorkerEvent::ModalBackdropReady { image, request_id } => {
-            if request_id == st.backdrop_req_id && !ui.get_clean_appearance() {
-                ui.set_modal_backdrop_image(to_slint_image(image));
-                ui.set_modal_backdrop_ready(true);
-            }
-        }
+        WorkerEvent::ModalBackdropReady { .. } => {}
         WorkerEvent::SignatureAdded => {
             show_toast(&ui, &mut st, "Signature placed", false);
             if let Some(d) = st.active_doc.as_ref() {
@@ -3160,6 +3169,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let library = paths.load_library();
     let engine = Arc::new(EngineBridge::new());
     let req_counter = Arc::new(AtomicU64::new(0));
+    let backdrop_req_id = Arc::new(AtomicU64::new(0));
 
     let ui = MainWindow::new()?;
     let ui_weak = ui.as_weak();
@@ -3196,7 +3206,6 @@ fn main() -> Result<(), slint::PlatformError> {
         thumbs: HashMap::new(),
         open_docs: Vec::new(),
         active_doc_idx: None,
-        backdrop_req_id: 0,
         active_doc: None,
         active_doc_path: None,
         pending_password_path: None,
@@ -3305,6 +3314,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         &ctx.engine,
                         &ctx.worker,
                         &ctx.req_counter,
+                        &ctx.backdrop_req_id,
                         ev,
                     );
                 }
@@ -3318,6 +3328,7 @@ fn main() -> Result<(), slint::PlatformError> {
             engine: engine.clone(),
             worker: worker.clone(),
             req_counter: req_counter.clone(),
+            backdrop_req_id: backdrop_req_id.clone(),
         });
     });
 
@@ -8244,19 +8255,17 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     {
-        let st = state.clone();
+        let bri = backdrop_req_id.clone();
         let w = worker.clone();
         let ui_w = ui_weak.clone();
         ui.on_modal_backdrop_requested(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            let req_id = {
-                let mut s = st.borrow_mut();
-                s.backdrop_req_id = s.backdrop_req_id.wrapping_add(1);
-                s.backdrop_req_id
-            };
-            if u.get_clean_appearance() {
-                u.set_modal_backdrop_ready(false);
-                u.set_modal_backdrop_image(Image::default());
+            // Use an AtomicU64 outside AppState so synchronous `changed any-modal-open`
+            // callbacks never re-enter or collide with an active RefCell borrow.
+            let req_id = bri.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+            u.set_modal_backdrop_ready(false);
+            u.set_modal_backdrop_image(Image::default());
+            if u.get_clean_appearance() || !u.get_any_modal_open() {
                 return;
             }
             u.set_modal_overlay_suppressed(true);
@@ -8264,12 +8273,19 @@ fn main() -> Result<(), slint::PlatformError> {
             u.set_modal_overlay_suppressed(false);
             match snap {
                 Ok(buf) => {
-                    let image = artefact::RenderedImage {
-                        width: buf.width(),
-                        height: buf.height(),
-                        rgba: buf.as_bytes().to_vec(),
-                    };
-                    w.send(WorkerJob::BlurBackdrop { image, request_id: req_id });
+                    let bytes = buf.as_bytes();
+                    let valid = (buf.width() as usize)
+                        .checked_mul(buf.height() as usize)
+                        .and_then(|px| px.checked_mul(4))
+                        .is_some_and(|need| need > 0 && bytes.len() >= need);
+                    if valid {
+                        let image = artefact::RenderedImage {
+                            width: buf.width(),
+                            height: buf.height(),
+                            rgba: bytes.to_vec(),
+                        };
+                        w.send(WorkerJob::BlurBackdrop { image, request_id: req_id });
+                    }
                 }
                 Err(e) => {
                     log::warn!("take_snapshot unavailable for modal backdrop: {e}");
@@ -8279,10 +8295,10 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        let st = state.clone();
+        let bri = backdrop_req_id.clone();
         let ui_w = ui_weak.clone();
         ui.on_modal_backdrop_clear(move || {
-            st.borrow_mut().backdrop_req_id = st.borrow().backdrop_req_id.wrapping_add(1);
+            bri.fetch_add(1, Ordering::AcqRel);
             if let Some(u) = ui_w.upgrade() {
                 u.set_modal_backdrop_ready(false);
                 u.set_modal_backdrop_image(Image::default());

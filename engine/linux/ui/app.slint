@@ -233,7 +233,7 @@ export component MainWindow inherits Window {
     in-out property <bool> modal-backdrop-ready: false;
     in-out property <image> modal-backdrop-image;
     in-out property <bool> modal-overlay-suppressed: false;
-    property <bool> any-modal-open: root.shortcuts-modal-open
+    out property <bool> any-modal-open: root.shortcuts-modal-open
         || root.page-manager-open
         || root.split-modal-open
         || root.signature-modal-open

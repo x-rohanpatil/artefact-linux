@@ -851,7 +851,16 @@ fn blur_rgba_downsampled(src: &RenderedImage, factor: usize, radius: usize) -> R
     let sh = src.height as usize;
     let dw = (sw / f).max(1);
     let dh = (sh / f).max(1);
-    if sw == 0 || sh == 0 || src.rgba.len() < sw * sh * 4 {
+    let expected = sw.checked_mul(sh).and_then(|px| px.checked_mul(4));
+    let out_len = dw.checked_mul(dh).and_then(|px| px.checked_mul(4));
+    let (Some(expected), Some(out_len)) = (expected, out_len) else {
+        return RenderedImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 0],
+        };
+    };
+    if sw == 0 || sh == 0 || src.rgba.len() < expected {
         return RenderedImage {
             width: 1,
             height: 1,
@@ -859,7 +868,7 @@ fn blur_rgba_downsampled(src: &RenderedImage, factor: usize, radius: usize) -> R
         };
     }
 
-    let mut cur = vec![0u8; dw * dh * 4];
+    let mut cur = vec![0u8; out_len];
     for y in 0..dh {
         let sy = (y * f).min(sh - 1);
         for x in 0..dw {
@@ -870,7 +879,7 @@ fn blur_rgba_downsampled(src: &RenderedImage, factor: usize, radius: usize) -> R
         }
     }
 
-    let mut tmp = vec![0u8; dw * dh * 4];
+    let mut tmp = vec![0u8; out_len];
     let r = radius.max(1).min(dw.max(dh));
     for _ in 0..3 {
         // Horizontal pass
