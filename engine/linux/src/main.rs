@@ -714,6 +714,8 @@ struct AppState {
     open_docs: Vec<OpenDocTab>,
     active_doc_idx: Option<usize>,
     pending_close_doc_idx: Option<usize>,
+    tool_files: Vec<String>,
+    toast_result_path: Option<(String, bool)>,
     active_doc: Option<DocumentInfo>,
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
@@ -963,6 +965,8 @@ fn detect_system_dark() -> bool {
 }
 
 fn show_toast(ui: &MainWindow, state: &mut AppState, text: impl Into<String>, error: bool) {
+    state.toast_result_path = None;
+    ui.set_toast_has_result(false);
     ui.set_toast_text(text.into().into());
     ui.set_toast_error(error);
     ui.set_toast_visible(true);
@@ -970,8 +974,48 @@ fn show_toast(ui: &MainWindow, state: &mut AppState, text: impl Into<String>, er
     state.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(2400), move || {
         if let Some(w) = weak.upgrade() {
             w.set_toast_visible(false);
+            w.set_toast_has_result(false);
         }
     });
+}
+
+fn show_toast_with_result(
+    ui: &MainWindow,
+    state: &mut AppState,
+    text: impl Into<String>,
+    result_path: String,
+    is_dir: bool,
+) {
+    state.toast_result_path = Some((result_path, is_dir));
+    ui.set_toast_text(text.into().into());
+    ui.set_toast_error(false);
+    ui.set_toast_has_result(true);
+    ui.set_toast_visible(true);
+    let weak = ui.as_weak();
+    state.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(6000), move || {
+        if let Some(w) = weak.upgrade() {
+            w.set_toast_visible(false);
+            w.set_toast_has_result(false);
+        }
+    });
+}
+
+fn tool_meta(kind_id: i32) -> (&'static str, &'static str, &'static str) {
+    match kind_id {
+        1 => ("Merge PDFs", "Combine two or more PDFs into one document.", "merged.pdf"),
+        2 => ("Split PDF", "Split a PDF into smaller files every N pages.", "split"),
+        3 => ("Images to PDF", "Convert PNG, JPEG, TIFF, GIF, or BMP images into a PDF.", "images.pdf"),
+        4 => ("Export Office to PDF", "Convert .docx, .xlsx, .pptx, or .rtf to PDF.", "converted.pdf"),
+        5 => ("Protect PDF", "Encrypt a PDF with an open or permissions password.", "protected.pdf"),
+        6 => ("Unlock PDF", "Remove password security from a PDF you can open.", "unlocked.pdf"),
+        7 => ("Rotate / Extract Pages", "Rotate pages or extract a page range into a new PDF.", "pages.pdf"),
+        _ => ("Tool", "", "output.pdf"),
+    }
+}
+
+fn sync_tool_files(ui: &MainWindow, state: &AppState) {
+    let rows: Vec<slint::SharedString> = state.tool_files.iter().map(|s| s.clone().into()).collect();
+    ui.set_tool_files(ModelRc::new(VecModel::from(rows)));
 }
 
 fn sync_workspaces(ui: &MainWindow, state: &AppState) {
@@ -3357,11 +3401,58 @@ fn handle_worker_event(
                 Err(e) => show_toast(&ui, &mut st, format!("Import failed: {e}"), true),
             }
         }
-        WorkerEvent::ToolFilesPicked { .. }
-        | WorkerEvent::ToolProgress { .. }
-        | WorkerEvent::ToolFinished { .. }
-        | WorkerEvent::ToolFailed { .. }
-        | WorkerEvent::ToolCancelled => {}
+        WorkerEvent::ToolFilesPicked {
+            kind: _,
+            append,
+            paths,
+        } => {
+            if append {
+                for p in paths {
+                    if !st.tool_files.contains(&p) {
+                        st.tool_files.push(p);
+                    }
+                }
+            } else {
+                st.tool_files = paths;
+            }
+            sync_tool_files(&ui, &st);
+        }
+        WorkerEvent::ToolProgress {
+            kind: _,
+            message,
+            fraction,
+        } => {
+            ui.set_tool_running(true);
+            ui.set_tool_progress_text(message.into());
+            ui.set_tool_progress_frac(fraction);
+        }
+        WorkerEvent::ToolFinished {
+            kind: _,
+            message,
+            result_path,
+            is_dir,
+        } => {
+            ui.set_tool_running(false);
+            ui.set_tool_progress_text("".into());
+            ui.set_tool_progress_frac(0.0);
+            ui.set_tool_open_password("".into());
+            ui.set_tool_perm_password("".into());
+            ui.set_tool_modal_open(false);
+            show_toast_with_result(&ui, &mut st, message, result_path, is_dir);
+        }
+        WorkerEvent::ToolFailed { kind: _, error } => {
+            ui.set_tool_running(false);
+            ui.set_tool_progress_text("".into());
+            ui.set_tool_progress_frac(0.0);
+            if !error.is_empty() {
+                show_toast(&ui, &mut st, format!("Tool failed: {error}"), true);
+            }
+        }
+        WorkerEvent::ToolCancelled => {
+            ui.set_tool_running(false);
+            ui.set_tool_progress_text("".into());
+            ui.set_tool_progress_frac(0.0);
+        }
         WorkerEvent::Error { message } => {
             show_toast(&ui, &mut st, message, true);
         }
@@ -3408,6 +3499,8 @@ fn main() -> Result<(), slint::PlatformError> {
         open_docs: Vec::new(),
         active_doc_idx: None,
         pending_close_doc_idx: None,
+        tool_files: Vec::new(),
+        toast_result_path: None,
         active_doc: None,
         active_doc_path: None,
         pending_password_path: None,
@@ -3910,6 +4003,198 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_settings(&s.settings);
         });
     }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_tool_launch(move |kind_id| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let Some(_kind) = worker::ToolKind::from_id(kind_id) else {
+                return;
+            };
+            let (title, subtitle, _) = tool_meta(kind_id);
+            {
+                let mut s = st.borrow_mut();
+                s.tool_files.clear();
+                sync_tool_files(&u, &s);
+            }
+            u.set_tool_modal_kind(kind_id);
+            u.set_tool_modal_title(title.into());
+            u.set_tool_modal_subtitle(subtitle.into());
+            u.set_tool_split_every(1);
+            u.set_tool_image_dpi(0);
+            u.set_tool_open_password("".into());
+            u.set_tool_perm_password("".into());
+            u.set_tool_printing_mode("high".into());
+            u.set_tool_allow_copy(false);
+            u.set_tool_page_spec("all".into());
+            u.set_tool_rotate_deg(90);
+            u.set_tool_rotate_mode(0);
+            u.set_tool_running(false);
+            u.set_tool_progress_text("".into());
+            u.set_tool_progress_frac(0.0);
+            u.set_tool_modal_open(true);
+            let folder = st
+                .borrow()
+                .active_doc_path
+                .as_ref()
+                .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
+            w.send(WorkerJob::ToolPickFiles {
+                kind: _kind,
+                append: false,
+                current_folder: folder,
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_tool_pick_files(move |append| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let Some(kind) = worker::ToolKind::from_id(u.get_tool_modal_kind()) else {
+                return;
+            };
+            let folder = st
+                .borrow()
+                .active_doc_path
+                .as_ref()
+                .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
+            w.send(WorkerJob::ToolPickFiles {
+                kind,
+                append,
+                current_folder: folder,
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_tool_remove_file(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let i = idx.max(0) as usize;
+            if i < s.tool_files.len() {
+                s.tool_files.remove(i);
+                sync_tool_files(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_tool_move_file(move |idx, delta| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let len = s.tool_files.len();
+            let i = idx.max(0) as usize;
+            if i >= len || len < 2 {
+                return;
+            }
+            let target = if delta < 0 {
+                if i == 0 { return; }
+                i - 1
+            } else {
+                if i + 1 >= len { return; }
+                i + 1
+            };
+            s.tool_files.swap(i, target);
+            sync_tool_files(&u, &s);
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_tool_run(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let kind_id = u.get_tool_modal_kind();
+            let Some(kind) = worker::ToolKind::from_id(kind_id) else {
+                return;
+            };
+            let paths = st.borrow().tool_files.clone();
+            if paths.is_empty() {
+                show_toast(&u, &mut st.borrow_mut(), "Choose at least one input file", true);
+                return;
+            }
+            if matches!(kind, worker::ToolKind::MergePdfs) && paths.len() < 2 {
+                show_toast(&u, &mut st.borrow_mut(), "Choose at least two PDFs to merge", true);
+                return;
+            }
+            if matches!(kind, worker::ToolKind::ProtectPdf)
+                && u.get_tool_open_password().trim().is_empty()
+                && u.get_tool_perm_password().trim().is_empty()
+            {
+                show_toast(&u, &mut st.borrow_mut(), "Enter an open or permissions password", true);
+                return;
+            }
+            let (_, _, suggested) = tool_meta(kind_id);
+            let folder = paths
+                .first()
+                .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
+            let dpi_val = u.get_tool_image_dpi();
+            let opts = worker::ToolRunOptions {
+                kind,
+                paths,
+                split_every: u.get_tool_split_every().max(1) as u32,
+                image_dpi: (dpi_val > 0).then_some(f64::from(dpi_val)),
+                open_password: u.get_tool_open_password().to_string(),
+                permissions_password: u.get_tool_perm_password().to_string(),
+                printing: u.get_tool_printing_mode().to_string(),
+                allow_copy: u.get_tool_allow_copy(),
+                page_spec: u.get_tool_page_spec().to_string(),
+                rotate_deg: u.get_tool_rotate_deg(),
+                rotate_extract_mode: u.get_tool_rotate_mode(),
+            };
+            u.set_tool_running(true);
+            u.set_tool_progress_text("Waiting for destination…".into());
+            u.set_tool_progress_frac(0.12);
+            w.send(WorkerJob::ToolRunWithSaveDialog {
+                opts,
+                suggested_name: suggested.into(),
+                current_folder: folder,
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_tool_close(move || {
+            st.borrow_mut().tool_files.clear();
+            if let Some(u) = ui_w.upgrade() {
+                u.set_tool_open_password("".into());
+                u.set_tool_perm_password("".into());
+                u.set_tool_running(false);
+                u.set_tool_progress_text("".into());
+                u.set_tool_progress_frac(0.0);
+                u.set_tool_modal_open(false);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_toast_open_result(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let target = {
+                let mut s = st.borrow_mut();
+                u.set_toast_visible(false);
+                u.set_toast_has_result(false);
+                s.toast_result_path.take()
+            };
+            let Some((path, is_dir)) = target else { return };
+            if is_dir {
+                let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+            } else {
+                w.send(WorkerJob::OpenFile {
+                    path,
+                    password: None,
+                });
+            }
+        });
+    }
+
     {
         let st = state.clone();
         ui.on_zoom_default_changed(move |z| {
@@ -8833,6 +9118,8 @@ mod tests {
             open_docs: Vec::new(),
             active_doc_idx: None,
             pending_close_doc_idx: None,
+            tool_files: Vec::new(),
+            toast_result_path: None,
             active_doc: None,
             active_doc_path: None,
             pending_password_path: None,

@@ -36,9 +36,10 @@ component ToolBentoTile inherits Rectangle {
     in property <color> bot-color;
     in property <color> text-color;
     in property <color> accent;
+    in property <length> tile-height: 136px;
     callback clicked();
 
-    height: 126px;
+    height: tile-height;
     border-radius: Theme.radius-card;
     background: @linear-gradient(180deg, top-color 0%, bot-color 100%);
     border-width: 1px;
@@ -534,12 +535,7 @@ export component DashboardView inherits Flickable {
 
 export component ToolsView inherits Flickable {
     in property <int> tool-count: 0;
-    callback open-file-dialog();
-    callback new-note();
-    callback new-checklist();
-    callback pin-workspace();
-    callback open-viewer();
-    callback back-desk();
+    callback launch-tool(int); // 1=Merge, 2=Split, 3=Images, 4=Office->PDF, 5=Protect, 6=Unlock, 7=Rotate/Extract
 
     content-height: content.preferred-height + 40px;
 
@@ -553,109 +549,105 @@ export component ToolsView inherits Flickable {
 
         PageHeader {
             title: "Tools";
-            subtitle: "Edit, annotate, organize, and manage your PDFs, Office files, notes, and checklists.";
+            subtitle: "Pick files, choose options, and run fast local PDF & Office tools.";
         }
 
-        // Row 1
+        // Row 1 (mixed size: wide Merge + Split)
         HorizontalLayout {
             spacing: 14px;
             ToolBentoTile {
-                horizontal-stretch: 1;
-                title: "Edit PDF";
-                subtitle: "Rotate, duplicate, reorder, and delete pages, or edit document content.";
-                icon: Icons.edit;
-                top-color: Theme.blush-top;
-                bot-color: Theme.blush-bot;
-                text-color: Theme.blush-ink;
-                accent: Candy.bubblegum;
-                clicked => { root.open-file-dialog(); }
-            }
-            ToolBentoTile {
-                horizontal-stretch: 1;
-                title: "Annotate";
-                subtitle: "Add sticky comments, highlight search hits, and export notes to Markdown.";
-                icon: Icons.highlighter;
-                top-color: Theme.butter-top;
-                bot-color: Theme.butter-bot;
-                text-color: Theme.butter-ink;
-                accent: Candy.tangerine;
-                clicked => { root.open-file-dialog(); }
-            }
-            ToolBentoTile {
-                horizontal-stretch: 1;
-                title: "Office Suite";
-                subtitle: "Open, view, and edit Word, Excel, and PowerPoint files.";
-                icon: Icons.table;
+                horizontal-stretch: 2;
+                tile-height: 144px;
+                title: "Merge PDFs";
+                subtitle: "Combine two or more PDF files in your chosen order into a single document.";
+                icon: Icons.merge;
                 top-color: Theme.sky-top;
                 bot-color: Theme.sky-bot;
                 text-color: Theme.sky-ink;
                 accent: Candy.sky;
-                clicked => { root.open-file-dialog(); }
+                clicked => { root.launch-tool(1); }
+            }
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                tile-height: 144px;
+                title: "Split PDF";
+                subtitle: "Break a PDF into separate files every N pages.";
+                icon: Icons.split;
+                top-color: Theme.blush-top;
+                bot-color: Theme.blush-bot;
+                text-color: Theme.blush-ink;
+                accent: Candy.bubblegum;
+                clicked => { root.launch-tool(2); }
             }
         }
 
-        // Row 2
+        // Row 2 (mixed size: Images + wide Office to PDF)
         HorizontalLayout {
             spacing: 14px;
             ToolBentoTile {
                 horizontal-stretch: 1;
-                title: "Protect & Unlock";
-                subtitle: "Unlock password-protected PDFs and inspect document permissions.";
+                tile-height: 144px;
+                title: "Images to PDF";
+                subtitle: "Turn PNG, JPEG, TIFF, GIF, or BMP pictures into PDF pages.";
+                icon: Icons.grid;
+                top-color: Theme.butter-top;
+                bot-color: Theme.butter-bot;
+                text-color: Theme.butter-ink;
+                accent: Candy.tangerine;
+                clicked => { root.launch-tool(3); }
+            }
+            ToolBentoTile {
+                horizontal-stretch: 2;
+                tile-height: 144px;
+                title: "Export Office to PDF";
+                subtitle: "Convert Word (.docx), Excel (.xlsx), PowerPoint (.pptx), or RTF files to PDF.";
+                icon: Icons.download;
+                top-color: Theme.sage-top;
+                bot-color: Theme.sage-bot;
+                text-color: Theme.sage-ink;
+                accent: Candy.sheet-green;
+                clicked => { root.launch-tool(4); }
+            }
+        }
+
+        // Row 3 (balanced trio)
+        HorizontalLayout {
+            spacing: 14px;
+            ToolBentoTile {
+                horizontal-stretch: 1;
+                tile-height: 132px;
+                title: "Protect PDF";
+                subtitle: "Encrypt a PDF with an open or permissions password.";
                 icon: Icons.lock;
                 top-color: Theme.lavender-top;
                 bot-color: Theme.lavender-bot;
                 text-color: Theme.lavender-ink;
                 accent: Candy.grape;
-                clicked => { root.open-file-dialog(); }
+                clicked => { root.launch-tool(5); }
             }
             ToolBentoTile {
                 horizontal-stretch: 1;
-                title: "Desk Notes";
-                subtitle: "Write clean, distraction-free notes and save them locally.";
-                icon: Icons.notebook;
-                top-color: Theme.sage-top;
-                bot-color: Theme.sage-bot;
-                text-color: Theme.sage-ink;
-                accent: Candy.mint;
-                clicked => { root.new-note(); }
-            }
-            ToolBentoTile {
-                horizontal-stretch: 1;
-                title: "Pin Workspace";
-                subtitle: "Keep your favorite project folders one click away in the sidebar.";
-                icon: Icons.folder-plus;
+                tile-height: 132px;
+                title: "Unlock PDF";
+                subtitle: "Remove password security from a PDF you can open.";
+                icon: Icons.lock;
                 top-color: Theme.peach-top;
                 bot-color: Theme.peach-bot;
                 text-color: Theme.peach-ink;
-                accent: Candy.tangerine;
-                clicked => { root.pin-workspace(); }
+                accent: Candy.slide-orange;
+                clicked => { root.launch-tool(6); }
             }
-        }
-
-        // Row 3
-        HorizontalLayout {
-            spacing: 14px;
             ToolBentoTile {
                 horizontal-stretch: 1;
-                title: "Export";
-                subtitle: "Export Office files to PDF, or extract PDF text and highlights.";
-                icon: Icons.download;
+                tile-height: 132px;
+                title: "Rotate / Extract";
+                subtitle: "Rotate pages or save a page range as a new PDF.";
+                icon: Icons.rotate-cw;
                 top-color: Theme.orchid-top;
                 bot-color: Theme.orchid-bot;
                 text-color: Theme.orchid-ink;
                 accent: Candy.bubblegum;
-                clicked => { root.open-file-dialog(); }
-            }
-            ToolBentoTile {
-                horizontal-stretch: 1;
-                title: "Checklists";
-                subtitle: "Track tasks, mark items complete, and archive finished lists.";
-                icon: Icons.checklist;
-                top-color: Theme.sage-top;
-                bot-color: Theme.sage-bot;
-                text-color: Theme.sage-ink;
-                accent: Candy.lime;
-                clicked => { root.new-checklist(); }
+                clicked => { root.launch-tool(7); }
             }
         }
     }
