@@ -9469,6 +9469,12 @@ mod tests {
                 u.set_tool_modal_kind(kind_id);
                 u.set_tool_modal_title(title.into());
                 u.set_tool_modal_subtitle(subtitle.into());
+                u.set_tool_open_password("".into());
+                u.set_tool_confirm_password("".into());
+                u.set_tool_owner_password("".into());
+                u.set_tool_show_password(false);
+                u.set_tool_needs_owner_pw(false);
+                u.set_tool_inline_error("".into());
                 u.set_tool_running(false);
                 u.set_tool_progress_text("".into());
                 u.set_tool_progress_frac(0.0);
@@ -9481,6 +9487,12 @@ mod tests {
             ui.on_tool_close(move || {
                 st.borrow_mut().tool_files.clear();
                 if let Some(u) = ui_w.upgrade() {
+                    u.set_tool_open_password("".into());
+                    u.set_tool_confirm_password("".into());
+                    u.set_tool_owner_password("".into());
+                    u.set_tool_show_password(false);
+                    u.set_tool_needs_owner_pw(false);
+                    u.set_tool_inline_error("".into());
                     u.set_tool_running(false);
                     u.set_tool_modal_open(false);
                 }
@@ -9590,6 +9602,64 @@ mod tests {
             assert!(!ui.get_tool_modal_open());
             assert!(!ui.get_any_modal_open());
         }
+
+        // Verify Protect/Unlock subtitles, show/hide toggle, and inline-only errors (no toasts)
+        assert_eq!(
+            tool_meta(5).1,
+            "Lock a PDF with a password so only people who know it can open it."
+        );
+        assert_eq!(tool_meta(6).1, "Save a copy of this PDF without a password.");
+        ui.set_toast_visible(false);
+        ui.set_toast_has_result(false);
+        ui.invoke_tool_launch(6);
+        assert!(ui.get_tool_modal_open());
+        assert!(!ui.get_tool_needs_owner_pw());
+        assert!(ui.get_tool_inline_error().is_empty());
+        ui.set_tool_show_password(true);
+        assert!(ui.get_tool_show_password());
+        ui.set_tool_show_password(false);
+        handle_worker_event(
+            &ui_weak,
+            &state,
+            &engine,
+            &worker,
+            &req_counter,
+            &backdrop_req_id,
+            WorkerEvent::ToolUnlockError {
+                needs_owner_password: false,
+                message: "Incorrect password. Please try again.".into(),
+            },
+        );
+        assert!(ui.get_tool_modal_open());
+        assert!(!ui.get_tool_needs_owner_pw());
+        assert!(!ui.get_toast_visible(), "wrong password must stay inline with no toast");
+        assert_eq!(ui.get_tool_inline_error(), "Incorrect password. Please try again.");
+        handle_worker_event(
+            &ui_weak,
+            &state,
+            &engine,
+            &worker,
+            &req_counter,
+            &backdrop_req_id,
+            WorkerEvent::ToolUnlockError {
+                needs_owner_password: true,
+                message: "This file has extra restrictions. Enter its owner password too.".into(),
+            },
+        );
+        assert!(ui.get_tool_modal_open());
+        assert!(ui.get_tool_needs_owner_pw());
+        assert!(!ui.get_toast_visible(), "owner password prompt must stay inline with no toast");
+        assert_eq!(
+            ui.get_tool_inline_error(),
+            "This file has extra restrictions. Enter its owner password too."
+        );
+        ui.invoke_tool_close();
+        assert!(!ui.get_tool_modal_open());
+        assert!(!ui.get_tool_needs_owner_pw());
+        assert!(ui.get_tool_inline_error().is_empty());
+        assert!(ui.get_tool_confirm_password().is_empty());
+        assert!(ui.get_tool_owner_password().is_empty());
+        assert!(!ui.get_tool_show_password());
 
         // Open and close every modal and invoke inner callbacks (including re-entrant borrows)
         ui.set_shortcuts_modal_open(true);
@@ -10007,10 +10077,18 @@ mod tests {
         // 5. Protect PDF (single open password, AES-256)
         let protected = tmp.join("protected.pdf");
         let protected_str = protected.to_string_lossy().into_owned();
-        let mut prot_opts = base_opts(worker::ToolKind::ProtectPdf, vec![sample_pdf_str]);
+        let mut prot_opts = base_opts(worker::ToolKind::ProtectPdf, vec![sample_pdf_str.clone()]);
         prot_opts.open_password = "open-pw".into();
         worker::run_tool_job(&engine, &prot_opts, &protected_str).expect("protect pdf");
         assert!(engine.open(&protected_str, None).is_err(), "protected pdf must require password");
+        assert_eq!(
+            engine.probe_unlock(&protected_str, Some("wrong-pw"), None),
+            Err(engine_bridge::UnlockError::WrongPassword)
+        );
+        assert_eq!(
+            engine.probe_unlock(&protected_str, Some("open-pw"), None),
+            Ok(())
+        );
         let p_info = engine
             .open(&protected_str, Some("open-pw"))
             .expect("open protected pdf with password");
@@ -10024,6 +10102,55 @@ mod tests {
         worker::run_tool_job(&engine, &unlock_opts, &unlocked_str).expect("unlock pdf");
         let u_info = engine.open(&unlocked_str, None).expect("open unlocked pdf without password");
         let _ = engine.close(u_info.id, true);
+
+        // 6b. Unlock PDF with separate owner password and restrictions
+        let owner_protected = tmp.join("owner_protected.pdf");
+        let owner_protected_str = owner_protected.to_string_lossy().into_owned();
+        let o_info = engine.open(&sample_pdf_str, None).expect("open sample pdf for owner test");
+        engine
+            .execute(
+                "doc_protect",
+                serde_json::json!({
+                    "doc": o_info.id,
+                    "open_password": "user-pw",
+                    "permissions_password": "owner-pw",
+                    "copy": false,
+                    "compatibility": "aes-256",
+                }),
+            )
+            .expect("protect pdf with owner password");
+        engine
+            .save_pdf(o_info.id, Some(&owner_protected_str))
+            .expect("save owner-protected pdf");
+        let _ = engine.close(o_info.id, true);
+        assert_eq!(
+            engine.probe_unlock(&owner_protected_str, Some("wrong-pw"), None),
+            Err(engine_bridge::UnlockError::WrongPassword)
+        );
+        assert_eq!(
+            engine.probe_unlock(&owner_protected_str, Some("user-pw"), None),
+            Err(engine_bridge::UnlockError::NeedsOwnerPassword)
+        );
+        assert_eq!(
+            engine.probe_unlock(&owner_protected_str, Some("user-pw"), Some("bad-owner")),
+            Err(engine_bridge::UnlockError::WrongOwnerPassword)
+        );
+        assert_eq!(
+            engine.probe_unlock(&owner_protected_str, Some("user-pw"), Some("owner-pw")),
+            Ok(())
+        );
+        let owner_unlocked = tmp.join("owner_unlocked.pdf");
+        let owner_unlocked_str = owner_unlocked.to_string_lossy().into_owned();
+        let mut owner_unlock_opts =
+            base_opts(worker::ToolKind::UnlockPdf, vec![owner_protected_str]);
+        owner_unlock_opts.open_password = "user-pw".into();
+        owner_unlock_opts.owner_password = "owner-pw".into();
+        worker::run_tool_job(&engine, &owner_unlock_opts, &owner_unlocked_str)
+            .expect("unlock owner-protected pdf");
+        let ou_info = engine
+            .open(&owner_unlocked_str, None)
+            .expect("open owner-unlocked pdf without password");
+        let _ = engine.close(ou_info.id, true);
 
         // 7. Rotate / Extract PDF
         let rotex = tmp.join("rotex.pdf");
