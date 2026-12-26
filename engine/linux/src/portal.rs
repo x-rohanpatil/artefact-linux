@@ -354,6 +354,7 @@ pub fn save_file_dialog(
                     "pdf" => "PDF Document (*.pdf)",
                     "docx" => "Word Document (*.docx)",
                     "xlsx" => "Spreadsheet (*.xlsx)",
+                    "json" => "Settings Backup (*.json)",
                     _ => "Document",
                 };
                 req = req
@@ -373,5 +374,26 @@ pub fn save_file_dialog(
         let uri = response.uris().first()?;
         let raw_path = file_uri_to_path(uri)?;
         Some(ensure_extension(raw_path, extension))
+    })
+}
+
+/// Open a native file picker for importing a JSON settings backup.
+pub fn open_json_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            OpenFileRequest::default()
+                .title("Import Settings Backup")
+                .accept_label("Import")
+                .filter(FileFilter::new("Settings Backup (*.json)").glob("*.json"))
+                .filter(FileFilter::new("All Files").glob("*"))
+        };
+        let builder = match default_save_folder(current_folder.as_deref()) {
+            Some(folder) => make_req().current_folder(folder).unwrap_or_else(|_| make_req()),
+            None => make_req(),
+        };
+        let req = builder.send().await.ok()?;
+        let response = req.response().ok()?;
+        let uri = response.uris().first()?;
+        file_uri_to_path(uri)
     })
 }

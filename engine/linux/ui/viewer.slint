@@ -5,7 +5,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { CandyPill, IconBtn, KindBadge, DeskChip } from "components.slint";
+import { CandyPill, IconBtn, KindBadge, DeskChip, SwatchDot } from "components.slint";
 import { OpenDocTabRow } from "sidebar.slint";
 
 export struct HighlightRect {
@@ -255,34 +255,7 @@ component ToolbarDropBtn inherits Rectangle {
     }
 }
 
-component SwatchDot inherits Rectangle {
-    in property <color> swatch-color;
-    in property <bool> selected: false;
-    callback clicked();
 
-    width: 22px;
-    height: 22px;
-    border-radius: 11px;
-    background: transparent;
-    border-width: selected ? 2px : 1px;
-    border-color: selected ? Theme.ink : (st.has-hover ? Theme.ink-soft : transparent);
-
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: 15px;
-        height: 15px;
-        border-radius: 7.5px;
-        background: root.swatch-color;
-        border-width: 1px;
-        border-color: #00000024;
-    }
-
-    st := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
 
 export component ViewerView inherits VerticalLayout {
     // Open document tabs
@@ -922,7 +895,7 @@ export component ViewerView inherits VerticalLayout {
                                         padding: 8px;
                                         spacing: 5px;
                                         alignment: center;
-                                        property <float> pulse: Theme.clean ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                                        property <float> pulse: (Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
                                         Rectangle { width: 42%; height: 4px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.35); opacity: parent.pulse; }
                                         Rectangle { width: 82%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }
                                         Rectangle { width: 68%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }

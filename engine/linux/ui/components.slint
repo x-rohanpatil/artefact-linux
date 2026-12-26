@@ -32,8 +32,10 @@ export component GlassPanel inherits Rectangle {
     in property <int> level: 0; // 0=surface, 1=raised, 2=overlay
     in property <bool> over-document: false;
 
-    private property <float> img-w: Theme.dark ? 740.0 : 1024.0;
-    private property <float> img-h: Theme.dark ? 1233.0 : 1536.0;
+    private property <bool> glass-off: Theme.clean || Theme.glass-intensity <= 0;
+    private property <bool> glass-light: !glass-off && Theme.glass-intensity == 1;
+    private property <float> img-w: 1280.0;
+    private property <float> img-h: 960.0;
     private property <float> ww: Math.max(1.0, Theme.win-w / 1px);
     private property <float> wh: Math.max(1.0, Theme.win-h / 1px);
     private property <float> cov-scale: Math.max(ww / img-w, wh / img-h);
@@ -46,13 +48,13 @@ export component GlassPanel inherits Rectangle {
 
     border-radius: corner;
     background: transparent;
-    drop-shadow-blur: (Theme.clean || over-document) ? 0px : (level == 2 ? 32px : (level == 1 ? 18px : 10px));
-    drop-shadow-offset-y: (Theme.clean || over-document) ? 0px : (level == 2 ? 12px : (level == 1 ? 6px : 3px));
+    drop-shadow-blur: (root.glass-off || over-document) ? 0px : (level == 2 ? (root.glass-light ? 18px : 32px) : (level == 1 ? (root.glass-light ? 10px : 18px) : (root.glass-light ? 6px : 10px)));
+    drop-shadow-offset-y: (root.glass-off || over-document) ? 0px : (level == 2 ? 10px : (level == 1 ? 5px : 3px));
     drop-shadow-color: Theme.dark
         ? (level == 2 ? #0000007A : (level == 1 ? #00000055 : #00000038))
         : (level == 2 ? #17203338 : (level == 1 ? #17203324 : #17203316));
 
-    // Inner clipped container holding blurred aurora slice, milky wash, specular rim, and children
+    // Inner clipped container holding blurred aurora slice, milky wash, specular rim
     Rectangle {
         x: 0px;
         y: 0px;
@@ -64,12 +66,14 @@ export component GlassPanel inherits Rectangle {
             ? Theme.solid-panel
             : (root.over-document
                 ? (Theme.dark ? #1A1B3CF7 : #FFFFFFF7)
-                : (Theme.dark
-                    ? (root.level == 2 ? #1B1F3FBD : (root.level == 1 ? #20254B88 : #1E22446E))
-                    : (root.level == 2 ? #FFFFFFC8 : (root.level == 1 ? #FFFFFFA0 : #FFFFFF82))));
+                : (root.glass-off
+                    ? (Theme.dark ? #1A1F34F2 : #F8FAFEF2)
+                    : (Theme.dark
+                        ? (root.level == 2 ? #1B1F3FBD : (root.level == 1 ? #20254B88 : #1E22446E))
+                        : (root.level == 2 ? #FFFFFFC8 : (root.level == 1 ? #FFFFFFA0 : #FFFFFF82)))));
 
-        // Source-clipped pre-blurred aurora wallpaper (skipped in Clean mode or over document pages)
-        if !Theme.clean && !root.over-document: Image {
+        // Source-clipped pre-blurred aurora wallpaper (skipped in Clean mode, glass Off, or over documents)
+        if !root.glass-off && !root.over-document: Image {
             x: 0px;
             y: 0px;
             width: parent.width;
@@ -80,11 +84,13 @@ export component GlassPanel inherits Rectangle {
             source-clip-y: Math.round(root.clip-y);
             source-clip-width: Math.max(1, Math.round(root.clip-w));
             source-clip-height: Math.max(1, Math.round(root.clip-h));
-            opacity: root.level == 2 ? 0.55 : (root.level == 1 ? 0.72 : 0.85);
+            opacity: root.glass-light
+                ? (root.level == 2 ? 0.34 : (root.level == 1 ? 0.44 : 0.54))
+                : (root.level == 2 ? 0.55 : (root.level == 1 ? 0.72 : 0.85));
         }
 
         // Milky translucent tint over the blurred slice so foreground text remains crisp
-        if !Theme.clean && !root.over-document: Rectangle {
+        if !root.glass-off && !root.over-document: Rectangle {
             x: 0px;
             y: 0px;
             width: parent.width;
@@ -95,7 +101,7 @@ export component GlassPanel inherits Rectangle {
         }
 
         // Top specular 1px highlight
-        if !Theme.clean && !root.over-document: Rectangle {
+        if !root.glass-off && !root.over-document: Rectangle {
             x: root.corner * 0.55;
             y: 1px;
             width: Math.max(0px, parent.width - root.corner * 1.1);
@@ -381,5 +387,34 @@ export component SearchBox inherits Rectangle {
                 }
             }
         }
+    }
+}
+
+export component SwatchDot inherits Rectangle {
+    in property <color> swatch-color;
+    in property <bool> selected: false;
+    callback clicked();
+
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    background: transparent;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.ink : (st.has-hover ? Theme.ink-soft : transparent);
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 15px;
+        height: 15px;
+        border-radius: 7.5px;
+        background: root.swatch-color;
+        border-width: 1px;
+        border-color: #00000024;
+    }
+
+    st := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }

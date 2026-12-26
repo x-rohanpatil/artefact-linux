@@ -703,6 +703,7 @@ struct OpenDocTab {
     last_slide_notes: String,
     word_page_rotations: HashMap<u32, i32>,
     deck_session: Option<deck_session::DeckSession>,
+    dirty: bool,
 }
 
 struct AppState {
@@ -712,6 +713,7 @@ struct AppState {
     thumbs: HashMap<String, Image>,
     open_docs: Vec<OpenDocTab>,
     active_doc_idx: Option<usize>,
+    pending_close_doc_idx: Option<usize>,
     active_doc: Option<DocumentInfo>,
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
@@ -1488,6 +1490,114 @@ fn save_active_doc_snapshot(ui: &MainWindow, state: &mut AppState) {
     tab.last_slide_notes = ui.get_slide_notes().to_string();
     tab.word_page_rotations = state.word_page_rotations.clone();
     tab.deck_session = state.deck_session.clone();
+    tab.dirty = ui.get_doc_dirty();
+    if state.settings.remember_last_page {
+        let path = tab.path.clone();
+        let page = state.current_page;
+        if let Some(rec) = state.library.recents.iter_mut().find(|r| r.path == path) {
+            rec.last_page = page;
+        }
+    }
+}
+
+fn apply_settings_to_ui(ui: &MainWindow, settings: &AppSettings) {
+    let dark = resolve_dark(settings.theme);
+    ui.set_dark_mode(dark);
+    ui.set_theme_choice(settings.theme.as_index());
+    ui.set_clean_appearance(settings.clean_appearance);
+    ui.set_glass_intensity(settings.glass_intensity.clamp(0, 2));
+    ui.set_reduce_motion(settings.reduce_motion);
+    ui.set_ui_scale_pct(settings.ui_scale_pct.clamp(90, 125));
+    ui.set_toolbar_labels(settings.toolbar_labels);
+    ui.set_system_font(settings.system_font);
+    ui.set_reading_night_mode(settings.reading_night_mode);
+    ui.set_remember_last_page(settings.remember_last_page);
+    ui.set_default_zoom_pct(settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT));
+    ui.set_highlight_color_idx(settings.default_highlight_color_idx.clamp(0, 5));
+    ui.set_confirm_unsaved_close(settings.confirm_unsaved_close);
+    ui.set_recents_limit(settings.recents_limit.clamp(10, 80));
+    ui.set_sidebar_collapsed(settings.sidebar_collapsed);
+    ui.set_reader_dark_canvas(settings.reader_dark_canvas);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn close_open_doc_confirmed(
+    u: &MainWindow,
+    s: &mut AppState,
+    eng: &Arc<EngineBridge>,
+    w: &Arc<WorkerPool>,
+    rc: &Arc<AtomicU64>,
+    i: usize,
+) {
+    if i >= s.open_docs.len() {
+        return;
+    }
+    if s.settings.remember_last_page {
+        if let Some(tab) = s.open_docs.get(i) {
+            let page = if s.active_doc_idx == Some(i) {
+                s.current_page
+            } else {
+                tab.current_page
+            };
+            let path = tab.path.clone();
+            if let Some(rec) = s.library.recents.iter_mut().find(|r| r.path == path) {
+                rec.last_page = page;
+            }
+            let _ = s.paths.save_library(&s.library);
+        }
+    }
+    let closed = s.open_docs.remove(i);
+    w.set_deck_pres(closed.info.id, None);
+    let _ = eng.close(closed.info.id, true);
+    s.page_cache.clear_doc(closed.info.id);
+    u.set_page_manager_open(false);
+
+    if s.open_docs.is_empty() {
+        s.active_doc_idx = None;
+        s.active_doc = None;
+        s.active_doc_path = None;
+        s.doc_pages.clear();
+        s.word_page_rotations.clear();
+        s.deck_session = None;
+        s.doc_outline.clear();
+        s.doc_comments.clear();
+        s.search_hits.clear();
+        s.search_query.clear();
+        s.active_hit_idx = -1;
+        s.last_visible_key = None;
+        s.sheet_view = SheetViewState::default();
+        sync_vec_model(&s.grid_cols_model, Vec::new());
+        sync_vec_model(&s.grid_rows_model, Vec::new());
+        sync_vec_model(&s.grid_cells_model, Vec::new());
+        u.set_sheet_editing(false);
+        u.set_sheet_stats_text("".into());
+        u.set_doc_open(false);
+        u.set_doc_name("".into());
+        u.set_visible_pages(ModelRc::new(VecModel::from(Vec::<PageSliceData>::new())));
+        u.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
+        u.set_outline(ModelRc::new(VecModel::from(Vec::<OutlineRow>::new())));
+        u.set_comments(ModelRc::new(VecModel::from(Vec::<CommentRow>::new())));
+        sync_open_docs(u, s);
+        if u.get_active_tab() == 1 {
+            u.set_active_tab(0);
+        }
+    } else {
+        let prev_active = s.active_doc_idx.unwrap_or(0);
+        let next_active = if i == prev_active {
+            i.min(s.open_docs.len() - 1)
+        } else if i < prev_active {
+            prev_active - 1
+        } else {
+            prev_active
+        };
+        s.active_doc_idx = Some(next_active);
+        if i == prev_active {
+            activate_doc_tab(u, s, next_active, w, rc);
+        } else {
+            sync_open_docs(u, s);
+        }
+    }
+    show_toast(u, s, format!("Closed {}", closed.info.name), false);
 }
 
 fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
@@ -2694,13 +2804,13 @@ fn apply_zoom_anchored(
 }
 
 fn record_recent(state: &mut AppState, info: &DocumentInfo, path: &str) {
-    let existing_pin = state
+    let (existing_pin, existing_page) = state
         .library
         .recents
         .iter()
         .find(|r| r.path == path)
-        .map(|r| r.pinned)
-        .unwrap_or(false);
+        .map(|r| (r.pinned, r.last_page))
+        .unwrap_or((false, 0));
     state.library.recents.retain(|r| r.path != path);
     state.library.recents.insert(
         0,
@@ -2711,12 +2821,17 @@ fn record_recent(state: &mut AppState, info: &DocumentInfo, path: &str) {
             last_opened: chrono::Utc::now().timestamp_millis(),
             size_bytes: info.file_size,
             page_count: info.pages.len() as u32,
-            last_page: 0,
+            last_page: if state.settings.remember_last_page {
+                existing_page
+            } else {
+                0
+            },
             pinned: existing_pin,
         },
     );
+    let limit = state.settings.recents_limit.clamp(10, 80) as usize;
     state.library.recents.sort_by_key(|r| (!r.pinned, -r.last_opened));
-    state.library.recents.truncate(40);
+    state.library.recents.truncate(limit);
     let _ = state.paths.save_library(&state.library);
 }
 
@@ -2835,6 +2950,17 @@ fn handle_worker_event(
             } else {
                 None
             };
+            let restored_page = if st.settings.remember_last_page {
+                st.library
+                    .recents
+                    .iter()
+                    .find(|r| r.path == path)
+                    .map(|r| r.last_page)
+                    .unwrap_or(0)
+                    .min(open_info.pages.len().saturating_sub(1) as u32)
+            } else {
+                0
+            };
             let new_idx = if let Some(pos) = st.open_docs.iter().position(|t| !path.is_empty() && t.path == path) {
                 pos
             } else {
@@ -2849,7 +2975,7 @@ fn handle_worker_event(
                     selected_row: 0,
                     selected_col: 0,
                     sheet_view: SheetViewState::default(),
-                    current_page: 0,
+                    current_page: restored_page,
                     zoom_pct: default_zoom,
                     zoom_f: default_zoom as f32,
                     scroll_x: 0.0,
@@ -2862,6 +2988,7 @@ fn handle_worker_event(
                     last_slide_notes: String::new(),
                     word_page_rotations: HashMap::new(),
                     deck_session,
+                    dirty: false,
                 });
                 st.open_docs.len() - 1
             };
@@ -3199,6 +3326,37 @@ fn handle_worker_event(
                 });
             }
         }
+        WorkerEvent::SettingsExportPicked(path) => {
+            match serde_json::to_vec_pretty(&st.settings)
+                .map_err(|e| format!("serialize: {e}"))
+                .and_then(|bytes| {
+                    std::fs::write(&path, bytes).map_err(|e| format!("write {}: {e}", path.display()))
+                }) {
+                Ok(()) => show_toast(&ui, &mut st, format!("Exported settings to {}", path.display()), false),
+                Err(e) => show_toast(&ui, &mut st, format!("Export failed: {e}"), true),
+            }
+        }
+        WorkerEvent::SettingsImportPicked(path) => {
+            let parsed = std::fs::read(&path)
+                .map_err(|e| format!("read {}: {e}", path.display()))
+                .and_then(|bytes| {
+                    serde_json::from_slice::<AppSettings>(&bytes)
+                        .map_err(|e| format!("invalid settings JSON: {e}"))
+                });
+            match parsed {
+                Ok(imported) => {
+                    st.settings = imported;
+                    let limit = st.settings.recents_limit.clamp(10, 80) as usize;
+                    st.library.recents.truncate(limit);
+                    let _ = st.paths.save_settings(&st.settings);
+                    let _ = st.paths.save_library(&st.library);
+                    apply_settings_to_ui(&ui, &st.settings);
+                    sync_dashboard(&ui, &st);
+                    show_toast(&ui, &mut st, "Settings imported", false);
+                }
+                Err(e) => show_toast(&ui, &mut st, format!("Import failed: {e}"), true),
+            }
+        }
         WorkerEvent::Error { message } => {
             show_toast(&ui, &mut st, message, true);
         }
@@ -3220,22 +3378,15 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui_weak = ui.as_weak();
 
     // Initialize UI properties from persisted XDG settings
-    let dark = resolve_dark(settings.theme);
-    ui.set_dark_mode(dark);
-    ui.set_theme_choice(settings.theme.as_index());
-    ui.set_clean_appearance(settings.clean_appearance);
-    ui.set_toolbar_labels(settings.toolbar_labels);
-    ui.set_system_font(settings.system_font);
-    ui.set_reading_night_mode(settings.reading_night_mode);
-    ui.set_default_zoom_pct(settings.default_zoom_pct);
-    ui.set_sidebar_collapsed(settings.sidebar_collapsed);
-    ui.set_reader_dark_canvas(settings.reader_dark_canvas);
+    apply_settings_to_ui(&ui, &settings);
     let initial_view_mode = if settings.reader_horizontal { 1 } else { 0 };
     ui.set_view_mode(initial_view_mode);
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_engine_version(engine.version().into());
     ui.set_tool_count(engine.tools().len() as i32);
     ui.set_config_path(paths.config_dir.display().to_string().into());
     ui.set_data_path(paths.data_dir.display().to_string().into());
+    ui.set_attribution_text(include_str!("../../../ATTRIBUTION.md").into());
 
     let grid_cols_model = Rc::new(VecModel::<GridColHeader>::default());
     let grid_rows_model = Rc::new(VecModel::<GridRowHeader>::default());
@@ -3251,6 +3402,7 @@ fn main() -> Result<(), slint::PlatformError> {
         thumbs: HashMap::new(),
         open_docs: Vec::new(),
         active_doc_idx: None,
+        pending_close_doc_idx: None,
         active_doc: None,
         active_doc_path: None,
         pending_password_path: None,
@@ -3465,61 +3617,47 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let i = idx.max(0) as usize;
             let mut s = st.borrow_mut();
-            if i >= s.open_docs.len() {
+            let Some(tab) = s.open_docs.get(i) else {
+                return;
+            };
+            let is_dirty = if s.active_doc_idx == Some(i) {
+                u.get_doc_dirty()
+            } else {
+                tab.dirty
+            };
+            if s.settings.confirm_unsaved_close && is_dirty {
+                let name = tab.info.name.clone();
+                s.pending_close_doc_idx = Some(i);
+                u.set_confirm_unsaved_file_name(name.into());
+                u.set_confirm_unsaved_modal_open(true);
                 return;
             }
-            let closed = s.open_docs.remove(i);
-            w.set_deck_pres(closed.info.id, None);
-            let _ = eng.close(closed.info.id, true);
-            s.page_cache.clear_doc(closed.info.id);
-            u.set_page_manager_open(false);
-
-            if s.open_docs.is_empty() {
-                s.active_doc_idx = None;
-                s.active_doc = None;
-                s.active_doc_path = None;
-                s.doc_pages.clear();
-                s.word_page_rotations.clear();
-                s.deck_session = None;
-                s.doc_outline.clear();
-                s.doc_comments.clear();
-                s.search_hits.clear();
-                s.search_query.clear();
-                s.active_hit_idx = -1;
-                s.last_visible_key = None;
-                s.sheet_view = SheetViewState::default();
-                sync_vec_model(&s.grid_cols_model, Vec::new());
-                sync_vec_model(&s.grid_rows_model, Vec::new());
-                sync_vec_model(&s.grid_cells_model, Vec::new());
-                u.set_sheet_editing(false);
-                u.set_sheet_stats_text("".into());
-                u.set_doc_open(false);
-                u.set_doc_name("".into());
-                u.set_visible_pages(ModelRc::new(VecModel::from(Vec::<PageSliceData>::new())));
-                u.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
-                u.set_outline(ModelRc::new(VecModel::from(Vec::<OutlineRow>::new())));
-                u.set_comments(ModelRc::new(VecModel::from(Vec::<CommentRow>::new())));
-                sync_open_docs(&u, &s);
-                if u.get_active_tab() == 1 {
-                    u.set_active_tab(0);
-                }
-            } else {
-                let prev_active = s.active_doc_idx.unwrap_or(0);
-                let next_active = if i == prev_active {
-                    i.min(s.open_docs.len() - 1)
-                } else if i < prev_active {
-                    prev_active - 1
-                } else {
-                    prev_active
-                };
-                s.active_doc_idx = Some(next_active);
-                if i == prev_active {
-                    activate_doc_tab(&u, &mut s, next_active, &w, &rc);
-                } else {
-                    sync_open_docs(&u, &s);
-                }
+            close_open_doc_confirmed(&u, &mut s, &eng, &w, &rc, i);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_confirm_close_unsaved_yes(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            u.set_confirm_unsaved_modal_open(false);
+            let mut s = st.borrow_mut();
+            if let Some(i) = s.pending_close_doc_idx.take() {
+                close_open_doc_confirmed(&u, &mut s, &eng, &w, &rc, i);
             }
-            show_toast(&u, &mut s, format!("Closed {}", closed.info.name), false);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_confirm_close_unsaved_cancel(move || {
+            st.borrow_mut().pending_close_doc_idx = None;
+            if let Some(u) = ui_w.upgrade() {
+                u.set_confirm_unsaved_modal_open(false);
+            }
         });
     }
     {
@@ -3773,6 +3911,166 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = st.borrow_mut();
             s.settings.default_zoom_pct = z;
             let _ = s.paths.save_settings(&s.settings);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_glass_intensity_changed(move |g| {
+            let mut s = st.borrow_mut();
+            s.settings.glass_intensity = g.clamp(0, 2);
+            let _ = s.paths.save_settings(&s.settings);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_glass_intensity(s.settings.glass_intensity);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_reduce_motion_toggled(move |v| {
+            let mut s = st.borrow_mut();
+            s.settings.reduce_motion = v;
+            let _ = s.paths.save_settings(&s.settings);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_reduce_motion(v);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_ui_scale_changed(move |sc| {
+            let mut s = st.borrow_mut();
+            s.settings.ui_scale_pct = sc.clamp(90, 125);
+            let _ = s.paths.save_settings(&s.settings);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_ui_scale_pct(s.settings.ui_scale_pct);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_remember_last_page_toggled(move |v| {
+            let mut s = st.borrow_mut();
+            s.settings.remember_last_page = v;
+            let _ = s.paths.save_settings(&s.settings);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_default_highlight_changed(move |idx| {
+            let mut s = st.borrow_mut();
+            let clamped = idx.clamp(0, 5);
+            s.settings.default_highlight_color_idx = clamped;
+            let _ = s.paths.save_settings(&s.settings);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_highlight_color_idx(clamped);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_confirm_unsaved_toggled(move |v| {
+            let mut s = st.borrow_mut();
+            s.settings.confirm_unsaved_close = v;
+            let _ = s.paths.save_settings(&s.settings);
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_recents_limit_changed(move |limit| {
+            let mut s = st.borrow_mut();
+            let clamped = limit.clamp(10, 80);
+            s.settings.recents_limit = clamped;
+            s.library.recents.truncate(clamped as usize);
+            let _ = s.paths.save_settings(&s.settings);
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_dashboard(&u, &s);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_clear_recents(move || {
+            let mut s = st.borrow_mut();
+            s.library.recents.clear();
+            let _ = s.paths.save_library(&s.library);
+            if let Some(u) = ui_w.upgrade() {
+                sync_dashboard(&u, &s);
+                show_toast(&u, &mut s, "Cleared recent files", false);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_open_data_folder(move || {
+            let mut s = st.borrow_mut();
+            let dir = s.paths.data_dir.clone();
+            let res = std::process::Command::new("xdg-open").arg(&dir).spawn();
+            if let Some(u) = ui_w.upgrade() {
+                match res {
+                    Ok(_) => show_toast(&u, &mut s, format!("Opened {}", dir.display()), false),
+                    Err(e) => show_toast(&u, &mut s, format!("Could not open folder: {e}"), true),
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        ui.on_export_settings_backup(move || {
+            let folder = Some(st.borrow().paths.config_dir.clone());
+            w.send(WorkerJob::PickExportSettings {
+                current_folder: folder,
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let w = worker.clone();
+        ui.on_import_settings_backup(move || {
+            let folder = Some(st.borrow().paths.config_dir.clone());
+            w.send(WorkerJob::PickImportSettings {
+                current_folder: folder,
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_copy_diagnostics(move || {
+            let mut s = st.borrow_mut();
+            let diag = format!(
+                "App: {} {}\nEngine: {}\nPlatform: {} ({})\nTheme: {:?} | Clean: {} | Glass: {} | Reduce motion: {} | UI scale: {}%\nConfig: {}\nData: {}\nCrash log: {}",
+                models::APP_NAME,
+                env!("CARGO_PKG_VERSION"),
+                eng.version(),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                s.settings.theme,
+                s.settings.clean_appearance,
+                s.settings.glass_intensity,
+                s.settings.reduce_motion,
+                s.settings.ui_scale_pct,
+                s.paths.config_dir.display(),
+                s.paths.data_dir.display(),
+                s.paths.data_dir.join("crash.log").display(),
+            );
+            let ok = copy_to_clipboard(&diag);
+            if let Some(u) = ui_w.upgrade() {
+                if ok {
+                    show_toast(&u, &mut s, "Diagnostics copied to clipboard", false);
+                } else {
+                    show_toast(&u, &mut s, "Clipboard unavailable", true);
+                }
+            }
         });
     }
 
@@ -8529,6 +8827,7 @@ mod tests {
             thumbs: HashMap::new(),
             open_docs: Vec::new(),
             active_doc_idx: None,
+            pending_close_doc_idx: None,
             active_doc: None,
             active_doc_path: None,
             pending_password_path: None,

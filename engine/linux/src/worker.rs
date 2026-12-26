@@ -114,6 +114,12 @@ pub enum WorkerJob {
         image: RenderedImage,
         request_id: u64,
     },
+    PickExportSettings {
+        current_folder: Option<PathBuf>,
+    },
+    PickImportSettings {
+        current_folder: Option<PathBuf>,
+    },
     Shutdown,
 }
 
@@ -207,6 +213,8 @@ pub enum WorkerEvent {
         image: RenderedImage,
         request_id: u64,
     },
+    SettingsExportPicked(PathBuf),
+    SettingsImportPicked(PathBuf),
 }
 
 pub struct WorkerPool {
@@ -238,6 +246,27 @@ impl WorkerPool {
                             on_event(WorkerEvent::ModalBackdropReady {
                                 image: blurred,
                                 request_id,
+                            });
+                        }
+                        WorkerJob::PickExportSettings { current_folder } => {
+                            let cb = on_event.clone();
+                            thread::spawn(move || {
+                                if let Some(path) = portal::save_file_dialog(
+                                    "Export Settings Backup",
+                                    "artefact-settings.json",
+                                    current_folder,
+                                    Some("json"),
+                                ) {
+                                    cb(WorkerEvent::SettingsExportPicked(path));
+                                }
+                            });
+                        }
+                        WorkerJob::PickImportSettings { current_folder } => {
+                            let cb = on_event.clone();
+                            thread::spawn(move || {
+                                if let Some(path) = portal::open_json_dialog(current_folder) {
+                                    cb(WorkerEvent::SettingsImportPicked(path));
+                                }
                             });
                         }
                         WorkerJob::PickOpenDocument { current_folder } => {

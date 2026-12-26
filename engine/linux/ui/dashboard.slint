@@ -149,7 +149,7 @@ component RecentDocCard inherits Rectangle {
                         padding: 14px;
                         spacing: 8px;
                         alignment: center;
-                        property <float> pulse: Theme.clean ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                        property <float> pulse: (Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
                         Rectangle { width: 52px; height: 5px; border-radius: 2.5px; background: #17203326; opacity: parent.pulse; }
                         Rectangle { height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
                         Rectangle { height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }

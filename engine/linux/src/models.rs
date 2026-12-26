@@ -37,9 +37,19 @@ impl ThemeChoice {
 pub struct AppSettings {
     pub theme: ThemeChoice,
     pub clean_appearance: bool,
+    /// 0 = Off, 1 = Light, 2 = Full
+    pub glass_intensity: i32,
+    pub reduce_motion: bool,
+    /// Interface text scale percentage: 90, 100, 115, 125
+    pub ui_scale_pct: i32,
     pub toolbar_labels: bool,
     pub system_font: bool,
     pub default_zoom_pct: i32,
+    /// Default highlight swatch index (0=Yellow, 1=Green, 2=Blue, 3=Pink, 4=Orange, 5=Purple)
+    pub default_highlight_color_idx: i32,
+    pub confirm_unsaved_close: bool,
+    pub remember_last_page: bool,
+    pub recents_limit: i32,
     pub author_name: String,
     pub sidebar_collapsed: bool,
     pub reading_night_mode: bool,
@@ -53,9 +63,16 @@ impl Default for AppSettings {
         Self {
             theme: ThemeChoice::Light,
             clean_appearance: false,
+            glass_intensity: 2,
+            reduce_motion: false,
+            ui_scale_pct: 100,
             toolbar_labels: true,
             system_font: false,
             default_zoom_pct: 100,
+            default_highlight_color_idx: 0,
+            confirm_unsaved_close: true,
+            remember_last_page: true,
+            recents_limit: 40,
             author_name: std::env::var("USER").unwrap_or_else(|_| "Reader".into()),
             sidebar_collapsed: false,
             reading_night_mode: false,

@@ -70,10 +70,23 @@ export component MainWindow inherits Window {
     // Global theme state (re-exported for Rust)
     in-out property <bool> dark-mode: false;
     in-out property <bool> clean-appearance: false;
+    in-out property <int> glass-intensity: 2;
+    in-out property <bool> reduce-motion: false;
+    in-out property <int> ui-scale-pct: 100;
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
     in-out property <bool> reader-dark-canvas: false;
     in-out property <int> theme-choice: 1;
+    in-out property <bool> remember-last-page: true;
+    in-out property <bool> confirm-unsaved-close: true;
+    in-out property <int> recents-limit: 40;
+    in-out property <int> settings-section: 0;
+    in-out property <bool> settings-show-licenses: false;
+    in property <string> app-version: "0.14.0";
+    in property <string> attribution-text: "";
+    out property <length> settings-nav-height: settings-view.nav-panel-height;
+    out property <length> settings-content-height: settings-view.content-panel-height;
+    out property <int> settings-section-rows: settings-view.section-row-count;
 
     // Shell state
     in-out property <int> active-tab: 0; // 0=Desk, 1=Viewer, 2=Notes, 3=Tools, 4=Settings
@@ -106,6 +119,10 @@ export component MainWindow inherits Window {
     in-out property <bool> password-modal-open: false;
     in property <string> password-file-name: "";
     in property <bool> password-wrong: false;
+
+    // Confirm close unsaved document modal
+    in-out property <bool> confirm-unsaved-modal-open: false;
+    in property <string> confirm-unsaved-file-name: "";
     in-out property <string> password-input: "";
 
     // Keyboard shortcuts modal
@@ -239,6 +256,7 @@ export component MainWindow inherits Window {
         || root.signature-modal-open
         || root.forms-modal-open
         || root.password-modal-open
+        || root.confirm-unsaved-modal-open
         || (root.active-tab == 2 && (root.inspector-kind == 1 || root.inspector-kind == 2));
     changed any-modal-open => {
         if self.any-modal-open {
@@ -310,10 +328,24 @@ export component MainWindow inherits Window {
     callback toggle-theme();
     callback theme-changed(int);
     callback clean-toggled(bool);
+    callback glass-intensity-changed(int);
+    callback reduce-motion-toggled(bool);
+    callback ui-scale-changed(int);
     callback labels-toggled(bool);
     callback font-toggled(bool);
     callback night-toggled(bool);
+    callback remember-last-page-toggled(bool);
     callback zoom-default-changed(int);
+    callback default-highlight-changed(int);
+    callback confirm-unsaved-toggled(bool);
+    callback recents-limit-changed(int);
+    callback clear-recents();
+    callback open-data-folder();
+    callback export-settings-backup();
+    callback import-settings-backup();
+    callback copy-diagnostics();
+    callback confirm-close-unsaved-yes();
+    callback confirm-close-unsaved-cancel();
 
     callback filter-changed(int);
     callback desk-search-changed(string);
@@ -487,6 +519,9 @@ export component MainWindow inherits Window {
     // Sync Theme global from Rust properties
     changed dark-mode => { Theme.dark = root.dark-mode; }
     changed clean-appearance => { Theme.clean = root.clean-appearance; }
+    changed glass-intensity => { Theme.glass-intensity = root.glass-intensity; }
+    changed reduce-motion => { Theme.reduce-motion = root.reduce-motion; }
+    changed ui-scale-pct => { Theme.ui-scale = root.ui-scale-pct / 100.0; }
     changed toolbar-labels => { Theme.toolbar-labels = root.toolbar-labels; }
     changed system-font => { Theme.system-font = root.system-font; }
     changed reader-dark-canvas => { Theme.reader-dark-canvas = root.reader-dark-canvas; }
@@ -494,6 +529,9 @@ export component MainWindow inherits Window {
     init => {
         Theme.dark = root.dark-mode;
         Theme.clean = root.clean-appearance;
+        Theme.glass-intensity = root.glass-intensity;
+        Theme.reduce-motion = root.reduce-motion;
+        Theme.ui-scale = root.ui-scale-pct / 100.0;
         Theme.toolbar-labels = root.toolbar-labels;
         Theme.system-font = root.system-font;
         Theme.reader-dark-canvas = root.reader-dark-canvas;
@@ -639,6 +677,10 @@ export component MainWindow inherits Window {
                 return accept;
             }
             if ev.text == Key.Escape {
+                if root.confirm-unsaved-modal-open {
+                    root.confirm-close-unsaved-cancel();
+                    return accept;
+                }
                 if root.password-modal-open {
                     root.cancel-password();
                     return accept;
@@ -1077,25 +1119,48 @@ export component MainWindow inherits Window {
                         back-desk => { root.active-tab = 0; }
                     }
 
-                    if root.active-tab == 4: SettingsView {
+                    settings-view := SettingsView {
+                        visible: root.active-tab == 4;
                         width: parent.width;
                         height: parent.height;
+                        active-section <=> root.settings-section;
+                        show-licenses <=> root.settings-show-licenses;
                         theme-choice <=> root.theme-choice;
                         clean-appearance <=> root.clean-appearance;
+                        glass-intensity <=> root.glass-intensity;
+                        reduce-motion <=> root.reduce-motion;
+                        ui-scale-pct <=> root.ui-scale-pct;
                         toolbar-labels <=> root.toolbar-labels;
                         system-font <=> root.system-font;
                         reading-night-mode <=> root.reading-night-mode;
+                        remember-last-page <=> root.remember-last-page;
                         default-zoom-pct <=> root.default-zoom-pct;
+                        default-highlight-color-idx <=> root.highlight-color-idx;
+                        confirm-unsaved-close <=> root.confirm-unsaved-close;
+                        recents-limit <=> root.recents-limit;
+                        app-version: root.app-version;
                         config-path: root.config-path;
                         data-path: root.data-path;
                         engine-version: root.engine-version;
-                        tool-count: root.tool-count;
+                        attribution-text: root.attribution-text;
                         theme-changed(t) => { root.theme-changed(t); }
                         clean-toggled(v) => { root.clean-toggled(v); }
+                        glass-intensity-changed(g) => { root.glass-intensity-changed(g); }
+                        reduce-motion-toggled(v) => { root.reduce-motion-toggled(v); }
+                        ui-scale-changed(sc) => { root.ui-scale-changed(sc); }
                         labels-toggled(v) => { root.labels-toggled(v); }
                         font-toggled(v) => { root.font-toggled(v); }
                         night-toggled(v) => { root.night-toggled(v); }
+                        remember-last-page-toggled(v) => { root.remember-last-page-toggled(v); }
                         zoom-changed(z) => { root.zoom-default-changed(z); }
+                        default-highlight-changed(idx) => { root.default-highlight-changed(idx); }
+                        confirm-unsaved-toggled(v) => { root.confirm-unsaved-toggled(v); }
+                        recents-limit-changed(n) => { root.recents-limit-changed(n); }
+                        clear-recents => { root.clear-recents(); }
+                        open-data-folder => { root.open-data-folder(); }
+                        export-settings-backup => { root.export-settings-backup(); }
+                        import-settings-backup => { root.import-settings-backup(); }
+                        copy-diagnostics => { root.copy-diagnostics(); }
                         open-shortcuts => { root.shortcuts-modal-open = true; }
                     }
                 }
@@ -1462,7 +1527,7 @@ export component MainWindow inherits Window {
                                             padding: 8px;
                                             spacing: 5px;
                                             alignment: center;
-                                            property <float> pulse: Theme.clean ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                                            property <float> pulse: (Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
                                             Rectangle { width: 62%; height: 3.5px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.32); opacity: parent.pulse; }
                                             Rectangle { width: 88%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
                                             Rectangle { width: 72%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
@@ -2997,6 +3062,65 @@ export component MainWindow inherits Window {
                                         root.note-save(root.active-note-title, root.active-note-body, root.active-note-tone);
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Confirm Close Unsaved Document Modal
+            if root.confirm-unsaved-modal-open && !root.modal-overlay-suppressed: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: transparent;
+
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { root.confirm-close-unsaved-cancel(); }
+                }
+
+                GlassPanel {
+                    level: 2;
+                    width: 420px;
+                    height: 196px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+
+                        Text {
+                            text: "Unsaved Changes";
+                            font-family: Theme.font-display;
+                            font-size: 19px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                        }
+
+                        Text {
+                            text: root.confirm-unsaved-file-name + " has unsaved edits. Close anyway and discard changes?";
+                            font-family: Theme.font-sans;
+                            font-size: 12.5px;
+                            color: Theme.ink-soft;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle { vertical-stretch: 1; }
+
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            CandyPill {
+                                label: "Cancel";
+                                filled: false;
+                                clicked => { root.confirm-close-unsaved-cancel(); }
+                            }
+                            CandyPill {
+                                label: "Close Without Saving";
+                                tint: Candy.tomato;
+                                clicked => { root.confirm-close-unsaved-yes(); }
                             }
                         }
                     }

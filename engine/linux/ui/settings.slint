@@ -1,49 +1,98 @@
-// Settings & Theme Switcher persisted via XDG config directories (`dirs` crate).
+// Two-panel Settings matching Notes & Lists: monochrome accent icons, full XDG persistence.
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, DeskChip, ToggleSwitch, CandyPill, PageHeader } from "components.slint";
+import { GlassPanel, DeskChip, ToggleSwitch, CandyPill, PageHeader, SwatchDot } from "components.slint";
+
+component SettingsNavRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 10px;
+    background: active
+        ? (Theme.dark ? Theme.primary.with-alpha(0.22) : #FFFFFFCC)
+        : (touch.has-hover ? Theme.glass-hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: active ? (Theme.dark ? Theme.primary.with-alpha(0.45) : Theme.rim) : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                data: root.icon;
+                icon-size: 16px;
+                tint: root.active ? Theme.primary : Theme.ink-soft;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: Theme.font-sans;
+            font-size: 13px * Theme.ui-scale;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.ink : Theme.ink-soft;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 component SettingRow inherits HorizontalLayout {
     in property <string> icon;
-    in property <color> tile-color: Candy.sky;
     in property <string> title;
     in property <string> subtitle: "";
     spacing: 12px;
-    padding-top: 6px;
-    padding-bottom: 6px;
+    padding-top: 8px;
+    padding-bottom: 8px;
 
-    Rectangle {
-        width: 34px;
-        height: 34px;
-        border-radius: 10px;
-        background: tile-color;
-        y: 4px;
-        Icon {
-            data: root.icon;
-            icon-size: 17px;
-            tint: tile-color == Candy.lemon ? #172033 : #FFFFFF;
-            x: 8.5px;
-            y: 8.5px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
+            background: Theme.primary.with-alpha(Theme.dark ? 0.18 : 0.11);
+            Icon {
+                data: root.icon;
+                icon-size: 16px;
+                tint: Theme.primary;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
         }
     }
 
     VerticalLayout {
         horizontal-stretch: 1;
+        min-width: 0px;
         alignment: center;
         spacing: 2px;
 
         Text {
             text: root.title;
             font-family: Theme.font-sans;
-            font-size: 13.5px;
+            font-size: 13.5px * Theme.ui-scale;
             font-weight: 600;
             color: Theme.ink;
         }
         if root.subtitle != "": Text {
             text: root.subtitle;
             font-family: Theme.font-sans;
-            font-size: 11.5px;
+            font-size: 11.5px * Theme.ui-scale;
             color: Theme.ink-soft;
             wrap: word-wrap;
         }
@@ -52,221 +101,640 @@ component SettingRow inherits HorizontalLayout {
     @children
 }
 
-export component SettingsView inherits Flickable {
-    // 0=System, 1=Light, 2=Dark
+component ShortcutRow inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> desc;
+    height: 30px;
+    spacing: 12px;
+
+    Text {
+        text: root.desc;
+        font-family: Theme.font-sans;
+        font-size: 12.5px * Theme.ui-scale;
+        color: Theme.ink;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: badge.preferred-width;
+            height: 22px;
+            border-radius: 6px;
+            background: Theme.dark ? #FFFFFF14 : #1720330D;
+            border-width: 1px;
+            border-color: Theme.line;
+            badge := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: root.keys;
+                    font-family: Theme.font-mono;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.ink-soft;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+component InfoLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 12px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+
+    Text {
+        text: root.label;
+        font-family: Theme.font-sans;
+        font-size: 12.5px * Theme.ui-scale;
+        color: Theme.ink-soft;
+        width: 148px;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.value;
+        font-family: Theme.font-mono;
+        font-size: 11.5px * Theme.ui-scale;
+        color: Theme.ink;
+        overflow: elide;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        vertical-alignment: center;
+    }
+}
+
+export component SettingsView inherits VerticalLayout {
+    // 0=Appearance, 1=Reading, 2=Editing, 3=Files, 4=Shortcuts, 5=About
+    in-out property <int> active-section: 0;
+    in-out property <bool> show-licenses: false;
+
+    // Persisted settings properties
     in-out property <int> theme-choice: 1;
     in-out property <bool> clean-appearance: false;
+    in-out property <int> glass-intensity: 2;
+    in-out property <bool> reduce-motion: false;
+    in-out property <int> ui-scale-pct: 100;
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
-    in-out property <bool> reading-night-mode: false;
     in-out property <int> default-zoom-pct: 100;
+    in-out property <bool> remember-last-page: true;
+    in-out property <bool> reading-night-mode: false;
+    in-out property <int> default-highlight-color-idx: 0;
+    in-out property <bool> confirm-unsaved-close: true;
+    in-out property <int> recents-limit: 40;
+
+    // Read-only metadata & diagnostics
+    in property <string> app-version: "0.14.0";
+    in property <string> engine-version: "";
     in property <string> config-path: "";
     in property <string> data-path: "";
-    in property <string> engine-version: "";
-    in property <int> tool-count: 0;
+    in property <string> attribution-text: "";
+
+    // Introspection helpers for automated smoke tests
+    out property <length> nav-panel-height: nav-panel.height;
+    out property <length> content-panel-height: content-panel.height;
+    out property <int> section-row-count: active-section == 0 ? 7
+        : active-section == 1 ? 3
+        : active-section == 2 ? 2
+        : active-section == 3 ? 3
+        : active-section == 4 ? 10
+        : (show-licenses ? 1 : 6);
 
     callback theme-changed(int);
     callback clean-toggled(bool);
+    callback glass-intensity-changed(int);
+    callback reduce-motion-toggled(bool);
+    callback ui-scale-changed(int);
     callback labels-toggled(bool);
     callback font-toggled(bool);
     callback night-toggled(bool);
+    callback remember-last-page-toggled(bool);
     callback zoom-changed(int);
+    callback default-highlight-changed(int);
+    callback confirm-unsaved-toggled(bool);
+    callback recents-limit-changed(int);
+    callback clear-recents();
+    callback open-data-folder();
+    callback export-settings-backup();
+    callback import-settings-backup();
+    callback copy-diagnostics();
     callback open-shortcuts();
 
-    content-height: col.preferred-height + 48px;
+    padding-left: 32px;
+    padding-right: 32px;
+    padding-top: 24px;
+    padding-bottom: 32px;
+    spacing: 18px;
 
-    col := VerticalLayout {
-        width: root.width;
-        padding-left: 32px;
-        padding-right: 32px;
-        padding-top: 24px;
-        padding-bottom: 32px;
-        spacing: 18px;
+    PageHeader {
+        title: "Settings";
+        subtitle: "Appearance, reading defaults, files, shortcuts, and app info";
+    }
 
-        PageHeader {
-            title: "Settings";
-            subtitle: "Appearance, reading defaults, and local storage";
-        }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 12px;
 
-        // Appearance
-        Text {
-            text: "LOOK & FEEL";
-            font-family: Theme.font-sans;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 1.2px;
-            color: Theme.ink-soft;
-        }
+        // ==================== PANE 1: Left Navigation Rail ====================
+        nav-panel := GlassPanel {
+            width: 212px;
+            horizontal-stretch: 0;
 
-        GlassPanel {
             VerticalLayout {
-                padding: 18px;
-                spacing: 10px;
+                padding: 12px;
+                spacing: 4px;
+                alignment: start;
 
-                SettingRow {
+                Text {
+                    text: "SECTIONS";
+                    font-family: Theme.font-sans;
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 1.1px;
+                    color: Theme.ink-faint;
+                    height: 22px;
+                    vertical-alignment: center;
+                }
+
+                SettingsNavRow {
                     icon: Theme.dark ? Icons.moon : Icons.sun;
-                    tile-color: Candy.sky;
-                    title: "Theme";
-                    subtitle: "Light Sky Aurora, Dark Midnight Aurora, or follow system";
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        DeskChip { label: "System"; selected: root.theme-choice == 0; clicked => { root.theme-choice = 0; root.theme-changed(0); } }
-                        DeskChip { label: "Light"; selected: root.theme-choice == 1; clicked => { root.theme-choice = 1; root.theme-changed(1); } }
-                        DeskChip { label: "Dark"; selected: root.theme-choice == 2; clicked => { root.theme-choice = 2; root.theme-changed(2); } }
-                    }
+                    label: "Appearance";
+                    active: root.active-section == 0;
+                    clicked => { root.active-section = 0; root.show-licenses = false; }
                 }
-
-                Rectangle { height: 1px; background: Theme.line; }
-
-                SettingRow {
-                    icon: Icons.grid;
-                    tile-color: Candy.mint;
-                    title: "Clean Flat Appearance";
-                    subtitle: "Solid neutral surfaces instead of Aurora gradients and pastel cards";
-
-                    VerticalLayout {
-                        alignment: center;
-                        ToggleSwitch {
-                            checked: root.clean-appearance;
-                            toggled(v) => { root.clean-toggled(v); }
-                        }
-                    }
+                SettingsNavRow {
+                    icon: Icons.file-text;
+                    label: "Reading";
+                    active: root.active-section == 1;
+                    clicked => { root.active-section = 1; root.show-licenses = false; }
                 }
-
-                Rectangle { height: 1px; background: Theme.line; }
-
-                SettingRow {
-                    icon: Icons.edit;
-                    tile-color: Candy.grape;
-                    title: "System Font";
-                    subtitle: "Use your CachyOS/desktop font instead of bundled Inter";
-
-                    VerticalLayout {
-                        alignment: center;
-                        ToggleSwitch {
-                            checked: root.system-font;
-                            toggled(v) => { root.font-toggled(v); }
-                        }
-                    }
+                SettingsNavRow {
+                    icon: Icons.highlighter;
+                    label: "Editing";
+                    active: root.active-section == 2;
+                    clicked => { root.active-section = 2; root.show-licenses = false; }
                 }
-
-                Rectangle { height: 1px; background: Theme.line; }
-
-                SettingRow {
-                    icon: Icons.info;
-                    tile-color: Candy.tangerine;
-                    title: "Toolbar Labels";
-                    subtitle: "Show text captions beside viewer toolbar actions";
-
-                    VerticalLayout {
-                        alignment: center;
-                        ToggleSwitch {
-                            checked: root.toolbar-labels;
-                            toggled(v) => { root.labels-toggled(v); }
-                        }
-                    }
+                SettingsNavRow {
+                    icon: Icons.folder-open;
+                    label: "Files";
+                    active: root.active-section == 3;
+                    clicked => { root.active-section = 3; root.show-licenses = false; }
                 }
-            }
-        }
-
-        // Reading & Annotations
-        Text {
-            text: "READING & ANNOTATIONS";
-            font-family: Theme.font-sans;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 1.2px;
-            color: Theme.ink-soft;
-        }
-
-        GlassPanel {
-            VerticalLayout {
-                padding: 18px;
-                spacing: 10px;
-
-                SettingRow {
-                    icon: Icons.zoom-in;
-                    tile-color: Candy.lime;
-                    title: "Default Zoom";
-                    subtitle: "Starting scale when opening PDF and Word documents";
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        DeskChip { label: "100%"; selected: root.default-zoom-pct == 100; clicked => { root.default-zoom-pct = 100; root.zoom-changed(100); } }
-                        DeskChip { label: "125%"; selected: root.default-zoom-pct == 125; clicked => { root.default-zoom-pct = 125; root.zoom-changed(125); } }
-                        DeskChip { label: "150%"; selected: root.default-zoom-pct == 150; clicked => { root.default-zoom-pct = 150; root.zoom-changed(150); } }
-                    }
-                }
-
-                Rectangle { height: 1px; background: Theme.line; }
-
-                SettingRow {
-                    icon: Icons.moon;
-                    tile-color: Candy.bubblegum;
-                    title: "Invert PDF Pages at Night";
-                    subtitle: "Apply dark reading colors to PDFs when opened";
-
-                    VerticalLayout {
-                        alignment: center;
-                        ToggleSwitch {
-                            checked: root.reading-night-mode;
-                            toggled(v) => { root.night-toggled(v); }
-                        }
-                    }
-                }
-
-                Rectangle { height: 1px; background: Theme.line; }
-
-                SettingRow {
+                SettingsNavRow {
                     icon: Icons.keyboard;
-                    tile-color: Candy.grape;
-                    title: "Keyboard Shortcuts";
-                    subtitle: "View all navigation, zoom, and editing shortcuts (or press ? / Ctrl+/)";
-
-                    VerticalLayout {
-                        alignment: center;
-                        CandyPill {
-                            pill-height: 30px;
-                            label: "View";
-                            filled: false;
-                            clicked => { root.open-shortcuts(); }
-                        }
-                    }
+                    label: "Shortcuts";
+                    active: root.active-section == 4;
+                    clicked => { root.active-section = 4; root.show-licenses = false; }
+                }
+                Rectangle { height: 4px; }
+                Rectangle { height: 1px; background: Theme.line; }
+                Rectangle { height: 2px; }
+                SettingsNavRow {
+                    icon: Icons.info;
+                    label: "About";
+                    active: root.active-section == 5;
+                    clicked => { root.active-section = 5; root.show-licenses = false; }
                 }
             }
         }
 
-        // Storage & Engine Info
-        Text {
-            text: "STORAGE & ENGINE";
-            font-family: Theme.font-sans;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 1.2px;
-            color: Theme.ink-soft;
-        }
+        // ==================== PANE 2: Section Detail ====================
+        content-panel := GlassPanel {
+            horizontal-stretch: 1;
+            min-width: 240px;
 
-        GlassPanel {
-            VerticalLayout {
-                padding: 18px;
-                spacing: 8px;
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: detail.preferred-height + 36px;
 
-                HorizontalLayout {
-                    Text { text: "Engine Version"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
-                    Text { text: root.engine-version + " (" + root.tool-count + " automation tools, direct Rust)"; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; }
-                }
-                HorizontalLayout {
-                    Text { text: "Config Directory"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
-                    Text { text: root.config-path; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; overflow: elide; }
-                }
-                HorizontalLayout {
-                    Text { text: "Data Directory"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
-                    Text { text: root.data-path; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; overflow: elide; }
-                }
-                HorizontalLayout {
-                    Text { text: "Platform"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; width: 160px; }
-                    Text { text: "Linux x86_64 · Slint + XDG Desktop Portals (ashpd)"; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; }
+                detail := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    padding: 22px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    // ---- Section 0: Appearance ----
+                    if root.active-section == 0: VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "Appearance";
+                            font-family: Theme.font-display;
+                            font-size: 20px * Theme.ui-scale;
+                            font-weight: 600;
+                            color: Theme.ink;
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Theme.dark ? Icons.moon : Icons.sun;
+                            title: "Theme";
+                            subtitle: "Light sky aurora, dark navy aurora, or follow system preference";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                DeskChip { label: "System"; selected: root.theme-choice == 0; clicked => { root.theme-choice = 0; root.theme-changed(0); } }
+                                DeskChip { label: "Light"; selected: root.theme-choice == 1; clicked => { root.theme-choice = 1; root.theme-changed(1); } }
+                                DeskChip { label: "Dark"; selected: root.theme-choice == 2; clicked => { root.theme-choice = 2; root.theme-changed(2); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.grid;
+                            title: "Clean Flat Appearance";
+                            subtitle: "Solid neutral surfaces instead of aurora wallpaper and glass blur";
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: root.clean-appearance;
+                                    toggled(v) => { root.clean-toggled(v); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.layers;
+                            title: "Glass Intensity";
+                            subtitle: "Control frosted aurora blur strength on panels and cards";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                DeskChip { label: "Off"; selected: root.glass-intensity == 0; clicked => { root.glass-intensity = 0; root.glass-intensity-changed(0); } }
+                                DeskChip { label: "Light"; selected: root.glass-intensity == 1; clicked => { root.glass-intensity = 1; root.glass-intensity-changed(1); } }
+                                DeskChip { label: "Full"; selected: root.glass-intensity == 2; clicked => { root.glass-intensity = 2; root.glass-intensity-changed(2); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.minimize;
+                            title: "Reduce Motion";
+                            subtitle: "Disable pulsing thumbnail skeletons and non-essential animations";
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: root.reduce-motion;
+                                    toggled(v) => { root.reduce-motion-toggled(v); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.text-type;
+                            title: "Interface Size";
+                            subtitle: "Scale settings and interface label readability";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                DeskChip { label: "90%"; selected: root.ui-scale-pct == 90; clicked => { root.ui-scale-pct = 90; root.ui-scale-changed(90); } }
+                                DeskChip { label: "100%"; selected: root.ui-scale-pct == 100; clicked => { root.ui-scale-pct = 100; root.ui-scale-changed(100); } }
+                                DeskChip { label: "115%"; selected: root.ui-scale-pct == 115; clicked => { root.ui-scale-pct = 115; root.ui-scale-changed(115); } }
+                                DeskChip { label: "125%"; selected: root.ui-scale-pct == 125; clicked => { root.ui-scale-pct = 125; root.ui-scale-changed(125); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.edit;
+                            title: "System Font";
+                            subtitle: "Use your desktop font instead of bundled Inter and Outfit";
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: root.system-font;
+                                    toggled(v) => { root.font-toggled(v); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.align-left;
+                            title: "Toolbar Labels";
+                            subtitle: "Show text captions beside viewer toolbar actions";
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: root.toolbar-labels;
+                                    toggled(v) => { root.labels-toggled(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Section 1: Reading ----
+                    if root.active-section == 1: VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "Reading";
+                            font-family: Theme.font-display;
+                            font-size: 20px * Theme.ui-scale;
+                            font-weight: 600;
+                            color: Theme.ink;
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.zoom-in;
+                            title: "Default Zoom";
+                            subtitle: "Starting scale when opening PDF and Word documents";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                DeskChip { label: "75%"; selected: root.default-zoom-pct == 75; clicked => { root.default-zoom-pct = 75; root.zoom-changed(75); } }
+                                DeskChip { label: "100%"; selected: root.default-zoom-pct == 100; clicked => { root.default-zoom-pct = 100; root.zoom-changed(100); } }
+                                DeskChip { label: "125%"; selected: root.default-zoom-pct == 125; clicked => { root.default-zoom-pct = 125; root.zoom-changed(125); } }
+                                DeskChip { label: "150%"; selected: root.default-zoom-pct == 150; clicked => { root.default-zoom-pct = 150; root.zoom-changed(150); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.bookmark;
+                            title: "Remember Last Page";
+                            subtitle: "Reopen recent documents at the page where you left off";
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: root.remember-last-page;
+                                    toggled(v) => { root.remember-last-page-toggled(v); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.moon;
+                            title: "Invert PDF Pages at Night";
+                            subtitle: "Apply dark reading colors to PDFs when opened";
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: root.reading-night-mode;
+                                    toggled(v) => { root.night-toggled(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Section 2: Editing ----
+                    if root.active-section == 2: VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "Editing";
+                            font-family: Theme.font-display;
+                            font-size: 20px * Theme.ui-scale;
+                            font-weight: 600;
+                            color: Theme.ink;
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.highlighter;
+                            title: "Default Highlight Colour";
+                            subtitle: "Translucent pastel swatch selected by default when opening documents";
+                            HorizontalLayout {
+                                spacing: 7px;
+                                alignment: center;
+                                SwatchDot { swatch-color: #FFF066; selected: root.default-highlight-color-idx == 0; clicked => { root.default-highlight-color-idx = 0; root.default-highlight-changed(0); } }
+                                SwatchDot { swatch-color: #86EFAC; selected: root.default-highlight-color-idx == 1; clicked => { root.default-highlight-color-idx = 1; root.default-highlight-changed(1); } }
+                                SwatchDot { swatch-color: #93C5FD; selected: root.default-highlight-color-idx == 2; clicked => { root.default-highlight-color-idx = 2; root.default-highlight-changed(2); } }
+                                SwatchDot { swatch-color: #F9A8D4; selected: root.default-highlight-color-idx == 3; clicked => { root.default-highlight-color-idx = 3; root.default-highlight-changed(3); } }
+                                SwatchDot { swatch-color: #FED7AA; selected: root.default-highlight-color-idx == 4; clicked => { root.default-highlight-color-idx = 4; root.default-highlight-changed(4); } }
+                                SwatchDot { swatch-color: #DDD6FE; selected: root.default-highlight-color-idx == 5; clicked => { root.default-highlight-color-idx = 5; root.default-highlight-changed(5); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.save;
+                            title: "Confirm Before Closing Unsaved Documents";
+                            subtitle: "Ask before discarding unsaved edits when closing a document tab";
+                            VerticalLayout {
+                                alignment: center;
+                                ToggleSwitch {
+                                    checked: root.confirm-unsaved-close;
+                                    toggled(v) => { root.confirm-unsaved-toggled(v); }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Section 3: Files ----
+                    if root.active-section == 3: VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "Files";
+                            font-family: Theme.font-display;
+                            font-size: 20px * Theme.ui-scale;
+                            font-weight: 600;
+                            color: Theme.ink;
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.file-text;
+                            title: "Recent Files Limit";
+                            subtitle: "Maximum number of recent documents kept on the Desk";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                DeskChip { label: "10"; selected: root.recents-limit == 10; clicked => { root.recents-limit = 10; root.recents-limit-changed(10); } }
+                                DeskChip { label: "20"; selected: root.recents-limit == 20; clicked => { root.recents-limit = 20; root.recents-limit-changed(20); } }
+                                DeskChip { label: "40"; selected: root.recents-limit == 40; clicked => { root.recents-limit = 40; root.recents-limit-changed(40); } }
+                                DeskChip { label: "80"; selected: root.recents-limit == 80; clicked => { root.recents-limit = 80; root.recents-limit-changed(80); } }
+                                CandyPill { pill-height: 30px; label: "Clear recents"; filled: false; clicked => { root.clear-recents(); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.folder-open;
+                            title: "Local Data Folder";
+                            subtitle: "Open the folder storing your library, notes, and crash log";
+                            VerticalLayout {
+                                alignment: center;
+                                CandyPill { pill-height: 30px; label: "Open Data Folder"; filled: false; clicked => { root.open-data-folder(); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        SettingRow {
+                            icon: Icons.download;
+                            title: "Settings Backup";
+                            subtitle: "Export or restore settings.json";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: center;
+                                CandyPill { pill-height: 30px; label: "Export"; filled: false; clicked => { root.export-settings-backup(); } }
+                                CandyPill { pill-height: 30px; label: "Import"; filled: false; clicked => { root.import-settings-backup(); } }
+                            }
+                        }
+                    }
+
+                    // ---- Section 4: Shortcuts ----
+                    if root.active-section == 4: VerticalLayout {
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            Text {
+                                text: "Shortcuts";
+                                font-family: Theme.font-display;
+                                font-size: 20px * Theme.ui-scale;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            CandyPill {
+                                pill-height: 30px;
+                                label: "Open Full Reference";
+                                filled: false;
+                                clicked => { root.open-shortcuts(); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        ShortcutRow { desc: "Open document"; keys: "Ctrl + O"; }
+                        ShortcutRow { desc: "Save current document or note"; keys: "Ctrl + S"; }
+                        ShortcutRow { desc: "Find inside document"; keys: "Ctrl + F"; }
+                        ShortcutRow { desc: "Undo / Redo"; keys: "Ctrl + Z / Y"; }
+                        ShortcutRow { desc: "Zoom in / out / reset"; keys: "Ctrl + + / − / 0"; }
+                        ShortcutRow { desc: "Toggle vertical / horizontal reading"; keys: "Ctrl + M"; }
+                        ShortcutRow { desc: "Toggle fullscreen reading"; keys: "F11"; }
+                        ShortcutRow { desc: "Start presentation (PPTX)"; keys: "F5"; }
+                        ShortcutRow { desc: "Blackout screen (presenting)"; keys: "B / ."; }
+                        ShortcutRow { desc: "Keyboard shortcuts overlay"; keys: "? / Ctrl + /"; }
+                    }
+
+                    // ---- Section 5: About & Licenses ----
+                    if root.active-section == 5 && !root.show-licenses: VerticalLayout {
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 44px;
+                                    height: 44px;
+                                    border-radius: 12px;
+                                    background: Theme.primary.with-alpha(Theme.dark ? 0.22 : 0.12);
+                                    Icon {
+                                        data: Icons.app-mark-front;
+                                        icon-size: 22px;
+                                        tint: Theme.primary;
+                                        x: 11px;
+                                        y: 11px;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: Theme.app-name + " " + root.app-version;
+                                    font-family: Theme.font-display;
+                                    font-size: 22px * Theme.ui-scale;
+                                    font-weight: 700;
+                                    color: Theme.ink;
+                                }
+                                Text {
+                                    text: "MIT OR Apache-2.0 · Built with Slint (GPLv3)";
+                                    font-family: Theme.font-sans;
+                                    font-size: 12.5px * Theme.ui-scale;
+                                    color: Theme.ink-soft;
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        Text {
+                            text: "Credits: upstream Artefact (ArtefactApp/Artefact) and the authors of the PdfCraft, WordCraft, DeckCraft, GridCraft, and LightCraft engines.";
+                            font-family: Theme.font-sans;
+                            font-size: 12.5px * Theme.ui-scale;
+                            color: Theme.ink-soft;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        InfoLine { label: "Engine Version"; value: root.engine-version; }
+                        InfoLine { label: "Config Directory"; value: root.config-path; }
+                        InfoLine { label: "Data Directory"; value: root.data-path; }
+                        InfoLine { label: "Platform"; value: "Linux x86_64 · Slint + XDG Desktop Portals (ashpd)"; }
+
+                        Rectangle { height: 6px; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            CandyPill {
+                                pill-height: 32px;
+                                label: "Copy diagnostics";
+                                icon: Icons.copy;
+                                tint: Theme.primary;
+                                clicked => { root.copy-diagnostics(); }
+                            }
+                            CandyPill {
+                                pill-height: 32px;
+                                label: "Licenses";
+                                icon: Icons.file-text;
+                                filled: false;
+                                clicked => { root.show-licenses = true; }
+                            }
+                        }
+                    }
+
+                    if root.active-section == 5 && root.show-licenses: VerticalLayout {
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            CandyPill {
+                                pill-height: 30px;
+                                label: "Back to About";
+                                icon: Icons.arrow-left;
+                                filled: false;
+                                clicked => { root.show-licenses = false; }
+                            }
+                            Text {
+                                text: "Third-Party Licenses & Attribution";
+                                font-family: Theme.font-display;
+                                font-size: 18px * Theme.ui-scale;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+
+                        Text {
+                            text: root.attribution-text;
+                            font-family: Theme.font-mono;
+                            font-size: 11px;
+                            color: Theme.ink-soft;
+                            wrap: word-wrap;
+                        }
+                    }
                 }
             }
         }
