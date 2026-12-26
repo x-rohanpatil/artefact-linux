@@ -477,7 +477,11 @@ export component MainWindow inherits Window {
         Theme.toolbar-labels = root.toolbar-labels;
         Theme.system-font = root.system-font;
         Theme.reader-dark-canvas = root.reader-dark-canvas;
+        Theme.win-w = root.width;
+        Theme.win-h = root.height;
     }
+    changed width => { Theme.win-w = self.width; }
+    changed height => { Theme.win-h = self.height; }
 
     // Keyboard shortcuts scope
     key-scope := FocusScope {
@@ -754,36 +758,21 @@ export component MainWindow inherits Window {
             reject
         }
 
-        // Aurora wallpaper gradient
+        // Aurora wallpaper (bundled image in Glass mode; flat canvas in Clean mode)
         Rectangle {
             width: parent.width;
             height: parent.height;
-            background: @linear-gradient(155deg, Theme.wall-top 0%, Theme.wall-mid 48%, Theme.wall-bot 100%);
+            background: Theme.wall-top;
 
-            // Soft aurora blooms (disabled in Clean mode)
-            if !Theme.clean: Rectangle {
-                x: -120px;
-                y: -140px;
-                width: 620px;
-                height: 620px;
-                border-radius: 310px;
-                background: @radial-gradient(circle, Theme.bloom-a 0%, transparent 72%);
-            }
-            if !Theme.clean: Rectangle {
-                x: parent.width - 420px;
-                y: -80px;
-                width: 640px;
-                height: 640px;
-                border-radius: 320px;
-                background: @radial-gradient(circle, Theme.bloom-b 0%, transparent 72%);
-            }
-            if !Theme.clean: Rectangle {
-                x: parent.width * 0.35;
-                y: parent.height - 340px;
-                width: 580px;
-                height: 580px;
-                border-radius: 290px;
-                background: @radial-gradient(circle, Theme.bloom-c 0%, transparent 72%);
+            if !Theme.clean: Image {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                source: Theme.dark
+                    ? @image-url("../assets/wallpaper/aurora_dark.jpg")
+                    : @image-url("../assets/wallpaper/aurora_light.jpg");
+                image-fit: cover;
             }
 
             // Main app layout: Sidebar + Content View

@@ -3,13 +3,103 @@
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 
+// 3-level frosted liquid-glass surface (0=surface, 1=raised, 2=overlay).
+// Uses pre-blurred aurora clipped to window coordinates via source-clip; falls back to
+// opaque frosted white over document pages or solid flat panel in Clean mode.
 export component GlassPanel inherits Rectangle {
     in property <length> corner: Theme.radius-card;
+    in property <int> level: 0; // 0=surface, 1=raised, 2=overlay
+    in property <bool> over-document: false;
+
+    private property <float> img-w: Theme.dark ? 740.0 : 1024.0;
+    private property <float> img-h: Theme.dark ? 1233.0 : 1536.0;
+    private property <float> ww: Math.max(1.0, Theme.win-w / 1px);
+    private property <float> wh: Math.max(1.0, Theme.win-h / 1px);
+    private property <float> cov-scale: Math.max(ww / img-w, wh / img-h);
+    private property <float> cov-ox: (img-w - ww / cov-scale) * 0.5;
+    private property <float> cov-oy: (img-h - wh / cov-scale) * 0.5;
+    private property <float> clip-x: Math.clamp(cov-ox + (self.absolute-position.x / 1px) / cov-scale, 0.0, img-w - 1.0);
+    private property <float> clip-y: Math.clamp(cov-oy + (self.absolute-position.y / 1px) / cov-scale, 0.0, img-h - 1.0);
+    private property <float> clip-w: Math.clamp((self.width / 1px) / cov-scale, 1.0, img-w - clip-x);
+    private property <float> clip-h: Math.clamp((self.height / 1px) / cov-scale, 1.0, img-h - clip-y);
+
     border-radius: corner;
-    background: Theme.frost;
-    border-width: 1px;
-    border-color: Theme.rim;
-    clip: true;
+    background: transparent;
+    drop-shadow-blur: (Theme.clean || over-document) ? 0px : (level == 2 ? 32px : (level == 1 ? 18px : 10px));
+    drop-shadow-offset-y: (Theme.clean || over-document) ? 0px : (level == 2 ? 12px : (level == 1 ? 6px : 3px));
+    drop-shadow-color: Theme.dark
+        ? (level == 2 ? #0000007A : (level == 1 ? #00000055 : #00000038))
+        : (level == 2 ? #17203338 : (level == 1 ? #17203324 : #17203316));
+
+    // Inner clipped container holding blurred aurora slice, milky wash, specular rim, and children
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: root.corner;
+        clip: true;
+        background: Theme.clean
+            ? Theme.solid-panel
+            : (root.over-document
+                ? (Theme.dark ? #1A1B3CF7 : #FFFFFFF7)
+                : (Theme.dark
+                    ? (root.level == 2 ? #1B1F3FBD : (root.level == 1 ? #20254B88 : #1E22446E))
+                    : (root.level == 2 ? #FFFFFFC8 : (root.level == 1 ? #FFFFFFA0 : #FFFFFF82))));
+
+        // Source-clipped pre-blurred aurora wallpaper (skipped in Clean mode or over document pages)
+        if !Theme.clean && !root.over-document: Image {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            source: Theme.dark ? Theme.aurora-dark-blur : Theme.aurora-light-blur;
+            image-fit: fill;
+            source-clip-x: Math.round(root.clip-x);
+            source-clip-y: Math.round(root.clip-y);
+            source-clip-width: Math.max(1, Math.round(root.clip-w));
+            source-clip-height: Math.max(1, Math.round(root.clip-h));
+            opacity: root.level == 2 ? 0.55 : (root.level == 1 ? 0.72 : 0.85);
+        }
+
+        // Milky translucent tint over the blurred slice so foreground text remains crisp
+        if !Theme.clean && !root.over-document: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            background: Theme.dark
+                ? (root.level == 2 ? #1B1F3FAD : (root.level == 1 ? #1D22467A : #1D224658))
+                : (root.level == 2 ? #FFFFFFBC : (root.level == 1 ? #FFFFFF8E : #FFFFFF6E));
+        }
+
+        // Top specular 1px highlight
+        if !Theme.clean && !root.over-document: Rectangle {
+            x: root.corner * 0.55;
+            y: 1px;
+            width: Math.max(0px, parent.width - root.corner * 1.1);
+            height: 1px;
+            background: @linear-gradient(90deg, transparent 0%, (Theme.dark ? #FFFFFF3D : #FFFFFFD8) 50%, transparent 100%);
+        }
+
+        @children
+    }
+
+    // Crisp 1px gradient glass border drawn above inner clip
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: root.corner;
+        background: transparent;
+        border-width: 1px;
+        border-color: Theme.clean
+            ? Theme.line
+            : (root.over-document
+                ? Theme.rim
+                : @linear-gradient(180deg, (Theme.dark ? #FFFFFF47 : #FFFFFFE0) 0%, (Theme.dark ? #FFFFFF12 : #FFFFFF38) 100%));
+    }
 }
 
 export component IconBtn inherits Rectangle {

@@ -22,6 +22,11 @@ export global Theme {
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
     in-out property <bool> reader-dark-canvas: false;
+    in-out property <length> win-w: 1280px;
+    in-out property <length> win-h: 820px;
+
+    out property <image> aurora-light-blur: @image-url("../assets/wallpaper/aurora_light_blur.jpg");
+    out property <image> aurora-dark-blur: @image-url("../assets/wallpaper/aurora_dark_blur.jpg");
 
     out property <string> font-sans: system-font ? "" : "Inter";
     out property <string> font-display: system-font ? "" : "Outfit";
