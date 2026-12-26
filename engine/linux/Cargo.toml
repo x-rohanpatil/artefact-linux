@@ -59,5 +59,8 @@ uuid = { version = "1", features = ["v4"] }
 log = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+i-slint-backend-testing = "1.19.1"
+
 [build-dependencies]
 slint-build = "1.19.1"

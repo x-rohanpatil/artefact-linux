@@ -115,12 +115,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for PinchState {
         {
             match interface.as_str() {
                 "wl_seat" if state.seat.is_none() => {
-                    let v = version.min(5).max(1);
+                    let v = version.clamp(1, 5);
                     let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, v, qh, ());
                     state.seat = Some(seat);
                 }
                 "zwp_pointer_gestures_v1" if state.gestures.is_none() => {
-                    let v = version.min(3).max(1);
+                    let v = version.clamp(1, 3);
                     let g = registry
                         .bind::<zwp_pointer_gestures_v1::ZwpPointerGesturesV1, _, _>(
                             name, v, qh, (),

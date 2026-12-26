@@ -209,7 +209,7 @@ impl SheetViewState {
 
     fn apply_axes_pt(&mut self, col_widths_pt: &[f32], total_rows: u32, total_cols: u32) {
         self.total_rows = total_rows.max(100);
-        let cols_len = total_cols.max(26).min(512) as usize;
+        let cols_len = total_cols.clamp(26, 512) as usize;
         self.total_cols = cols_len as u32;
         self.col_widths_px = (0..cols_len)
             .map(|c| {
@@ -651,7 +651,7 @@ fn sheet_reload_metadata_and_view(
         if let Some(info) = all_sheets.get(sheet as usize).cloned() {
             state.sheets = all_sheets;
             let total_rows = info.rows.max(100);
-            let total_cols = info.cols.max(26).min(512);
+            let total_cols = info.cols.clamp(26, 512);
             if reload_axes {
                 let col_widths_pt = engine
                     .sheet_axes_range(doc_id, sheet, 0, 1, 0, total_cols)
@@ -2093,7 +2093,7 @@ fn update_selection_rects(
     };
     let (start, end) = if g0 <= g1 { (g0, g1.saturating_add(1)) } else { (g1, g0.saturating_add(1)) };
     let range = TextRange { page, start, end };
-    let flat = engine.text_rects(doc_id, range.clone()).unwrap_or_default();
+    let flat = engine.text_rects(doc_id, range).unwrap_or_default();
     let rects: Vec<[f32; 4]> = flat
         .chunks_exact(4)
         .map(|c| [c[0], c[1], c[2], c[3]])
@@ -2755,7 +2755,8 @@ fn handle_worker_event(
 
     match ev {
         WorkerEvent::DialogPickedFile(path) => {
-            if let Ok(abs) = std::fs::canonicalize(&path).or_else(|_| Ok::<PathBuf, ()>(path)) {
+            let abs = std::fs::canonicalize(&path).unwrap_or(path);
+            {
                 let p = abs.to_string_lossy().into_owned();
                 if let Some(existing_idx) = st.open_docs.iter().position(|t| t.path == p) {
                     save_active_doc_snapshot(&ui, &mut st);
@@ -2953,7 +2954,7 @@ fn handle_worker_event(
                 return;
             }
             let total_rows = info.rows.max(100);
-            let total_cols = info.cols.max(26).min(512);
+            let total_cols = info.cols.clamp(26, 512);
             st.sheet_view.apply_axes_pt(&col_widths_pt, total_rows, total_cols);
             st.sheet_view.visible_cells.clear();
             for cv in cells {
@@ -7869,7 +7870,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     best = best.max(measure(&cv.text, cv.bold));
                 }
             }
-            let sample_rows = s.sheet_view.total_rows.min(300).max(1);
+            let sample_rows = s.sheet_view.total_rows.clamp(1, 300);
             if let Ok(cells) = eng.sheet_cells_range(doc_id, sheet, 0, sample_rows, col as u32, 1) {
                 for cv in cells {
                     best = best.max(measure(&cv.text, cv.bold));
@@ -8242,7 +8243,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             for ev in events.drain(..) {
                 match ev {
-                    wayland_gestures::PinchEvent::Begin { fingers } if fingers == 2 => {
+                    wayland_gestures::PinchEvent::Begin { fingers: 2 } => {
                         let mut s = st.borrow_mut();
                         s.pinch_active = true;
                         s.pinch_start_zoom = s.zoom_f;
@@ -8303,6 +8304,23 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    wire_modal_backdrop(&ui, &ui_weak, &worker, &backdrop_req_id);
+
+    ui.run()?;
+    drop(wayland_poll_timer);
+    drop(wayland_attach_timer);
+    drop(wayland_pinch);
+    worker.send(WorkerJob::Shutdown);
+    engine.release_memory();
+    Ok(())
+}
+
+fn wire_modal_backdrop(
+    ui: &MainWindow,
+    ui_weak: &Weak<MainWindow>,
+    worker: &Arc<WorkerPool>,
+    backdrop_req_id: &Arc<AtomicU64>,
+) {
     {
         let bri = backdrop_req_id.clone();
         let w = worker.clone();
@@ -8354,12 +8372,562 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+}
 
-    ui.run()?;
-    drop(wayland_poll_timer);
-    drop(wayland_attach_timer);
-    drop(wayland_pinch);
-    worker.send(WorkerJob::Shutdown);
-    engine.release_memory();
-    Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "artefact_linux_test_{}_{}",
+            label,
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    /// Writes a minimal valid uncompressed (STORE) ZIP archive for DOCX smoke testing.
+    fn write_stored_zip(path: &Path, entries: &[(&str, &[u8])]) -> std::io::Result<()> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for &(name, data) in entries {
+            let offset = out.len() as u32;
+            let name_bytes = name.as_bytes();
+            let crc = crc32(data);
+            let size = data.len() as u32;
+            // Local file header
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes()); // version
+            out.extend_from_slice(&0u16.to_le_bytes()); // flags
+            out.extend_from_slice(&0u16.to_le_bytes()); // method STORE
+            out.extend_from_slice(&0u16.to_le_bytes()); // time
+            out.extend_from_slice(&0u16.to_le_bytes()); // date
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            // Central directory header
+            cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&crc.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(name_bytes);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = cd.len() as u32;
+        out.extend_from_slice(&cd);
+        let count = entries.len() as u16;
+        // End of central directory
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        std::fs::write(path, out)
+    }
+
+    fn make_minimal_docx(path: &Path) {
+        let content_types = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+        let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+        let doc = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Hello Artefact DOCX</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#;
+        write_stored_zip(
+            path,
+            &[
+                ("[Content_Types].xml", content_types),
+                ("_rels/.rels", rels),
+                ("word/document.xml", doc),
+            ],
+        )
+        .expect("write minimal docx");
+    }
+
+    fn make_minimal_pptx(path: &Path) {
+        let mut pres = deckcraft_model::Presentation::default();
+        let new_id = deckcraft_model::SlideId(pres.alloc_id().expect("slide id"));
+        pres.slides.push(Arc::new(deckcraft_model::Slide {
+            id: new_id,
+            ..deckcraft_model::Slide::default()
+        }));
+        let bytes = deckcraft_pptx::export(&pres).expect("export minimal pptx");
+        std::fs::write(path, bytes).expect("write minimal pptx");
+    }
+
+    #[test]
+    fn ui_smoke_pages_modals_and_stale_backdrop() {
+        i_slint_backend_testing::init_no_event_loop();
+        let tmp = make_temp_dir("ui");
+        let paths = AppPaths {
+            settings_file: tmp.join("settings.json"),
+            library_file: tmp.join("library.json"),
+            config_dir: tmp.clone(),
+            data_dir: tmp.clone(),
+            cache_dir: tmp.clone(),
+        };
+        let engine = Arc::new(EngineBridge::new());
+        let req_counter = Arc::new(AtomicU64::new(0));
+        let backdrop_req_id = Arc::new(AtomicU64::new(0));
+        let worker = Arc::new(WorkerPool::spawn(engine.clone(), |_| {}));
+        let ui = MainWindow::new().expect("create MainWindow");
+        let ui_weak = ui.as_weak();
+
+        let grid_cols_model = Rc::new(VecModel::<GridColHeader>::default());
+        let grid_rows_model = Rc::new(VecModel::<GridRowHeader>::default());
+        let grid_cells_model = Rc::new(VecModel::<GridCellData>::default());
+        let library = paths.load_library();
+        let state = Rc::new(RefCell::new(AppState {
+            paths,
+            settings: AppSettings::default(),
+            library,
+            thumbs: HashMap::new(),
+            open_docs: Vec::new(),
+            active_doc_idx: None,
+            active_doc: None,
+            active_doc_path: None,
+            pending_password_path: None,
+            doc_pages: Vec::new(),
+            word_page_rotations: HashMap::new(),
+            deck_session: None,
+            doc_outline: Vec::new(),
+            doc_comments: Vec::new(),
+            search_query: String::new(),
+            search_hits: Vec::new(),
+            active_hit_idx: -1,
+            page_manager_selected: HashSet::new(),
+            sel_page: None,
+            sel_anchor_glyph: None,
+            sel_end_glyph: None,
+            sel_rects: Vec::new(),
+            sel_text: String::new(),
+            sel_word_anchor: None,
+            sel_word_focus: None,
+            pending_markups: Vec::new(),
+            ink_page: None,
+            ink_stroke: Vec::new(),
+            pdf_text_pos: None,
+            added_texts: Vec::new(),
+            sig_strokes: Vec::new(),
+            form_widgets: Vec::new(),
+            layout: DocLayout::default(),
+            page_cache: PageCache::default(),
+            view_mode: 0,
+            last_visible_key: None,
+            current_page: 0,
+            zoom_pct: 100,
+            zoom_f: 100.0,
+            settle_render_timer: Timer::default(),
+            pill_hide_timer: Timer::default(),
+            thumb_hide_timer: Timer::default(),
+            thumb_preview_timer: Timer::default(),
+            thumb_dragging: false,
+            thumb_hovered: false,
+            present_hide_timer: Timer::default(),
+            present_pill_hovered: false,
+            present_prev_fullscreen: false,
+            hud_hovered: false,
+            dragging: false,
+            scroll_target_x: 0.0,
+            scroll_target_y: 0.0,
+            scroll_last_x: 0.0,
+            scroll_last_y: 0.0,
+            scroll_min_x: 0.0,
+            scroll_min_y: 0.0,
+            last_viewport_w: 1200.0,
+            last_viewport_h: 800.0,
+            last_cursor_canvas_x: 0.0,
+            last_cursor_canvas_y: 0.0,
+            pinch_active: false,
+            pinch_start_zoom: 100.0,
+            scroll_active: false,
+            scroll_timer: Timer::default(),
+            active_sheet: 0,
+            sheets: Vec::new(),
+            selected_row: 0,
+            selected_col: 0,
+            sheet_view: SheetViewState::default(),
+            grid_cols_model,
+            grid_rows_model,
+            grid_cells_model,
+            active_note_id: None,
+            notes_view_mode: 0,
+            notes_active_list_id: String::new(),
+            notes_active_tag: String::new(),
+            inspector_kind: 0,
+            active_task_id: None,
+            desk_filter: 0,
+            desk_search: String::new(),
+            last_page_text: String::new(),
+            toast_timer: Timer::default(),
+        }));
+
+        // Wire exact production modal backdrop handlers + modal action callbacks
+        wire_modal_backdrop(&ui, &ui_weak, &worker, &backdrop_req_id);
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_task_save(move |title, desc, list_id, due| {
+                let mut s = st.borrow_mut();
+                if let Some(tid) = s.active_task_id.clone() {
+                    if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                        t.title = title.to_string();
+                        t.description = desc.to_string();
+                        t.list_id = list_id.to_string();
+                        t.due_date = due.trim().to_string();
+                        t.touch();
+                    }
+                    s.inspector_kind = 0;
+                    if let Some(u) = ui_w.upgrade() {
+                        sync_inspector(&u, &s);
+                    }
+                }
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_note_save(move |title, body, tone| {
+                let mut s = st.borrow_mut();
+                if let Some(id) = s.active_note_id.clone() {
+                    if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
+                        n.title = title.to_string();
+                        n.body = body.to_string();
+                        n.tone = tone.clamp(0, 7);
+                        n.touch();
+                    }
+                    s.inspector_kind = 0;
+                    if let Some(u) = ui_w.upgrade() {
+                        sync_inspector(&u, &s);
+                    }
+                }
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_notes_close_inspector(move || {
+                let mut s = st.borrow_mut();
+                s.inspector_kind = 0;
+                if let Some(u) = ui_w.upgrade() {
+                    sync_inspector(&u, &s);
+                }
+            });
+        }
+        {
+            let ui_w = ui_weak.clone();
+            ui.on_cancel_password(move || {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_password_modal_open(false);
+                }
+            });
+        }
+        {
+            let ui_w = ui_weak.clone();
+            ui.on_submit_password(move |_pw| {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_password_modal_open(false);
+                }
+            });
+        }
+
+        // Visit every top-level page in light, dark, and clean flat modes
+        for clean in [false, true] {
+            ui.set_clean_appearance(clean);
+            for dark in [false, true] {
+                ui.set_dark_mode(dark);
+                for tab in [0, 2, 3, 4] {
+                    ui.set_active_tab(tab);
+                    let found = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                        &ui, "Rectangle",
+                    )
+                    .next();
+                    assert!(found.is_some(), "expected rendered elements on tab {tab}");
+                }
+            }
+        }
+        ui.set_clean_appearance(false);
+        ui.set_dark_mode(false);
+
+        // Open and close every modal and invoke inner callbacks (including re-entrant borrows)
+        ui.set_shortcuts_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.set_shortcuts_modal_open(false);
+        assert!(!ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_page_manager_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_page_manager_select_all();
+        ui.invoke_page_manager_clear();
+        ui.invoke_page_manager_rotate(90);
+        ui.invoke_page_manager_move(-1);
+        ui.invoke_page_manager_extract();
+        ui.invoke_page_manager_delete_selected();
+        ui.set_page_manager_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_split_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_viewer_run_split(1);
+        ui.set_split_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_signature_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_sig_clear();
+        ui.invoke_sig_apply_drawn();
+        ui.invoke_sig_apply_typed("Test".into());
+        ui.set_signature_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_forms_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_form_apply_all();
+        ui.set_forms_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_password_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_submit_password("secret".into());
+        assert!(!ui.get_password_modal_open());
+        ui.invoke_modal_backdrop_clear();
+        ui.set_password_modal_open(true);
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_cancel_password();
+        assert!(!ui.get_password_modal_open());
+        ui.invoke_modal_backdrop_clear();
+
+        // Task/checklist modal: Save + Close while AppState is mutably borrowed (Step 1 regression)
+        ui.set_active_tab(2);
+        let tid = {
+            let s = state.borrow();
+            s.library.tasks.first().map(|t| t.id.clone()).expect("seeded task")
+        };
+        {
+            let mut s = state.borrow_mut();
+            s.active_task_id = Some(tid);
+            s.inspector_kind = 1;
+            sync_inspector(&ui, &s);
+            ui.invoke_modal_backdrop_requested();
+        }
+        assert!(ui.get_any_modal_open());
+        ui.invoke_task_due_preset(1);
+        ui.invoke_task_toggle_tag("Priority".into());
+        ui.invoke_subtask_add("Item A".into());
+        ui.invoke_task_save("Updated Task".into(), "Desc".into(), "".into(), "".into());
+        {
+            // Direct regression guard: closing backdrop while AppState is mutably borrowed must not panic.
+            let _s = state.borrow_mut();
+            ui.invoke_modal_backdrop_clear();
+        }
+        assert!(!ui.get_any_modal_open());
+
+        // Re-open task modal and close via X (notes-close-inspector)
+        {
+            let mut s = state.borrow_mut();
+            s.inspector_kind = 1;
+            sync_inspector(&ui, &s);
+            ui.invoke_modal_backdrop_requested();
+        }
+        ui.invoke_notes_close_inspector();
+        {
+            let _s = state.borrow_mut();
+            ui.invoke_modal_backdrop_clear();
+        }
+        assert!(!ui.get_any_modal_open());
+
+        // Note/sticky modal: Save + Close while AppState is mutably borrowed
+        let nid = {
+            let s = state.borrow();
+            s.library.notes.first().map(|n| n.id.clone()).expect("seeded note")
+        };
+        {
+            let mut s = state.borrow_mut();
+            s.active_note_id = Some(nid);
+            s.inspector_kind = 2;
+            sync_inspector(&ui, &s);
+            ui.invoke_modal_backdrop_requested();
+        }
+        assert!(ui.get_any_modal_open());
+        ui.invoke_note_save("Updated Note".into(), "Body".into(), 2);
+        ui.invoke_modal_backdrop_clear();
+        assert!(!ui.get_any_modal_open());
+
+        // Stale blur result after modal closes must be ignored
+        ui.set_shortcuts_modal_open(true);
+        ui.invoke_modal_backdrop_requested();
+        let open_id = backdrop_req_id.load(Ordering::Acquire);
+        ui.set_shortcuts_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+        let cleared_id = backdrop_req_id.load(Ordering::Acquire);
+        assert_ne!(open_id, cleared_id, "closing modal must invalidate backdrop_req_id");
+        let sample = artefact::RenderedImage {
+            width: 4,
+            height: 4,
+            rgba: vec![200u8; 4 * 4 * 4],
+        };
+        handle_worker_event(
+            &ui_weak,
+            &state,
+            &engine,
+            &worker,
+            &req_counter,
+            &backdrop_req_id,
+            WorkerEvent::ModalBackdropReady {
+                image: sample.clone(),
+                request_id: open_id,
+            },
+        );
+        assert!(!ui.get_modal_backdrop_ready(), "stale blur must be ignored");
+
+        // Fresh blur result while modal is open must apply, then clear on close
+        ui.set_shortcuts_modal_open(true);
+        ui.invoke_modal_backdrop_requested();
+        let live_id = backdrop_req_id.load(Ordering::Acquire);
+        assert_ne!(cleared_id, live_id, "re-opening modal must advance backdrop_req_id");
+        handle_worker_event(
+            &ui_weak,
+            &state,
+            &engine,
+            &worker,
+            &req_counter,
+            &backdrop_req_id,
+            WorkerEvent::ModalBackdropReady {
+                image: sample,
+                request_id: live_id,
+            },
+        );
+        assert!(ui.get_modal_backdrop_ready(), "fresh blur must apply while open");
+        ui.set_shortcuts_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+        assert!(!ui.get_modal_backdrop_ready(), "backdrop must clear on close");
+
+        worker.send(WorkerJob::Shutdown);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn engine_opens_all_supported_formats() {
+        let tmp = make_temp_dir("formats");
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let pdf = manifest_dir.join("../mobile/tests/data/highlights-evince.pdf");
+        let xlsx = manifest_dir.join("../mobile/tests/data/charts.xlsx");
+        let docx = tmp.join("sample.docx");
+        let pptx = tmp.join("sample.pptx");
+        let md = tmp.join("sample.md");
+        let txt = tmp.join("sample.txt");
+        let csv = tmp.join("sample.csv");
+
+        make_minimal_docx(&docx);
+        make_minimal_pptx(&pptx);
+        std::fs::write(&md, "# Heading\n\n- Bullet item\n\nBody text.\n").expect("write md");
+        std::fs::write(&txt, "Plain text line 1\nPlain text line 2\n").expect("write txt");
+        std::fs::write(&csv, "Name,Score\nAda,98\nBob,91\n").expect("write csv");
+
+        let engine = EngineBridge::new();
+        let cases = [
+            ("pdf", pdf, DocumentKind::Pdf),
+            ("docx", docx, DocumentKind::Word),
+            ("xlsx", xlsx, DocumentKind::Sheets),
+            ("pptx", pptx, DocumentKind::Slides),
+            ("md", md.clone(), DocumentKind::Word),
+            ("txt", txt.clone(), DocumentKind::Word),
+            ("csv", csv, DocumentKind::Sheets),
+        ];
+
+        for (ext, path, expected_kind) in cases {
+            let path_str = path.to_string_lossy().into_owned();
+            let info = engine
+                .open(&path_str, None)
+                .unwrap_or_else(|e| panic!("failed to open {ext} ({path_str}): {e}"));
+            assert_eq!(info.kind, expected_kind, "unexpected kind for {ext}");
+            assert!(!info.pages.is_empty(), "{ext} reported 0 pages");
+            let _ = engine.close(info.id, true);
+        }
+
+        assert!(render_util::render_text_thumbnail(&md.to_string_lossy(), 240).is_some());
+        assert!(render_util::render_text_thumbnail(&txt.to_string_lossy(), 240).is_some());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn worker_blur_handles_valid_and_invalid_dimensions() {
+        let valid = artefact::RenderedImage {
+            width: 32,
+            height: 24,
+            rgba: vec![120u8; 32 * 24 * 4],
+        };
+        let out = worker::blur_rgba_downsampled(&valid, 4, 3);
+        assert_eq!(out.width, 8);
+        assert_eq!(out.height, 6);
+        assert_eq!(out.rgba.len(), 8 * 6 * 4);
+
+        let empty = artefact::RenderedImage {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+        };
+        let out_empty = worker::blur_rgba_downsampled(&empty, 4, 3);
+        assert_eq!(out_empty.width, 1);
+
+        let huge = artefact::RenderedImage {
+            width: u32::MAX,
+            height: u32::MAX,
+            rgba: vec![0u8; 4],
+        };
+        let out_huge = worker::blur_rgba_downsampled(&huge, 4, 3);
+        assert_eq!(out_huge.width, 1);
+    }
 }

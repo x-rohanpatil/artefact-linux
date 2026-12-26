@@ -232,7 +232,7 @@ impl Note {
             }
         }
         if !done.is_empty() {
-            done.extend(self.archived.drain(..));
+            done.append(&mut self.archived);
             self.archived = done;
             self.touch();
         }

@@ -582,10 +582,10 @@ impl WorkerPool {
                             };
                             // Fetch column widths across used columns (fast, capped at 512 cols)
                             // and ONLY the visible cell viewport slice so 10,000+ row files render instantly.
-                            let total_cols = info.cols.max(26).min(512);
+                            let total_cols = info.cols.clamp(26, 512);
                             let total_rows = info.rows.max(100);
-                            let vis_rows = rows.max(40).min(80).min(total_rows);
-                            let vis_cols = cols.max(16).min(48).min(total_cols);
+                            let vis_rows = rows.clamp(40, 80).min(total_rows);
+                            let vis_cols = cols.clamp(16, 48).min(total_cols);
                             let safe_r0 = row0.min(total_rows.saturating_sub(vis_rows));
                             let safe_c0 = col0.min(total_cols.saturating_sub(vis_cols));
                             let col_widths_pt = engine
@@ -847,7 +847,7 @@ fn file_name(path: &str) -> String {
 
 /// Downsamples `src` by `factor` and runs a 3-pass separable box blur (smooth Gaussian
 /// approximation) on the worker thread so modal backdrops stay fast and silky.
-fn blur_rgba_downsampled(src: &RenderedImage, factor: usize, radius: usize) -> RenderedImage {
+pub(crate) fn blur_rgba_downsampled(src: &RenderedImage, factor: usize, radius: usize) -> RenderedImage {
     let f = factor.max(1);
     let sw = src.width as usize;
     let sh = src.height as usize;
