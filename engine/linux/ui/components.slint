@@ -102,9 +102,11 @@ export component GlassPanel inherits Rectangle {
             height: 1px;
             background: @linear-gradient(90deg, transparent 0%, (Theme.dark ? #FFFFFF3D : #FFFFFFD8) 50%, transparent 100%);
         }
-
-        @children
     }
+
+    // Place @children directly inside GlassPanel so preferred-width/preferred-height
+    // propagate to parent layouts (e.g., Settings cards inside VerticalLayout).
+    @children
 
     // Crisp 1px gradient glass border drawn above inner clip
     Rectangle {
