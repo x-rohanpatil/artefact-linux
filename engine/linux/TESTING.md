@@ -22,3 +22,18 @@ session before releasing:
 - [ ] **Outfit display font:** Headings on Desk, Notes, Tools, and Settings render cleanly with proper weight and contrast.
 - [ ] **XDG desktop portals:** Open File, Pin Workspace, Save As, and Export open native system dialogs and handle Cancel gracefully.
 - [ ] **Crash log:** If an unexpected panic ever occurs, confirm details and backtrace are appended to `~/.local/share/artefact/crash.log`.
+
+## Settings Visual Checklist (Light & Dark)
+Check every section in **both** Light and Dark themes (plus Clean Flat Appearance on/off):
+- [ ] **Two-panel layout:** Left `SECTIONS` rail (`Appearance`, `Reading`, `Editing`, `Files`, `Shortcuts`, `About`) and right detail pane both fill the height cleanly with no collapsed empty bars or binding-loop glitches.
+- [ ] **Monochrome icons:** All section nav icons and row icon badges are monochrome tinted with the accent blue — no rainbow icon tiles.
+- [ ] **Appearance:** `Theme` (System/Light/Dark), `Clean Flat Appearance`, `Glass Intensity` (Off/Light/Full), `Reduce Motion`, `Interface Size` (90%/100%/115%/125%), `System Font`, and `Toolbar Labels` are all legible, aligned, and persist across restart in `~/.config/artefact/settings.json`.
+- [ ] **Reading:** `Default Zoom` (75%/100%/125%/150%), `Remember Last Page`, and `Invert PDF Pages at Night` display cleanly and reopen docs at the saved page when enabled.
+- [ ] **Editing:** `Default Highlight Colour` shows all 6 pastel swatches; `Confirm Before Closing Unsaved Documents` prompts before discarding unsaved edits.
+- [ ] **Files:** `Recent Files Limit` (10/20/40/80), `Clear recents`, `Open Data Folder`, and `Export` / `Import` backup buttons work cleanly.
+- [ ] **Shortcuts:** Displays the compact inline shortcut rows and `Open Full Reference` opens the modal overlay.
+- [ ] **About & Licenses:** Shows `Artefact <version>`, `MIT OR Apache-2.0 · Built with Slint (GPLv3)`, upstream & engine credits, `Engine Version`, config/data paths, and **no** `"181 automation tools"` text. `Copy diagnostics` copies info to clipboard; `Licenses` renders `ATTRIBUTION.md` and returns via `Back to About`.
+
+## Dark Sticky Notes & Spreadsheet Tab Bar
+- [ ] **Dark sticky notes:** Butter, Peach, Sage, Sky, Lavender, Blush, and Orchid cards appear as muted, low-saturation tinted slate-pastels with crisp readable text (no neon gold/crimson/blue/violet).
+- [ ] **Spreadsheet bottom bar:** Horizontal green pill scrollbar sits in its own strip below the grid cells, and the sheet tab bar sits in its own row strictly below that — neither overlaps cells or each other.

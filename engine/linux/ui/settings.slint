@@ -199,6 +199,7 @@ export component SettingsView inherits VerticalLayout {
     // Introspection helpers for automated smoke tests
     out property <length> nav-panel-height: nav-panel.height;
     out property <length> content-panel-height: content-panel.height;
+    out property <length> detail-height: detail.preferred-height;
     out property <int> section-row-count: active-section == 0 ? 7
         : active-section == 1 ? 3
         : active-section == 2 ? 2

@@ -8975,23 +8975,156 @@ mod tests {
             });
         }
 
-        // Visit every top-level page in light, dark, and clean flat modes
+        // Visit every top-level page in light, dark, and clean flat modes with non-zero layout & row checks
+        ui.window().set_size(slint::PhysicalSize::new(1280, 860));
+        ui.set_attribution_text(include_str!("../../../ATTRIBUTION.md").into());
+        ui.set_engine_version(engine.version().into());
+        ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+        {
+            let mut s = state.borrow_mut();
+            s.library.recents.push(RecentFile {
+                path: "/tmp/sample.pdf".into(),
+                name: "sample.pdf".into(),
+                kind: "PDF".into(),
+                last_opened: chrono::Utc::now().timestamp_millis(),
+                size_bytes: 1024,
+                page_count: 3,
+                last_page: 0,
+                pinned: false,
+            });
+            sync_dashboard(&ui, &s);
+            sync_notes_workspace(&ui, &s);
+        }
+
+        // Verify confirm-unsaved modal callbacks in the smoke test
+        {
+            let ui_w = ui_weak.clone();
+            ui.on_confirm_close_unsaved_cancel(move || {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_confirm_unsaved_modal_open(false);
+                }
+            });
+        }
+        {
+            let ui_w = ui_weak.clone();
+            ui.on_confirm_close_unsaved_yes(move || {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_confirm_unsaved_modal_open(false);
+                }
+            });
+        }
+
         for clean in [false, true] {
             ui.set_clean_appearance(clean);
             for dark in [false, true] {
                 ui.set_dark_mode(dark);
                 for tab in [0, 2, 3, 4] {
                     ui.set_active_tab(tab);
-                    let found = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
-                        &ui, "Rectangle",
-                    )
-                    .next();
-                    assert!(found.is_some(), "expected rendered elements on tab {tab}");
+                    let rects: Vec<_> =
+                        i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                            &ui, "Rectangle",
+                        )
+                        .collect();
+                    assert!(
+                        rects.iter().any(|r| r.size().height > 100.0),
+                        "expected non-zero container height on tab {tab} (dark={dark}, clean={clean})"
+                    );
+                    let visible_texts =
+                        i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                            &ui, "Text",
+                        )
+                        .filter(|t| t.size().height > 0.0)
+                        .count();
+                    assert!(
+                        visible_texts >= 4,
+                        "expected >=4 visible text rows on tab {tab} (got {visible_texts}, dark={dark}, clean={clean})"
+                    );
                 }
+
+                // Desk must have recent + note cards
+                ui.set_active_tab(0);
+                assert!(ui.get_recents().row_count() >= 1, "Desk recents should be populated");
+                assert!(ui.get_desk_notes().row_count() >= 1, "Desk notes should be populated");
+
+                // Notes two-pane layout must have populated lists/views
+                ui.set_active_tab(2);
+                let note_panels = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                    &ui, "Rectangle",
+                )
+                .filter(|r| r.size().height > 200.0 && r.size().width > 160.0)
+                .count();
+                assert!(note_panels >= 2, "Notes must render two non-collapsed panes (got {note_panels})");
+
+                // Tools must render non-zero height bento tiles
+                ui.set_active_tab(3);
+                let tool_texts = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                    &ui, "Text",
+                )
+                .filter(|t| t.size().height > 0.0)
+                .count();
+                assert!(tool_texts >= 10, "Tools must render all bento tool labels (got {tool_texts})");
+
+                // Settings two-panel layout: verify non-zero panel & detail heights + row counts in EVERY section
+                ui.set_active_tab(4);
+                assert!(
+                    ui.get_settings_nav_height() > 100.0,
+                    "Settings nav panel collapsed (dark={dark}, clean={clean})"
+                );
+                assert!(
+                    ui.get_settings_content_height() > 100.0,
+                    "Settings content panel collapsed (dark={dark}, clean={clean})"
+                );
+                let expected_sections = [
+                    (0, false, 7),
+                    (1, false, 3),
+                    (2, false, 2),
+                    (3, false, 3),
+                    (4, false, 10),
+                    (5, false, 6),
+                    (5, true, 1),
+                ];
+                for (sec, licenses, expected_rows) in expected_sections {
+                    ui.set_settings_section(sec);
+                    ui.set_settings_show_licenses(licenses);
+                    assert_eq!(
+                        ui.get_settings_section_rows(),
+                        expected_rows,
+                        "unexpected row count for Settings section {sec} (licenses={licenses})"
+                    );
+                    assert!(
+                        ui.get_settings_detail_height() > 80.0,
+                        "Settings section {sec} (licenses={licenses}) collapsed to {}px (dark={dark}, clean={clean})",
+                        ui.get_settings_detail_height()
+                    );
+                    let sec_texts = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                        &ui, "Text",
+                    )
+                    .filter(|t| t.size().height > 0.0)
+                    .count();
+                    assert!(
+                        sec_texts >= expected_rows as usize,
+                        "Settings section {sec} (licenses={licenses}) missing rendered text rows (got {sec_texts}, expected >= {expected_rows})"
+                    );
+                }
+                ui.set_settings_section(0);
+                ui.set_settings_show_licenses(false);
             }
         }
         ui.set_clean_appearance(false);
         ui.set_dark_mode(false);
+
+        // Confirm unsaved close modal open/cancel/confirm
+        ui.set_confirm_unsaved_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_confirm_close_unsaved_cancel();
+        assert!(!ui.get_confirm_unsaved_modal_open());
+        ui.invoke_modal_backdrop_clear();
+        ui.set_confirm_unsaved_modal_open(true);
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_confirm_close_unsaved_yes();
+        assert!(!ui.get_confirm_unsaved_modal_open());
+        ui.invoke_modal_backdrop_clear();
 
         // Open and close every modal and invoke inner callbacks (including re-entrant borrows)
         ui.set_shortcuts_modal_open(true);
@@ -9228,5 +9361,46 @@ mod tests {
         };
         let out_huge = worker::blur_rgba_downsampled(&huge, 4, 3);
         assert_eq!(out_huge.width, 1);
+    }
+
+    #[test]
+    fn settings_json_roundtrip_and_defaults() {
+        let custom = AppSettings {
+            theme: ThemeChoice::Dark,
+            clean_appearance: true,
+            glass_intensity: 1,
+            reduce_motion: true,
+            ui_scale_pct: 115,
+            toolbar_labels: false,
+            system_font: true,
+            default_zoom_pct: 125,
+            default_highlight_color_idx: 5,
+            confirm_unsaved_close: false,
+            remember_last_page: false,
+            recents_limit: 20,
+            ..AppSettings::default()
+        };
+        let json = serde_json::to_string_pretty(&custom).expect("serialize settings");
+        let parsed: AppSettings = serde_json::from_str(&json).expect("deserialize settings");
+        assert_eq!(parsed.theme, ThemeChoice::Dark);
+        assert!(parsed.clean_appearance);
+        assert_eq!(parsed.glass_intensity, 1);
+        assert!(parsed.reduce_motion);
+        assert_eq!(parsed.ui_scale_pct, 115);
+        assert!(!parsed.toolbar_labels);
+        assert!(parsed.system_font);
+        assert_eq!(parsed.default_zoom_pct, 125);
+        assert_eq!(parsed.default_highlight_color_idx, 5);
+        assert!(!parsed.confirm_unsaved_close);
+        assert!(!parsed.remember_last_page);
+        assert_eq!(parsed.recents_limit, 20);
+
+        // Legacy settings.json missing new keys must deserialize cleanly with defaults
+        let legacy: AppSettings = serde_json::from_str(r#"{"theme":"light"}"#).expect("legacy json");
+        assert_eq!(legacy.glass_intensity, 2);
+        assert_eq!(legacy.ui_scale_pct, 100);
+        assert!(legacy.confirm_unsaved_close);
+        assert!(legacy.remember_last_page);
+        assert_eq!(legacy.recents_limit, 40);
     }
 }
