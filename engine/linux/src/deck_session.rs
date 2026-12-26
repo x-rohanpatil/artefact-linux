@@ -543,7 +543,7 @@ fn apply_markup_to_body(
                 }
                 _ => {
                     if let Some((r, g, b)) = color_rgb {
-                        run.props.highlight = Some(ColorRef::rgb(Rgba { r, g, b, a: 255 }));
+                        run.props.highlight = Some(ColorRef::rgb(Rgba { r, g, b, a: 0x94 }));
                     }
                 }
             }

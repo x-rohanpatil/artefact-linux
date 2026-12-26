@@ -3,7 +3,7 @@
 // strictly content-fitted popovers/dropdowns, and read-only Document Properties popover.
 
 import { ListView } from "std-widgets.slint";
-import { Theme, Candy } from "theme.slint";
+import { Theme, Candy, HighlightPalette } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { CandyPill, IconBtn, KindBadge, DeskChip, SwatchDot } from "components.slint";
 import { OpenDocTabRow } from "sidebar.slint";
@@ -999,7 +999,7 @@ export component ViewerView inherits VerticalLayout {
                         width: sel.width;
                         height: sel.height;
                         border-radius: 2px;
-                        background: #0A84FF44;
+                        background: HighlightPalette.selection-fill;
                     }
 
                     // Immediate translucent markup preview (eliminates highlight flicker until raster swaps in)
@@ -1676,11 +1676,7 @@ export component ViewerView inherits VerticalLayout {
                                 IconBtn {
                                     btn-size: 28px;
                                     icon: Icons.highlighter;
-                                    icon-tint: root.highlight-color-idx == 0 ? #C9AD2E
-                                        : (root.highlight-color-idx == 1 ? #38B068
-                                        : (root.highlight-color-idx == 2 ? #4B8FE2
-                                        : (root.highlight-color-idx == 3 ? #D46C9E
-                                        : (root.highlight-color-idx == 4 ? #DE8F45 : #8B5CF6))));
+                                    icon-tint: HighlightPalette.icon-tint(root.highlight-color-idx);
                                     clicked => {
                                         root.open-menu = 0;
                                         root.markup-selected-text("highlight");
@@ -1700,11 +1696,7 @@ export component ViewerView inherits VerticalLayout {
                                         width: 11px;
                                         height: 11px;
                                         border-radius: 5.5px;
-                                        background: root.highlight-color-idx == 0 ? #FFF066
-                                            : (root.highlight-color-idx == 1 ? #86EFAC
-                                            : (root.highlight-color-idx == 2 ? #93C5FD
-                                            : (root.highlight-color-idx == 3 ? #F9A8D4
-                                            : (root.highlight-color-idx == 4 ? #FED7AA : #DDD6FE))));
+                                        background: HighlightPalette.swatch(root.highlight-color-idx);
                                         border-width: 1px;
                                         border-color: #00000028;
                                     }
@@ -1888,12 +1880,12 @@ export component ViewerView inherits VerticalLayout {
                     spacing: 8px;
                     alignment: center;
 
-                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FFF066; selected: root.highlight-color-idx == 0; clicked => { root.highlight-color-idx = 0; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
-                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #86EFAC; selected: root.highlight-color-idx == 1; clicked => { root.highlight-color-idx = 1; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
-                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #93C5FD; selected: root.highlight-color-idx == 2; clicked => { root.highlight-color-idx = 2; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
-                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #F9A8D4; selected: root.highlight-color-idx == 3; clicked => { root.highlight-color-idx = 3; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
-                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FED7AA; selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
-                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #DDD6FE; selected: root.highlight-color-idx == 5; clicked => { root.highlight-color-idx = 5; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: HighlightPalette.swatch(0); selected: root.highlight-color-idx == 0; clicked => { root.highlight-color-idx = 0; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: HighlightPalette.swatch(1); selected: root.highlight-color-idx == 1; clicked => { root.highlight-color-idx = 1; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: HighlightPalette.swatch(2); selected: root.highlight-color-idx == 2; clicked => { root.highlight-color-idx = 2; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: HighlightPalette.swatch(3); selected: root.highlight-color-idx == 3; clicked => { root.highlight-color-idx = 3; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: HighlightPalette.swatch(4); selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: HighlightPalette.swatch(5); selected: root.highlight-color-idx == 5; clicked => { root.highlight-color-idx = 5; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
                 }
             }
 

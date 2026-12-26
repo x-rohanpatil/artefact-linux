@@ -2271,40 +2271,40 @@ fn word_highlight_color(idx: i32) -> &'static str {
     }
 }
 
+const HIGHLIGHT_ALPHA: u8 = 0x94; // ~58% opacity for PDF/Word/PPTX soft pastel highlights
+const HIGHLIGHT_HEX: [&str; 6] = [
+    "#F8D946", // Yellow
+    "#5FE090", // Green
+    "#6BB0F8", // Blue
+    "#F284BF", // Pink
+    "#FBB06C", // Orange
+    "#BFA6FA", // Purple
+];
+const HIGHLIGHT_RGB: [(u8, u8, u8); 6] = [
+    (0xF8, 0xD9, 0x46),
+    (0x5F, 0xE0, 0x90),
+    (0x6B, 0xB0, 0xF8),
+    (0xF2, 0x84, 0xBF),
+    (0xFB, 0xB0, 0x6C),
+    (0xBF, 0xA6, 0xFA),
+];
+
 fn highlight_color_hex(idx: i32) -> &'static str {
-    match idx {
-        1 => "#86EFAC",
-        2 => "#93C5FD",
-        3 => "#F9A8D4",
-        4 => "#FED7AA",
-        5 => "#DDD6FE",
-        _ => "#FFF066",
-    }
+    HIGHLIGHT_HEX.get(idx as usize).copied().unwrap_or(HIGHLIGHT_HEX[0])
 }
 
 fn highlight_color_rgb(idx: i32) -> (u8, u8, u8) {
-    match idx {
-        1 => (0x86, 0xEF, 0xAC),
-        2 => (0x93, 0xC5, 0xFD),
-        3 => (0xF9, 0xA8, 0xD4),
-        4 => (0xFE, 0xD7, 0xAA),
-        5 => (0xDD, 0xD6, 0xFE),
-        _ => (0xFF, 0xF0, 0x66),
-    }
+    HIGHLIGHT_RGB.get(idx as usize).copied().unwrap_or(HIGHLIGHT_RGB[0])
 }
 
 fn markup_overlay_color(idx: i32, kind: &str) -> slint::Color {
     match kind {
         "underline" => slint::Color::from_argb_u8(0xCC, 0x25, 0x63, 0xEB),
         "strikeout" => slint::Color::from_argb_u8(0xCC, 0xDC, 0x26, 0x26),
-        _ => match idx {
-            1 => slint::Color::from_argb_u8(0x57, 0x86, 0xEF, 0xAC), // ~34% pastel green
-            2 => slint::Color::from_argb_u8(0x57, 0x93, 0xC5, 0xFD), // ~34% pastel blue
-            3 => slint::Color::from_argb_u8(0x57, 0xF9, 0xA8, 0xD4), // ~34% pastel pink
-            4 => slint::Color::from_argb_u8(0x66, 0xFB, 0x92, 0x3C), // translucent pastel orange
-            5 => slint::Color::from_argb_u8(0x66, 0xA7, 0x8B, 0xFA), // translucent pastel purple
-            _ => slint::Color::from_argb_u8(0x57, 0xFF, 0xF0, 0x66), // ~34% pastel yellow
-        },
+        _ => {
+            let (r, g, b) = highlight_color_rgb(idx);
+            slint::Color::from_argb_u8(HIGHLIGHT_ALPHA, r, g, b)
+        }
     }
 }
 
@@ -8063,7 +8063,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 (d.id, s.current_page + 1)
             };
-            match eng.add_highlight_find(doc_id, page, needle, true, "yellow") {
+            let color = highlight_color_hex(u.get_highlight_color_idx());
+            match eng.add_highlight_find(doc_id, page, needle, true, color) {
                 Ok(_) => {
                     rf();
                     show_toast(&u, &mut st.borrow_mut(), "Highlighted text", false);
@@ -8085,7 +8086,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 d.id
             };
-            match eng.add_highlight_on_search(doc_id, page as u32 + 1, [x0, y0, x1, y1], "yellow") {
+            let color = ui_w
+                .upgrade()
+                .map(|u| highlight_color_hex(u.get_highlight_color_idx()))
+                .unwrap_or(HIGHLIGHT_HEX[0]);
+            match eng.add_highlight_on_search(doc_id, page as u32 + 1, [x0, y0, x1, y1], color) {
                 Ok(_) => {
                     rf();
                     if let Some(u) = ui_w.upgrade() {

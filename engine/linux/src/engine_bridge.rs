@@ -468,7 +468,7 @@ impl EngineBridge {
             .iter()
             .map(|&[x0, y0, x1, y1]| [x0, y0, x1, y0, x0, y1, x1, y1])
             .collect();
-        let opacity = if markup_type == "highlight" { 0.34 } else { 0.85 };
+        let opacity = if markup_type == "highlight" { 0.58 } else { 0.85 };
         self.execute(
             "comment_add",
             json!({
@@ -703,7 +703,8 @@ impl EngineBridge {
                 "type": "highlight",
                 "find": needle,
                 "all": all,
-                "color": color
+                "color": color,
+                "opacity": 0.58
             }),
         )
     }

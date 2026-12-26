@@ -16,6 +16,41 @@ export global Candy {
     out property <color> slide-orange: #E85D2A;
 }
 
+// Soft pastel highlight swatches (PDF, Word, PPTX) — separate from spreadsheet text/alphabet colors.
+export global HighlightPalette {
+    out property <color> yellow: #F8D946;
+    out property <color> green: #5FE090;
+    out property <color> blue: #6BB0F8;
+    out property <color> pink: #F284BF;
+    out property <color> orange: #FBB06C;
+    out property <color> purple: #BFA6FA;
+
+    out property <color> yellow-icon: #C29B0C;
+    out property <color> green-icon: #289653;
+    out property <color> blue-icon: #2F74C9;
+    out property <color> pink-icon: #C94B8E;
+    out property <color> orange-icon: #CE7427;
+    out property <color> purple-icon: #7A52D4;
+
+    out property <color> selection-fill: #0A84FF66;
+
+    public pure function swatch(idx: int) -> color {
+        idx == 1 ? green
+        : (idx == 2 ? blue
+        : (idx == 3 ? pink
+        : (idx == 4 ? orange
+        : (idx == 5 ? purple : yellow))))
+    }
+
+    public pure function icon-tint(idx: int) -> color {
+        idx == 1 ? green-icon
+        : (idx == 2 ? blue-icon
+        : (idx == 3 ? pink-icon
+        : (idx == 4 ? orange-icon
+        : (idx == 5 ? purple-icon : yellow-icon))))
+    }
+}
+
 export global Theme {
     out property <string> app-name: "Artefact";
     in-out property <bool> dark: false;

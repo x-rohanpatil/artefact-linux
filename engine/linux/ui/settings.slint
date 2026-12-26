@@ -1,6 +1,6 @@
 // Two-panel Settings matching Notes & Lists: monochrome accent icons, full XDG persistence.
 
-import { Theme, Candy } from "theme.slint";
+import { Theme, Candy, HighlightPalette } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { GlassPanel, DeskChip, ToggleSwitch, CandyPill, PageHeader, SwatchDot } from "components.slint";
 
@@ -512,12 +512,12 @@ export component SettingsView inherits VerticalLayout {
                             HorizontalLayout {
                                 spacing: 7px;
                                 alignment: center;
-                                SwatchDot { swatch-color: #FFF066; selected: root.default-highlight-color-idx == 0; clicked => { root.default-highlight-color-idx = 0; root.default-highlight-changed(0); } }
-                                SwatchDot { swatch-color: #86EFAC; selected: root.default-highlight-color-idx == 1; clicked => { root.default-highlight-color-idx = 1; root.default-highlight-changed(1); } }
-                                SwatchDot { swatch-color: #93C5FD; selected: root.default-highlight-color-idx == 2; clicked => { root.default-highlight-color-idx = 2; root.default-highlight-changed(2); } }
-                                SwatchDot { swatch-color: #F9A8D4; selected: root.default-highlight-color-idx == 3; clicked => { root.default-highlight-color-idx = 3; root.default-highlight-changed(3); } }
-                                SwatchDot { swatch-color: #FED7AA; selected: root.default-highlight-color-idx == 4; clicked => { root.default-highlight-color-idx = 4; root.default-highlight-changed(4); } }
-                                SwatchDot { swatch-color: #DDD6FE; selected: root.default-highlight-color-idx == 5; clicked => { root.default-highlight-color-idx = 5; root.default-highlight-changed(5); } }
+                                SwatchDot { swatch-color: HighlightPalette.swatch(0); selected: root.default-highlight-color-idx == 0; clicked => { root.default-highlight-color-idx = 0; root.default-highlight-changed(0); } }
+                                SwatchDot { swatch-color: HighlightPalette.swatch(1); selected: root.default-highlight-color-idx == 1; clicked => { root.default-highlight-color-idx = 1; root.default-highlight-changed(1); } }
+                                SwatchDot { swatch-color: HighlightPalette.swatch(2); selected: root.default-highlight-color-idx == 2; clicked => { root.default-highlight-color-idx = 2; root.default-highlight-changed(2); } }
+                                SwatchDot { swatch-color: HighlightPalette.swatch(3); selected: root.default-highlight-color-idx == 3; clicked => { root.default-highlight-color-idx = 3; root.default-highlight-changed(3); } }
+                                SwatchDot { swatch-color: HighlightPalette.swatch(4); selected: root.default-highlight-color-idx == 4; clicked => { root.default-highlight-color-idx = 4; root.default-highlight-changed(4); } }
+                                SwatchDot { swatch-color: HighlightPalette.swatch(5); selected: root.default-highlight-color-idx == 5; clicked => { root.default-highlight-color-idx = 5; root.default-highlight-changed(5); } }
                             }
                         }
                         Rectangle { height: 1px; background: Theme.line; }
