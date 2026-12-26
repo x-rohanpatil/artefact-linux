@@ -535,7 +535,34 @@ impl WorkerPool {
                             }
                         }
                         WorkerJob::RenderThumbnail { path, max_side } => {
-                            if let Ok(image) = engine.thumbnail(&path, max_side) {
+                            let lower = path.to_ascii_lowercase();
+                            let image = if lower.ends_with(".pptx")
+                                || lower.ends_with(".pptm")
+                                || lower.ends_with(".ppsx")
+                            {
+                                crate::deck_session::DeckSession::open(&path, None)
+                                    .and_then(|ds| {
+                                        let pres = ds.pres();
+                                        let (sw, sh) = (
+                                            pres.slide_size.width as f32,
+                                            pres.slide_size.height as f32,
+                                        );
+                                        let scale = (max_side as f32 / sw.max(sh).max(1.0))
+                                            .clamp(0.15, 2.0);
+                                        crate::deck_session::render_slide_rotated(&pres, 0, scale, 0)
+                                    })
+                                    .ok()
+                                    .or_else(|| engine.thumbnail(&path, max_side).ok())
+                            } else if lower.ends_with(".md")
+                                || lower.ends_with(".markdown")
+                                || lower.ends_with(".txt")
+                            {
+                                crate::render_util::render_text_thumbnail(&path, max_side)
+                                    .or_else(|| engine.thumbnail(&path, max_side).ok())
+                            } else {
+                                engine.thumbnail(&path, max_side).ok()
+                            };
+                            if let Some(image) = image {
                                 on_event(WorkerEvent::ThumbnailReady { path, image });
                             }
                         }

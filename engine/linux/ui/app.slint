@@ -1458,10 +1458,19 @@ export component MainWindow inherits Window {
                                         background: Theme.dark ? #FFFFFF14 : #FFFFFF;
                                         border-width: 1px;
                                         border-color: Theme.line;
+                                        VerticalLayout {
+                                            padding: 8px;
+                                            spacing: 5px;
+                                            alignment: center;
+                                            property <float> pulse: Theme.clean ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                                            Rectangle { width: 62%; height: 3.5px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.32); opacity: parent.pulse; }
+                                            Rectangle { width: 88%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
+                                            Rectangle { width: 72%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
+                                        }
                                         Text {
                                             text: pg.label;
                                             font-family: Theme.font-mono;
-                                            font-size: 13px;
+                                            font-size: 12px;
                                             font-weight: 600;
                                             color: Theme.ink-soft;
                                             horizontal-alignment: center;

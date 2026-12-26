@@ -179,3 +179,320 @@ pub fn is_markdown(path: &str) -> bool {
         Some("md" | "markdown")
     )
 }
+
+/// Render the opening lines of a `.md` or `.txt` file onto a portrait white page thumbnail.
+/// Uses an embedded 5x7 ASCII bitmap font with zero external dependencies and a bounded 16 KB read.
+pub fn render_text_thumbnail(path: &str, max_side: u32) -> Option<RenderedImage> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(4096);
+    file.take(16 * 1024).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+
+    let h = max_side.clamp(160, 480);
+    let w = ((h as f32 * 0.81).round() as u32).clamp(130, 388);
+    let (wi, hi) = (w as usize, h as usize);
+    let mut rgba = vec![255u8; wi * hi * 4]; // Solid white paper, opaque a=255
+
+    let fill_rect = |pixels: &mut [u8], x0: i32, y0: i32, rw: i32, rh: i32, col: [u8; 3]| {
+        let sx = x0.max(0) as usize;
+        let sy = y0.max(0) as usize;
+        let ex = (x0 + rw).min(wi as i32).max(0) as usize;
+        let ey = (y0 + rh).min(hi as i32).max(0) as usize;
+        for y in sy..ey {
+            let row = y * wi;
+            for x in sx..ex {
+                let i = (row + x) * 4;
+                pixels[i] = col[0];
+                pixels[i + 1] = col[1];
+                pixels[i + 2] = col[2];
+                pixels[i + 3] = 255;
+            }
+        }
+    };
+
+    let md = is_markdown(path);
+    let accent = if md { [0x5E, 0x5C, 0xE6] } else { [0x64, 0x74, 0x8B] };
+    // Subtle top document bar for quick visual distinction
+    fill_rect(&mut rgba, 0, 0, w as i32, 4, accent);
+
+    let pad_x = (w as i32 / 14).max(12);
+    let mut y = (h as i32 / 14).max(16);
+    let max_y = h as i32 - (h as i32 / 18).max(12);
+    let char_w = 6i32;
+    let max_cols = ((w as i32 - pad_x * 2) / char_w).max(12) as usize;
+
+    let draw_text = |pixels: &mut [u8],
+                     mut x: i32,
+                     y_top: i32,
+                     line: &str,
+                     col: [u8; 3],
+                     bold: bool,
+                     limit: usize| {
+        for ch in line.chars().take(limit) {
+            let ascii = normalize_thumb_char(ch);
+            if ascii != ' ' {
+                let rows = glyph_5x7(ascii);
+                for (ry, bits) in rows.iter().enumerate() {
+                    let py = y_top + ry as i32;
+                    if py < 0 || py >= hi as i32 {
+                        continue;
+                    }
+                    for rx in 0..5i32 {
+                        if (bits >> (4 - rx)) & 1 == 1 {
+                            let px = x + rx;
+                            if px >= 0 && px < wi as i32 {
+                                let i = (py as usize * wi + px as usize) * 4;
+                                pixels[i] = col[0];
+                                pixels[i + 1] = col[1];
+                                pixels[i + 2] = col[2];
+                                pixels[i + 3] = 255;
+                                if bold && px + 1 < wi as i32 {
+                                    let j = i + 4;
+                                    pixels[j] = col[0];
+                                    pixels[j + 1] = col[1];
+                                    pixels[j + 2] = col[2];
+                                    pixels[j + 3] = 255;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            x += char_w;
+        }
+    };
+
+    for raw in text.lines() {
+        if y + 10 > max_y {
+            break;
+        }
+        let line = raw.trim_end();
+        if line.trim().is_empty() {
+            y += 6;
+            continue;
+        }
+        if md {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("---") || trimmed.starts_with("***") {
+                fill_rect(&mut rgba, pad_x, y + 4, w as i32 - pad_x * 2, 1, [0xCB, 0xD5, 0xE1]);
+                y += 10;
+                continue;
+            }
+            if trimmed.starts_with("# ") || trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+                let heading = trimmed.trim_start_matches('#').trim();
+                let is_h1 = trimmed.starts_with("# ");
+                draw_text(&mut rgba, pad_x, y, heading, [0x17, 0x20, 0x33], true, max_cols);
+                y += 10;
+                if is_h1 {
+                    fill_rect(&mut rgba, pad_x, y - 1, (w as i32 - pad_x * 2) * 3 / 4, 1, [0xCB, 0xD5, 0xE1]);
+                    y += 4;
+                } else {
+                    y += 2;
+                }
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+                fill_rect(&mut rgba, pad_x + 1, y + 2, 3, 3, accent);
+                for chunk in wrap_thumb_line(rest, max_cols.saturating_sub(2)) {
+                    if y + 10 > max_y {
+                        break;
+                    }
+                    draw_text(&mut rgba, pad_x + 8, y, &chunk, [0x33, 0x41, 0x55], false, max_cols);
+                    y += 10;
+                }
+                continue;
+            }
+            let cleaned = trimmed.trim_start_matches('>').trim();
+            if trimmed.starts_with('>') {
+                fill_rect(&mut rgba, pad_x, y, 2, 8, [0x94, 0xA3, 0xB8]);
+                for chunk in wrap_thumb_line(cleaned, max_cols.saturating_sub(2)) {
+                    if y + 10 > max_y {
+                        break;
+                    }
+                    draw_text(&mut rgba, pad_x + 6, y, &chunk, [0x47, 0x55, 0x69], false, max_cols);
+                    y += 10;
+                }
+                continue;
+            }
+        }
+        for chunk in wrap_thumb_line(line, max_cols) {
+            if y + 10 > max_y {
+                break;
+            }
+            draw_text(&mut rgba, pad_x, y, &chunk, [0x33, 0x41, 0x55], false, max_cols);
+            y += 10;
+        }
+    }
+
+    // Subtle bottom fade into paper white
+    let fade_h = 20usize.min(hi / 8);
+    for dy in 0..fade_h {
+        let py = hi - fade_h + dy;
+        let t = dy as f32 / fade_h.max(1) as f32;
+        for px in 0..wi {
+            let i = (py * wi + px) * 4;
+            for c in 0..3 {
+                let v = rgba[i + c] as f32;
+                rgba[i + c] = (v + (255.0 - v) * t).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
+    Some(RenderedImage {
+        width: w,
+        height: h,
+        rgba,
+    })
+}
+
+fn wrap_thumb_line(line: &str, max_cols: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for word in line.split_whitespace() {
+        let wlen = word.chars().count();
+        if cur.is_empty() {
+            if wlen <= max_cols {
+                cur.push_str(word);
+            } else {
+                let truncated: String = word.chars().take(max_cols).collect();
+                out.push(truncated);
+            }
+        } else if cur.chars().count() + 1 + wlen <= max_cols {
+            cur.push(' ');
+            cur.push_str(word);
+        } else {
+            out.push(std::mem::take(&mut cur));
+            if wlen <= max_cols {
+                cur.push_str(word);
+            } else {
+                let truncated: String = word.chars().take(max_cols).collect();
+                out.push(truncated);
+            }
+        }
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    if !cur.is_empty() && out.len() < 4 {
+        out.push(cur);
+    }
+    out
+}
+
+fn normalize_thumb_char(ch: char) -> char {
+    if (' '..='~').contains(&ch) {
+        ch
+    } else {
+        match ch {
+            '\u{2013}' | '\u{2014}' | '\u{2212}' => '-',
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            '\u{2022}' | '\u{00B7}' => '*',
+            '\u{2026}' => '.',
+            '\t' => ' ',
+            _ => '.',
+        }
+    }
+}
+
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch {
+        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+        '"' => [0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00],
+        '#' => [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A],
+        '$' => [0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04],
+        '%' => [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03],
+        '&' => [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+        '\'' => [0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '*' => [0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00],
+        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        ',' => [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06],
+        '/' => [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        ':' => [0x00, 0x06, 0x06, 0x00, 0x06, 0x06, 0x00],
+        ';' => [0x00, 0x06, 0x06, 0x00, 0x06, 0x04, 0x08],
+        '<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
+        '=' => [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+        '>' => [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
+        '?' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
+        '@' => [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E],
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        '\\' => [0x10, 0x10, 0x08, 0x04, 0x02, 0x01, 0x01],
+        ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+        '^' => [0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00],
+        '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        '`' => [0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00],
+        'a' => [0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F],
+        'b' => [0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E],
+        'c' => [0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E],
+        'd' => [0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F],
+        'e' => [0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E],
+        'f' => [0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08],
+        'g' => [0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E],
+        'h' => [0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11],
+        'i' => [0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E],
+        'j' => [0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C],
+        'k' => [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12],
+        'l' => [0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'm' => [0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11],
+        'n' => [0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11],
+        'o' => [0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E],
+        'p' => [0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10],
+        'q' => [0x00, 0x00, 0x0D, 0x13, 0x0F, 0x01, 0x01],
+        'r' => [0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10],
+        's' => [0x00, 0x00, 0x0E, 0x10, 0x0E, 0x01, 0x1E],
+        't' => [0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06],
+        'u' => [0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D],
+        'v' => [0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'w' => [0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A],
+        'x' => [0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11],
+        'y' => [0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E],
+        'z' => [0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F],
+        '{' => [0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02],
+        '|' => [0x04, 0x04, 0x04, 0x00, 0x04, 0x04, 0x04],
+        '}' => [0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08],
+        '~' => [0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00],
+        _ => [0x00; 7],
+    }
+}

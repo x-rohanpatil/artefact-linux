@@ -1046,6 +1046,8 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
             summary: n.summary().into(),
             date_label: format_date_ms(n.updated).into(),
             is_list: n.kind == NoteKind::List,
+            is_sticky: n.is_sticky,
+            tone: n.tone,
             pinned: n.pinned,
         })
         .collect();
@@ -1082,6 +1084,8 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
                 summary: summary.into(),
                 date_label: format_date_ms(t.updated).into(),
                 is_list: true,
+                is_sticky: false,
+                tone: 3,
                 pinned: false,
             });
         }
