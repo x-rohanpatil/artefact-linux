@@ -52,7 +52,13 @@ component OpenDocItem inherits Rectangle {
                 Icon {
                     data: Icons.file-text;
                     icon-size: 16px;
-                    tint: root.doc.active ? Candy.tomato : Theme.ink-soft;
+                    tint: !root.doc.active ? Theme.ink-soft
+                        : (root.doc.kind == "PDF") ? Candy.tomato
+                        : (root.doc.kind == "DOCX" || root.doc.kind == "DOC" || root.doc.kind == "ODT" || root.doc.kind == "RTF") ? Candy.word-blue
+                        : (root.doc.kind == "XLSX" || root.doc.kind == "XLSB" || root.doc.kind == "XLS" || root.doc.kind == "ODS" || root.doc.kind == "CSV" || root.doc.kind == "TSV") ? Candy.sheet-green
+                        : (root.doc.kind == "PPTX" || root.doc.kind == "PPT") ? Candy.slide-orange
+                        : (root.doc.kind == "MD" || root.doc.kind == "TXT") ? Candy.grape
+                        : Candy.mint;
                 }
             }
 
@@ -74,15 +80,19 @@ component OpenDocItem inherits Rectangle {
                     width: 22px;
                     height: 22px;
                     border-radius: 11px;
-                    background: close-touch.has-hover ? Candy.tomato : transparent;
+                    background: close-touch.has-hover
+                        ? Candy.tomato
+                        : (Theme.dark ? #FFFFFF1F : #17203314);
+                    opacity: (row-touch.has-hover || close-touch.has-hover) ? 1.0 : 0.0;
+                    drop-shadow-blur: close-touch.has-hover ? 8px : 0px;
+                    drop-shadow-color: #FF5B4F88;
                     animate background { duration: 110ms; }
+                    animate opacity { duration: 110ms; }
 
                     Icon {
                         data: Icons.x;
                         icon-size: 12px;
-                        tint: close-touch.has-hover
-                            ? #FFFFFF
-                            : ((root.doc.active || row-touch.has-hover) ? Theme.ink-soft : Theme.ink-faint);
+                        tint: close-touch.has-hover ? #FFFFFF : Theme.ink-soft;
                         x: 5px;
                         y: 5px;
                     }
@@ -188,14 +198,31 @@ component WorkspaceItem inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                IconBtn {
-                    btn-size: 24px;
-                    icon: Icons.x;
-                    danger: true;
-                    icon-tint: row-touch.has-hover ? Candy.tomato : Theme.ink-faint;
-                    opacity: row-touch.has-hover ? 1.0 : 0.45;
-                    animate opacity { duration: 120ms; }
-                    clicked => { root.remove(root.ws.id); }
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: rm-touch.has-hover
+                        ? Candy.tomato
+                        : (Theme.dark ? #FFFFFF1F : #17203314);
+                    opacity: (row-touch.has-hover || rm-touch.has-hover) ? 1.0 : 0.0;
+                    drop-shadow-blur: rm-touch.has-hover ? 8px : 0px;
+                    drop-shadow-color: #FF5B4F88;
+                    animate background { duration: 110ms; }
+                    animate opacity { duration: 110ms; }
+
+                    Icon {
+                        data: Icons.x;
+                        icon-size: 12px;
+                        tint: rm-touch.has-hover ? #FFFFFF : Theme.ink-soft;
+                        x: 5px;
+                        y: 5px;
+                    }
+
+                    rm-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.remove(root.ws.id); }
+                    }
                 }
             }
         }
@@ -282,7 +309,7 @@ export component Sidebar inherits Rectangle {
                 alignment: center;
                 horizontal-stretch: 1;
                 Text {
-                    text: "Artefact";
+                    text: Theme.app-name;
                     font-family: Theme.font-sans;
                     font-size: 14.5px;
                     font-weight: 600;
@@ -308,7 +335,7 @@ export component Sidebar inherits Rectangle {
         Rectangle {
             height: 38px;
             border-radius: Theme.radius-pill;
-            background: open-touch.pressed ? Candy.sky.darker(0.18) : (open-touch.has-hover ? Candy.sky.brighter(0.08) : Candy.sky);
+            background: open-touch.pressed ? Theme.primary.darker(0.18) : (open-touch.has-hover ? Theme.primary.brighter(0.08) : Theme.primary);
             animate background { duration: 130ms; }
 
             HorizontalLayout {

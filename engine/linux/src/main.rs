@@ -4,6 +4,7 @@
 //! linked directly to the Artefact Rust core (`artefact-mobile` / `pdfcraft-*` / WordCraft /
 //! DeckCraft / GridCraft / LightCraft) with zero FFI overhead.
 
+mod deck_session;
 mod engine_bridge;
 mod models;
 mod portal;
@@ -21,11 +22,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use artefact::{DocumentInfo, DocumentKind, OutlineEntry, CommentInfo, PageInfo, SearchHit, SheetInfo, TextRange};
+use artefact::{
+    CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, OutlineEntry, PageInfo, SearchHit,
+    SheetInfo, SheetStats, TextRange,
+};
 use chrono::Datelike;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
-use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel, Weak};
 
 struct UiContext {
     ui_weak: Weak<MainWindow>,
@@ -33,6 +37,7 @@ struct UiContext {
     engine: Arc<EngineBridge>,
     worker: Arc<WorkerPool>,
     req_counter: Arc<AtomicU64>,
+    backdrop_req_id: Arc<AtomicU64>,
 }
 
 thread_local! {
@@ -54,6 +59,624 @@ use crate::worker::{WorkerEvent, WorkerJob, WorkerPool};
 
 slint::include_modules!();
 
+const SHEET_ROW_H: f32 = 28.0;
+const SHEET_MIN_COL_W: f32 = 40.0;
+const SHEET_MAX_COL_W: f32 = 900.0;
+const SHEET_DEFAULT_COL_W: f32 = 116.0;
+
+#[derive(Clone)]
+struct SheetViewState {
+    total_rows: u32,
+    total_cols: u32,
+    col_widths_px: Vec<f32>,
+    col_offsets_px: Vec<f32>,
+    scroll_x: f32,
+    scroll_y: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+    sel_anchor_row: u32,
+    sel_anchor_col: u32,
+    sel_row: u32,
+    sel_col: u32,
+    sel_end_row: u32,
+    sel_end_col: u32,
+    selecting: bool,
+    editing: bool,
+    formula_dirty: bool,
+    edit_original: String,
+    last_window: Option<(u32, u32, u32, u32)>,
+    visible_cells: HashMap<(u32, u32), CellView>,
+    find_hits: Vec<CellSpan>,
+    find_hit_set: HashSet<(u32, u32)>,
+    find_active_idx: i32,
+    find_query: String,
+    active_bold: bool,
+    active_italic: bool,
+    active_align: String,
+    stats_text: String,
+}
+
+impl Default for SheetViewState {
+    fn default() -> Self {
+        let mut s = Self {
+            total_rows: 100,
+            total_cols: 26,
+            col_widths_px: vec![SHEET_DEFAULT_COL_W; 26],
+            col_offsets_px: Vec::new(),
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            viewport_w: 1000.0,
+            viewport_h: 600.0,
+            sel_anchor_row: 0,
+            sel_anchor_col: 0,
+            sel_row: 0,
+            sel_col: 0,
+            sel_end_row: 0,
+            sel_end_col: 0,
+            selecting: false,
+            editing: false,
+            formula_dirty: false,
+            edit_original: String::new(),
+            last_window: None,
+            visible_cells: HashMap::new(),
+            find_hits: Vec::new(),
+            find_hit_set: HashSet::new(),
+            find_active_idx: -1,
+            find_query: String::new(),
+            active_bold: false,
+            active_italic: false,
+            active_align: "l".into(),
+            stats_text: String::new(),
+        };
+        s.rebuild_offsets();
+        s
+    }
+}
+
+impl SheetViewState {
+    fn rebuild_offsets(&mut self) {
+        self.col_offsets_px.clear();
+        self.col_offsets_px.reserve(self.col_widths_px.len() + 1);
+        let mut acc = 0.0f32;
+        self.col_offsets_px.push(0.0);
+        for &w in &self.col_widths_px {
+            acc += w.max(SHEET_MIN_COL_W);
+            self.col_offsets_px.push(acc);
+        }
+    }
+
+    fn content_w(&self) -> f32 {
+        self.col_offsets_px.last().copied().unwrap_or(0.0)
+    }
+
+    fn content_h(&self) -> f32 {
+        (self.total_rows as f32) * SHEET_ROW_H
+    }
+
+    fn selection_span(&self) -> CellSpan {
+        let r0 = self.sel_anchor_row.min(self.sel_end_row).min(self.total_rows.saturating_sub(1));
+        let r1 = self.sel_anchor_row.max(self.sel_end_row).min(self.total_rows.saturating_sub(1));
+        let c0 = self.sel_anchor_col.min(self.sel_end_col).min(self.total_cols.saturating_sub(1));
+        let c1 = self.sel_anchor_col.max(self.sel_end_col).min(self.total_cols.saturating_sub(1));
+        CellSpan { row0: r0, col0: c0, row1: r1, col1: c1 }
+    }
+
+    fn col_at_x(&self, content_x: f32) -> u32 {
+        if self.col_widths_px.is_empty() {
+            return 0;
+        }
+        let x = content_x.max(0.0);
+        let pos = self.col_offsets_px.partition_point(|&off| off <= x);
+        pos.saturating_sub(1).min(self.col_widths_px.len() - 1) as u32
+    }
+
+    fn row_at_y(&self, content_y: f32) -> u32 {
+        if self.total_rows == 0 {
+            return 0;
+        }
+        let r = (content_y.max(0.0) / SHEET_ROW_H).floor() as u32;
+        r.min(self.total_rows - 1)
+    }
+
+    fn ensure_cell_visible(&mut self, row: u32, col: u32, center: bool) {
+        let vw = self.viewport_w.max(120.0);
+        let vh = self.viewport_h.max(80.0);
+        let r_top = (row as f32) * SHEET_ROW_H;
+        let r_bot = r_top + SHEET_ROW_H;
+        let c_idx = (col as usize).min(self.col_widths_px.len().saturating_sub(1));
+        let c_left = self.col_offsets_px.get(c_idx).copied().unwrap_or(0.0);
+        let c_right = c_left + self.col_widths_px.get(c_idx).copied().unwrap_or(SHEET_DEFAULT_COL_W);
+        if center {
+            self.scroll_y = r_top - (vh - SHEET_ROW_H) * 0.5;
+            self.scroll_x = c_left - (vw - (c_right - c_left)) * 0.5;
+        } else {
+            if r_top < self.scroll_y {
+                self.scroll_y = r_top;
+            } else if r_bot > self.scroll_y + vh - 12.0 {
+                self.scroll_y = r_bot - vh + 12.0;
+            }
+            if c_left < self.scroll_x {
+                self.scroll_x = c_left;
+            } else if c_right > self.scroll_x + vw - 12.0 {
+                self.scroll_x = c_right - vw + 12.0;
+            }
+        }
+        let max_sx = (self.content_w() - vw).max(0.0);
+        let max_sy = (self.content_h() - vh).max(0.0);
+        self.scroll_x = self.scroll_x.clamp(0.0, max_sx);
+        self.scroll_y = self.scroll_y.clamp(0.0, max_sy);
+    }
+
+    fn apply_axes_pt(&mut self, col_widths_pt: &[f32], total_rows: u32, total_cols: u32) {
+        self.total_rows = total_rows.max(100);
+        let cols_len = total_cols.clamp(26, 512) as usize;
+        self.total_cols = cols_len as u32;
+        self.col_widths_px = (0..cols_len)
+            .map(|c| {
+                let pt = col_widths_pt.get(c).copied().unwrap_or(48.0);
+                let px = pt / 0.75;
+                // Promote GridCraft's cramped 64px default column width once to a comfortable 116px
+                if (px - 64.0).abs() < 0.75 {
+                    SHEET_DEFAULT_COL_W
+                } else {
+                    px.clamp(SHEET_MIN_COL_W, SHEET_MAX_COL_W)
+                }
+            })
+            .collect();
+        self.rebuild_offsets();
+        self.sel_row = self.sel_row.min(self.total_rows - 1);
+        self.sel_col = self.sel_col.min(self.total_cols - 1);
+        self.sel_anchor_row = self.sel_anchor_row.min(self.total_rows - 1);
+        self.sel_anchor_col = self.sel_anchor_col.min(self.total_cols - 1);
+        self.sel_end_row = self.sel_end_row.min(self.total_rows - 1);
+        self.sel_end_col = self.sel_end_col.min(self.total_cols - 1);
+    }
+}
+
+fn sync_vec_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    let old_len = model.row_count();
+    let new_len = items.len();
+    let shared = old_len.min(new_len);
+    for (i, item) in items.iter().take(shared).enumerate() {
+        if model.row_data(i).as_ref() != Some(item) {
+            model.set_row_data(i, item.clone());
+        }
+    }
+    if new_len > old_len {
+        for item in items.into_iter().skip(old_len) {
+            model.push(item);
+        }
+    } else if old_len > new_len {
+        for _ in new_len..old_len {
+            model.remove(model.row_count() - 1);
+        }
+    }
+}
+
+fn rgb_to_slint(rgb: u32) -> slint::Color {
+    slint::Color::from_rgb_u8(((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8)
+}
+
+fn rgb_luminance(rgb: u32) -> f32 {
+    let r = ((rgb >> 16) & 0xFF) as f32 / 255.0;
+    let g = ((rgb >> 8) & 0xFF) as f32 / 255.0;
+    let b = (rgb & 0xFF) as f32 / 255.0;
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn safe_sheet_ink(ink: u32, fill: Option<u32>, dark_canvas: bool) -> (bool, slint::Color) {
+    let bg_is_light = match fill {
+        Some(f) => rgb_luminance(f) > 0.5,
+        None => !dark_canvas,
+    };
+    if bg_is_light {
+        if ink == 0 {
+            return if dark_canvas {
+                (true, rgb_to_slint(0x1E293B))
+            } else {
+                (false, slint::Color::default())
+            };
+        }
+        let rgb = if rgb_luminance(ink) > 0.75 { 0x1E293B } else { ink };
+        (true, rgb_to_slint(rgb))
+    } else if ink == 0 {
+        if dark_canvas {
+            (false, slint::Color::default())
+        } else {
+            (true, rgb_to_slint(0xEEF1FF))
+        }
+    } else if fill.is_none() && rgb_luminance(ink) < 0.25 {
+        (true, rgb_to_slint(0xEEF1FF))
+    } else {
+        (true, rgb_to_slint(ink))
+    }
+}
+
+fn format_sheet_num(v: f64) -> String {
+    if !v.is_finite() {
+        return v.to_string();
+    }
+    let neg = v < 0.0;
+    let abs = v.abs();
+    let s = if (abs - abs.round()).abs() < 1e-9 && abs < 1e15 {
+        format!("{:.0}", abs.round())
+    } else {
+        let raw = format!("{abs:.2}");
+        raw.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    let (int_part, frac_part) = match s.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (s.as_str(), None),
+    };
+    let mut with_commas = String::with_capacity(int_part.len() + int_part.len() / 3);
+    for (i, ch) in int_part.chars().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            with_commas.push(',');
+        }
+        with_commas.push(ch);
+    }
+    if neg {
+        with_commas.insert(0, '-');
+    }
+    if let Some(f) = frac_part {
+        if !f.is_empty() {
+            with_commas.push('.');
+            with_commas.push_str(f);
+        }
+    }
+    with_commas
+}
+
+fn format_sheet_stats(stats: &SheetStats, range_cells: u64) -> String {
+    if range_cells <= 1 && stats.numbers == 0 {
+        return String::new();
+    }
+    let mut parts = Vec::with_capacity(3);
+    if stats.filled > 0 || range_cells > 1 {
+        parts.push(format!("Count: {}", stats.filled));
+    }
+    if stats.numbers > 0 {
+        parts.push(format!("Sum: {}", format_sheet_num(stats.sum)));
+        let avg = stats.sum / (stats.numbers as f64);
+        parts.push(format!("Avg: {}", format_sheet_num(avg)));
+    }
+    parts.join("  ·  ")
+}
+
+fn sheet_update_selection_stats(
+    ui: &MainWindow,
+    state: &mut AppState,
+    engine: &EngineBridge,
+) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        return;
+    };
+    if doc.kind != DocumentKind::Sheets {
+        return;
+    }
+    let doc_id = doc.id;
+    let sheet = state.active_sheet;
+    let span = state.sheet_view.selection_span();
+    let count = (u64::from(span.row1.saturating_sub(span.row0)) + 1)
+        * (u64::from(span.col1.saturating_sub(span.col0)) + 1);
+    let text = engine
+        .sheet_stats(doc_id, sheet, span)
+        .map(|s| format_sheet_stats(&s, count))
+        .unwrap_or_default();
+    state.sheet_view.stats_text = text.clone();
+    ui.set_sheet_stats_text(text.into());
+}
+
+fn sheet_sync_formula_and_format(
+    ui: &MainWindow,
+    state: &mut AppState,
+    engine: &EngineBridge,
+    update_formula: bool,
+) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        return;
+    };
+    if doc.kind != DocumentKind::Sheets {
+        return;
+    }
+    let doc_id = doc.id;
+    let sheet = state.active_sheet;
+    let r = state.sheet_view.sel_row;
+    let c = state.sheet_view.sel_col;
+    state.selected_row = r;
+    state.selected_col = c;
+    ui.set_selected_row(r as i32);
+    ui.set_selected_col(c as i32);
+    ui.set_selected_cell_ref(format!("{}{}", col_label(c), r + 1).into());
+    if update_formula {
+        let val = engine.sheet_input(doc_id, sheet, r, c).unwrap_or_default();
+        ui.set_formula_text(val.into());
+    }
+    let (bold, italic, align) = state
+        .sheet_view
+        .visible_cells
+        .get(&(r, c))
+        .map(|cv| (cv.bold, cv.italic, cv.align.clone()))
+        .unwrap_or((false, false, "l".into()));
+    state.sheet_view.active_bold = bold;
+    state.sheet_view.active_italic = italic;
+    state.sheet_view.active_align = align.clone();
+    ui.set_sheet_active_bold(bold);
+    ui.set_sheet_active_italic(italic);
+    ui.set_sheet_active_align(align.into());
+}
+
+fn sheet_sync_viewport(
+    ui: &MainWindow,
+    state: &mut AppState,
+    engine: &EngineBridge,
+    force_fetch: bool,
+) {
+    let Some(doc) = state.active_doc.as_ref() else {
+        return;
+    };
+    if doc.kind != DocumentKind::Sheets {
+        return;
+    }
+    let doc_id = doc.id;
+    let sheet = state.active_sheet;
+    let sv = &mut state.sheet_view;
+    let vw = sv.viewport_w.max(120.0);
+    let vh = sv.viewport_h.max(80.0);
+    let max_sx = (sv.content_w() - vw).max(0.0);
+    let max_sy = (sv.content_h() - vh).max(0.0);
+    sv.scroll_x = sv.scroll_x.clamp(0.0, max_sx);
+    sv.scroll_y = sv.scroll_y.clamp(0.0, max_sy);
+
+    let total_rows = sv.total_rows.max(1);
+    let total_cols = sv.total_cols.max(1);
+    let first_row = (sv.scroll_y / SHEET_ROW_H).floor().max(0.0) as u32;
+    let vis_rows = ((vh / SHEET_ROW_H).ceil() as u32 + 4).min(80).min(total_rows);
+    let safe_r0 = first_row.min(total_rows.saturating_sub(vis_rows));
+    let safe_r1 = (safe_r0 + vis_rows).min(total_rows).saturating_sub(1);
+
+    let first_col = sv.col_at_x(sv.scroll_x);
+    let mut last_col = first_col;
+    let right_edge = sv.scroll_x + vw;
+    while last_col + 1 < total_cols {
+        let next_left = sv.col_offsets_px.get(last_col as usize + 1).copied().unwrap_or(f32::MAX);
+        if next_left >= right_edge {
+            break;
+        }
+        last_col += 1;
+    }
+    last_col = (last_col + 2).min(total_cols - 1);
+    let vis_cols = (last_col.saturating_sub(first_col) + 1).min(48);
+    let safe_c0 = first_col.min(total_cols.saturating_sub(vis_cols));
+    let safe_c1 = (safe_c0 + vis_cols).min(total_cols).saturating_sub(1);
+
+    let win = (safe_r0, safe_r1, safe_c0, safe_c1);
+    if force_fetch || sv.last_window != Some(win) {
+        sv.visible_cells.clear();
+        if let Ok(cells) = engine.sheet_cells_range(
+            doc_id,
+            sheet,
+            safe_r0,
+            safe_r1.saturating_sub(safe_r0) + 1,
+            safe_c0,
+            safe_c1.saturating_sub(safe_c0) + 1,
+        ) {
+            for cv in cells {
+                sv.visible_cells.insert((cv.row, cv.col), cv);
+            }
+        }
+        sv.last_window = Some(win);
+    }
+
+    let span = sv.selection_span();
+    let sx = sv.scroll_x;
+    let sy = sv.scroll_y;
+
+    let col_headers: Vec<GridColHeader> = (safe_c0..=safe_c1)
+        .map(|c| {
+            let x = sv.col_offsets_px.get(c as usize).copied().unwrap_or(0.0) - sx;
+            let w = sv.col_widths_px.get(c as usize).copied().unwrap_or(SHEET_DEFAULT_COL_W);
+            GridColHeader {
+                index: c as i32,
+                label: col_label(c).into(),
+                x,
+                width: w,
+                is_selected: c >= span.col0 && c <= span.col1,
+            }
+        })
+        .collect();
+
+    let row_headers: Vec<GridRowHeader> = (safe_r0..=safe_r1)
+        .map(|r| GridRowHeader {
+            index: r as i32,
+            label: (r + 1).to_string().into(),
+            y: (r as f32) * SHEET_ROW_H - sy,
+            height: SHEET_ROW_H,
+            is_selected: r >= span.row0 && r <= span.row1,
+        })
+        .collect();
+
+    let active_hit_pos = if sv.find_active_idx >= 0 {
+        sv.find_hits.get(sv.find_active_idx as usize).map(|h| (h.row0, h.col0))
+    } else {
+        None
+    };
+
+    let dark_canvas = ui.get_dark_mode();
+    let mut cell_items: Vec<GridCellData> = Vec::with_capacity(sv.visible_cells.len() + 8);
+    let mut rendered_keys: HashSet<(u32, u32)> = HashSet::with_capacity(sv.visible_cells.len());
+    for (&(r, c), cv) in &sv.visible_cells {
+        if r < safe_r0 || r > safe_r1 || c < safe_c0 || c > safe_c1 {
+            continue;
+        }
+        rendered_keys.insert((r, c));
+        let x = sv.col_offsets_px.get(c as usize).copied().unwrap_or(0.0) - sx;
+        let w = sv.col_widths_px.get(c as usize).copied().unwrap_or(SHEET_DEFAULT_COL_W);
+        let y = (r as f32) * SHEET_ROW_H - sy;
+        let is_match = sv.find_hit_set.contains(&(r, c));
+        let is_active_match = active_hit_pos == Some((r, c));
+        let align = match cv.align.as_str() {
+            "c" => 1,
+            "r" => 2,
+            _ => 0,
+        };
+        let (has_ink, ink) = safe_sheet_ink(cv.ink, cv.fill, dark_canvas);
+        cell_items.push(GridCellData {
+            row: r as i32,
+            col: c as i32,
+            x,
+            y,
+            width: w,
+            height: SHEET_ROW_H,
+            text: cv.text.clone().into(),
+            bold: cv.bold,
+            italic: cv.italic,
+            align,
+            has_fill: cv.fill.is_some(),
+            fill: cv.fill.map(rgb_to_slint).unwrap_or_default(),
+            has_ink,
+            ink,
+            is_match,
+            is_active_match,
+        });
+    }
+    // Guarantee find highlights show even if a matched cell had empty display style
+    for h in &sv.find_hits {
+        let (r, c) = (h.row0, h.col0);
+        if r < safe_r0 || r > safe_r1 || c < safe_c0 || c > safe_c1 || rendered_keys.contains(&(r, c)) {
+            continue;
+        }
+        let x = sv.col_offsets_px.get(c as usize).copied().unwrap_or(0.0) - sx;
+        let w = sv.col_widths_px.get(c as usize).copied().unwrap_or(SHEET_DEFAULT_COL_W);
+        let y = (r as f32) * SHEET_ROW_H - sy;
+        cell_items.push(GridCellData {
+            row: r as i32,
+            col: c as i32,
+            x,
+            y,
+            width: w,
+            height: SHEET_ROW_H,
+            text: "".into(),
+            bold: false,
+            italic: false,
+            align: 0,
+            has_fill: false,
+            fill: slint::Color::default(),
+            has_ink: false,
+            ink: slint::Color::default(),
+            is_match: true,
+            is_active_match: active_hit_pos == Some((r, c)),
+        });
+    }
+
+    sync_vec_model(&state.grid_cols_model, col_headers);
+    sync_vec_model(&state.grid_rows_model, row_headers);
+    sync_vec_model(&state.grid_cells_model, cell_items);
+
+    let sel_x = sv.col_offsets_px.get(sv.sel_col as usize).copied().unwrap_or(0.0) - sx;
+    let sel_w = sv.col_widths_px.get(sv.sel_col as usize).copied().unwrap_or(SHEET_DEFAULT_COL_W);
+    let sel_y = (sv.sel_row as f32) * SHEET_ROW_H - sy;
+    let rng_x = sv.col_offsets_px.get(span.col0 as usize).copied().unwrap_or(0.0) - sx;
+    let rng_x2 = sv.col_offsets_px.get(span.col1 as usize + 1).copied().unwrap_or(rng_x + sel_w) - sx;
+    let rng_y = (span.row0 as f32) * SHEET_ROW_H - sy;
+    let rng_h = ((span.row1.saturating_sub(span.row0) + 1) as f32) * SHEET_ROW_H;
+    let has_range = span.row1 > span.row0 || span.col1 > span.col0;
+
+    ui.set_sheet_content_w(sv.content_w());
+    ui.set_sheet_content_h(sv.content_h());
+    ui.set_sheet_scroll_x(sx);
+    ui.set_sheet_scroll_y(sy);
+    ui.set_sheet_sel_x(sel_x);
+    ui.set_sheet_sel_y(sel_y);
+    ui.set_sheet_sel_w(sel_w);
+    ui.set_sheet_sel_h(SHEET_ROW_H);
+    ui.set_sheet_range_x(rng_x);
+    ui.set_sheet_range_y(rng_y);
+    ui.set_sheet_range_w((rng_x2 - rng_x).max(0.0));
+    ui.set_sheet_range_h(rng_h);
+    ui.set_sheet_has_range(has_range);
+    ui.set_sheet_find_count(sv.find_hits.len() as i32);
+    ui.set_sheet_find_active(sv.find_active_idx);
+}
+
+fn sheet_commit_if_editing(
+    ui: &MainWindow,
+    state: &mut AppState,
+    engine: &EngineBridge,
+) {
+    if !state.sheet_view.editing && !state.sheet_view.formula_dirty {
+        return;
+    }
+    let val = ui.get_formula_text().to_string();
+    let original = std::mem::take(&mut state.sheet_view.edit_original);
+    let was_formula_dirty = state.sheet_view.formula_dirty;
+    state.sheet_view.editing = false;
+    state.sheet_view.formula_dirty = false;
+    ui.set_sheet_editing(false);
+    if !was_formula_dirty && val == original {
+        return;
+    }
+    let Some((doc_id, sheet)) = state.active_doc.as_ref().map(|d| (d.id, state.active_sheet)) else {
+        return;
+    };
+    let (r, c) = (state.sheet_view.sel_row, state.sheet_view.sel_col);
+    if let Ok(cur_raw) = engine.sheet_input(doc_id, sheet, r, c) {
+        if val == cur_raw {
+            return;
+        }
+    }
+    if let Err(e) = engine.sheet_set_cell(doc_id, sheet, r, c, &val) {
+        show_toast(ui, state, e.to_string(), true);
+        return;
+    }
+    if let Ok(info) = engine.document(doc_id) {
+        sync_doc_meta(ui, &info);
+        state.active_doc = Some(info);
+    }
+    sheet_sync_viewport(ui, state, engine, true);
+    sheet_update_selection_stats(ui, state, engine);
+}
+
+fn sheet_reload_metadata_and_view(
+    ui: &MainWindow,
+    state: &mut AppState,
+    engine: &EngineBridge,
+    reload_axes: bool,
+) {
+    let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) else {
+        return;
+    };
+    let sheet = state.active_sheet;
+    if let Ok(all_sheets) = engine.sheets(doc_id) {
+        if let Some(info) = all_sheets.get(sheet as usize).cloned() {
+            state.sheets = all_sheets;
+            let total_rows = info.rows.max(100);
+            let total_cols = info.cols.clamp(26, 512);
+            if reload_axes {
+                let col_widths_pt = engine
+                    .sheet_axes_range(doc_id, sheet, 0, 1, 0, total_cols)
+                    .map(|a| a.col_widths)
+                    .unwrap_or_else(|_| vec![48.0; total_cols as usize]);
+                state.sheet_view.apply_axes_pt(&col_widths_pt, total_rows, total_cols);
+            } else {
+                state.sheet_view.total_rows = total_rows;
+                state.sheet_view.total_cols = total_cols;
+            }
+            ui.set_active_sheet(sheet as i32);
+            ui.set_active_sheet_name(info.name.into());
+            ui.set_sheet_row_count(info.rows as i32);
+            ui.set_sheet_col_count(info.cols as i32);
+        }
+    }
+    sheet_sync_viewport(ui, state, engine, true);
+    sheet_sync_formula_and_format(ui, state, engine, true);
+    sheet_update_selection_stats(ui, state, engine);
+    if let Ok(info) = engine.document(doc_id) {
+        sync_doc_meta(ui, &info);
+        state.active_doc = Some(info);
+    }
+}
+
 /// Independent open-document session state so multiple files stay open with their own
 /// scroll position, zoom, page, view mode, search hits, and sheet selection.
 struct OpenDocTab {
@@ -66,6 +689,7 @@ struct OpenDocTab {
     active_sheet: u32,
     selected_row: u32,
     selected_col: u32,
+    sheet_view: SheetViewState,
     current_page: u32,
     zoom_pct: i32,
     zoom_f: f32,
@@ -77,6 +701,8 @@ struct OpenDocTab {
     active_hit_idx: i32,
     last_page_text: String,
     last_slide_notes: String,
+    word_page_rotations: HashMap<u32, i32>,
+    deck_session: Option<deck_session::DeckSession>,
 }
 
 struct AppState {
@@ -90,6 +716,8 @@ struct AppState {
     active_doc_path: Option<String>,
     pending_password_path: Option<String>,
     doc_pages: Vec<PageInfo>,
+    word_page_rotations: HashMap<u32, i32>,
+    deck_session: Option<deck_session::DeckSession>,
     doc_outline: Vec<OutlineEntry>,
     doc_comments: Vec<CommentInfo>,
     search_query: String,
@@ -102,6 +730,9 @@ struct AppState {
     sel_end_glyph: Option<u32>,
     sel_rects: Vec<[f32; 4]>,
     sel_text: String,
+    // Page-point anchor & focus for native WordCraft selection (`caret.set` + `extend`)
+    sel_word_anchor: Option<(u32, f32, f32)>,
+    sel_word_focus: Option<(u32, f32, f32)>,
     // Immediate translucent markup preview overlays cleared seamlessly when PageRendered arrives
     pending_markups: Vec<(u64, u32, [f32; 4], slint::Color)>,
     // Freehand pencil drawing state (page-point coordinates)
@@ -150,6 +781,10 @@ struct AppState {
     sheets: Vec<SheetInfo>,
     selected_row: u32,
     selected_col: u32,
+    sheet_view: SheetViewState,
+    grid_cols_model: Rc<VecModel<GridColHeader>>,
+    grid_rows_model: Rc<VecModel<GridRowHeader>>,
+    grid_cells_model: Rc<VecModel<GridCellData>>,
     active_note_id: Option<String>,
     notes_view_mode: i32, // 0=All, 1=Today, 2=Upcoming, 3=Sticky Wall, 4=Notes, 5=Completed, 6=List, 7=Tag
     notes_active_list_id: String,
@@ -171,6 +806,83 @@ fn kind_id(kind: DocumentKind) -> i32 {
     }
 }
 
+fn doc_page_rotation(state: &AppState, page: u32) -> i32 {
+    if state.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Word) {
+        state.word_page_rotations.get(&page).copied().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+fn apply_word_rotations(pages: &[PageInfo], rots: &HashMap<u32, i32>) -> Vec<PageInfo> {
+    pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut out = p.clone();
+            let deg = rots.get(&(i as u32)).copied().unwrap_or(0).rem_euclid(360);
+            if deg == 90 || deg == 270 {
+                std::mem::swap(&mut out.width, &mut out.height);
+            }
+            out.rotation = deg as u16;
+            out
+        })
+        .collect()
+}
+
+fn apply_word_page_rotation_delta(state: &mut AppState, page: u32, delta_deg: i32) -> i32 {
+    let prev = state.word_page_rotations.get(&page).copied().unwrap_or(0).rem_euclid(360);
+    let next = (prev + delta_deg).rem_euclid(360);
+    if next == 0 {
+        state.word_page_rotations.remove(&page);
+    } else {
+        state.word_page_rotations.insert(page, next);
+    }
+    if let Some(p) = state.doc_pages.get_mut(page as usize) {
+        let prev_odd = (prev / 90) & 1;
+        let next_odd = (next / 90) & 1;
+        if prev_odd != next_odd {
+            std::mem::swap(&mut p.width, &mut p.height);
+        }
+        p.rotation = next as u16;
+    }
+    next
+}
+
+fn remap_word_rotations_move(rots: &mut HashMap<u32, i32>, from: usize, to: usize) {
+    if rots.is_empty() || from == to {
+        return;
+    }
+    let old: Vec<(u32, i32)> = rots.drain().collect();
+    for (k, v) in old {
+        let idx = k as usize;
+        let new_idx = if idx == from {
+            to
+        } else if from < to && idx > from && idx <= to {
+            idx - 1
+        } else if to < from && idx >= to && idx < from {
+            idx + 1
+        } else {
+            idx
+        };
+        rots.insert(new_idx as u32, v);
+    }
+}
+
+fn remap_word_rotations_delete(rots: &mut HashMap<u32, i32>, deleted_sorted: &[u32]) {
+    if rots.is_empty() || deleted_sorted.is_empty() {
+        return;
+    }
+    let old: Vec<(u32, i32)> = rots.drain().collect();
+    for (k, v) in old {
+        if deleted_sorted.binary_search(&k).is_ok() {
+            continue;
+        }
+        let shift = deleted_sorted.iter().take_while(|&&d| d < k).count() as u32;
+        rots.insert(k - shift, v);
+    }
+}
+
 fn resolve_dark(choice: ThemeChoice) -> bool {
     match choice {
         ThemeChoice::Light => false,
@@ -180,10 +892,69 @@ fn resolve_dark(choice: ThemeChoice) -> bool {
 }
 
 fn detect_system_dark() -> bool {
-    // Check GTK_THEME or COLORFGBG as lightweight hint; default light if unknown.
+    // 1. XDG Desktop Portal (works across KDE, GNOME, Hyprland, Sway, COSMIC)
+    if let Ok(out) = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            if s.contains("uint32 1") {
+                return true;
+            }
+            if s.contains("uint32 2") {
+                return false;
+            }
+        }
+    }
+    // 2. gsettings color-scheme / gtk-theme fallback
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if s.contains("prefer-dark") {
+                return true;
+            }
+            if s.contains("prefer-light") {
+                return false;
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if s.contains("dark") {
+                return true;
+            }
+        }
+    }
+    // 3. Lightweight environment variable hints
     if let Ok(t) = std::env::var("GTK_THEME") {
         if t.to_ascii_lowercase().contains("dark") {
             return true;
+        }
+    }
+    if let Ok(fgbg) = std::env::var("COLORFGBG") {
+        if let Some(bg) = fgbg.rsplit(';').next().and_then(|v| v.trim().parse::<i32>().ok()) {
+            if (0..8).contains(&bg) {
+                return true;
+            }
         }
     }
     false
@@ -254,7 +1025,7 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
         .collect();
     ui.set_recents(ModelRc::new(VecModel::from(recents)));
 
-    let desk_notes: Vec<NoteCardData> = state
+    let mut desk_notes: Vec<NoteCardData> = state
         .library
         .notes
         .iter()
@@ -275,9 +1046,50 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
             summary: n.summary().into(),
             date_label: format_date_ms(n.updated).into(),
             is_list: n.kind == NoteKind::List,
+            is_sticky: n.is_sticky,
+            tone: n.tone,
             pinned: n.pinned,
         })
         .collect();
+    if state.desk_filter == 0 || state.desk_filter == 4 {
+        for t in state.library.tasks.iter().filter(|t| !t.archived) {
+            if state.desk_filter == 0 && t.subtasks.is_empty() {
+                continue;
+            }
+            let title = if t.title.trim().is_empty() {
+                "Untitled Checklist"
+            } else {
+                t.title.as_str()
+            };
+            let matches_q = q.is_empty()
+                || title.to_ascii_lowercase().contains(&q)
+                || t.description.to_ascii_lowercase().contains(&q)
+                || t.subtasks
+                    .iter()
+                    .any(|st| st.text.to_ascii_lowercase().contains(&q));
+            if !matches_q {
+                continue;
+            }
+            let summary = if !t.subtasks.is_empty() {
+                let done = t.subtasks.iter().filter(|st| st.done).count();
+                format!("{}/{} completed", done, t.subtasks.len())
+            } else if !t.description.trim().is_empty() {
+                t.description.clone()
+            } else {
+                "Click to add checklist items".to_string()
+            };
+            desk_notes.push(NoteCardData {
+                id: format!("task:{}", t.id).into(),
+                title: title.into(),
+                summary: summary.into(),
+                date_label: format_date_ms(t.updated).into(),
+                is_list: true,
+                is_sticky: false,
+                tone: 3,
+                pinned: false,
+            });
+        }
+    }
     ui.set_desk_notes(ModelRc::new(VecModel::from(desk_notes)));
 }
 
@@ -662,6 +1474,7 @@ fn save_active_doc_snapshot(ui: &MainWindow, state: &mut AppState) {
     tab.active_sheet = state.active_sheet;
     tab.selected_row = state.selected_row;
     tab.selected_col = state.selected_col;
+    tab.sheet_view = state.sheet_view.clone();
     tab.current_page = state.current_page;
     tab.zoom_pct = state.zoom_pct;
     tab.zoom_f = state.zoom_f;
@@ -673,6 +1486,8 @@ fn save_active_doc_snapshot(ui: &MainWindow, state: &mut AppState) {
     tab.active_hit_idx = state.active_hit_idx;
     tab.last_page_text = state.last_page_text.clone();
     tab.last_slide_notes = ui.get_slide_notes().to_string();
+    tab.word_page_rotations = state.word_page_rotations.clone();
+    tab.deck_session = state.deck_session.clone();
 }
 
 fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
@@ -691,6 +1506,44 @@ fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
         .collect()
 }
 
+fn install_crash_hook(data_dir: &std::path::Path) {
+    let crash_path = data_dir.join("crash.log");
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let ts = chrono::Local::now().to_rfc3339();
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("unnamed");
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_string()
+        };
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let bt = std::backtrace::Backtrace::force_capture();
+        let entry = format!(
+            "\n=== CRASH {ts} (thread: {thread_name}) ===\nMessage: {payload}\nLocation: {location}\nBacktrace:\n{bt}\n"
+        );
+        if let Some(parent) = crash_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&crash_path)
+        {
+            let _ = f.write_all(entry.as_bytes());
+        }
+        let _ = writeln!(std::io::stderr(), "Artefact panicked at {location}: {payload} (logged to {})", crash_path.display());
+        prev(info);
+    }));
+}
+
 fn activate_doc_tab(
     ui: &MainWindow,
     state: &mut AppState,
@@ -701,42 +1554,56 @@ fn activate_doc_tab(
     if idx >= state.open_docs.len() {
         return;
     }
+    let Some(tab) = state.open_docs.get(idx) else {
+        return;
+    };
+    let tab_info = tab.info.clone();
+    let tab_path = tab.path.clone();
+    let tab_pages = tab.pages.clone();
+    let tab_outline = tab.outline.clone();
+    let tab_comments = tab.comments.clone();
+    let tab_sheets = tab.sheets.clone();
+    let tab_active_sheet = tab.active_sheet;
+    let tab_sel_row = tab.selected_row;
+    let tab_sel_col = tab.selected_col;
+    let tab_sheet_view = tab.sheet_view.clone();
+    let tab_page = tab.current_page;
+    let tab_zoom_pct = tab.zoom_pct;
+    let tab_zoom_f = tab.zoom_f;
+    let tab_sx = tab.scroll_x;
+    let tab_sy = tab.scroll_y;
+    let tab_vm = tab.view_mode;
+    let tab_sq = tab.search_query.clone();
+    let tab_hits = tab.search_hits.clone();
+    let tab_active_hit = tab.active_hit_idx;
+    let tab_text = tab.last_page_text.clone();
+    let tab_notes = tab.last_slide_notes.clone();
+    let tab_word_rots = tab.word_page_rotations.clone();
+    let tab_deck = tab.deck_session.clone();
+
     state.settle_render_timer.stop();
     state.scroll_active = false;
     state.scroll_timer.stop();
     state.active_doc_idx = Some(idx);
     state.last_visible_key = None;
 
-    let tab_info = state.open_docs[idx].info.clone();
-    let tab_path = state.open_docs[idx].path.clone();
-    let tab_pages = state.open_docs[idx].pages.clone();
-    let tab_outline = state.open_docs[idx].outline.clone();
-    let tab_comments = state.open_docs[idx].comments.clone();
-    let tab_sheets = state.open_docs[idx].sheets.clone();
-    let tab_active_sheet = state.open_docs[idx].active_sheet;
-    let tab_sel_row = state.open_docs[idx].selected_row;
-    let tab_sel_col = state.open_docs[idx].selected_col;
-    let tab_page = state.open_docs[idx].current_page;
-    let tab_zoom_pct = state.open_docs[idx].zoom_pct;
-    let tab_zoom_f = state.open_docs[idx].zoom_f;
-    let tab_sx = state.open_docs[idx].scroll_x;
-    let tab_sy = state.open_docs[idx].scroll_y;
-    let tab_vm = state.open_docs[idx].view_mode;
-    let tab_sq = state.open_docs[idx].search_query.clone();
-    let tab_hits = state.open_docs[idx].search_hits.clone();
-    let tab_active_hit = state.open_docs[idx].active_hit_idx;
-    let tab_text = state.open_docs[idx].last_page_text.clone();
-    let tab_notes = state.open_docs[idx].last_slide_notes.clone();
-
     state.active_doc = Some(tab_info.clone());
     state.active_doc_path = Some(tab_path);
     state.doc_pages = tab_pages;
+    state.word_page_rotations = tab_word_rots;
+    state.deck_session = tab_deck;
     state.doc_outline = tab_outline.clone();
     state.doc_comments = tab_comments.clone();
     state.sheets = tab_sheets.clone();
     state.active_sheet = tab_active_sheet;
     state.selected_row = tab_sel_row;
     state.selected_col = tab_sel_col;
+    state.sheet_view = tab_sheet_view;
+    state.sheet_view.editing = false;
+    state.sheet_view.formula_dirty = false;
+    state.sheet_view.selecting = false;
+    state.sheet_view.last_window = None;
+    ui.set_sheet_editing(false);
     state.current_page = tab_page;
     state.zoom_pct = tab_zoom_pct;
     state.zoom_f = tab_zoom_f;
@@ -871,6 +1738,7 @@ fn dispatch_slide_thumbs(state: &mut AppState, worker: &WorkerPool, req_counter:
             request_id: req_id,
             epoch,
             kind: DocumentKind::Slides,
+            rotation_deg: 0,
         });
     }
 }
@@ -931,7 +1799,9 @@ fn sync_present_slide(
     let vw = state.last_viewport_w.max(1280.0);
     let vh = state.last_viewport_h.max(720.0);
     for t in targets {
-        let p = &state.doc_pages[t as usize];
+        let Some(p) = state.doc_pages.get(t as usize) else {
+            continue;
+        };
         let fit_scale = (vw / p.width.max(1.0)).min(vh / p.height.max(1.0));
         let scale = (fit_scale * 1.35).clamp(1.0, 4.0);
         let bucket = 200;
@@ -947,6 +1817,7 @@ fn sync_present_slide(
             request_id: req_id,
             epoch,
             kind: DocumentKind::Slides,
+            rotation_deg: 0,
         });
     }
 }
@@ -1201,6 +2072,8 @@ fn clear_selection(ui: &MainWindow, state: &mut AppState) {
     state.sel_end_glyph = None;
     state.sel_rects.clear();
     state.sel_text.clear();
+    state.sel_word_anchor = None;
+    state.sel_word_focus = None;
     ui.set_has_text_selection(false);
     sync_visible_slices(ui, state, true);
 }
@@ -1220,7 +2093,7 @@ fn update_selection_rects(
     };
     let (start, end) = if g0 <= g1 { (g0, g1.saturating_add(1)) } else { (g1, g0.saturating_add(1)) };
     let range = TextRange { page, start, end };
-    let flat = engine.text_rects(doc_id, range.clone()).unwrap_or_default();
+    let flat = engine.text_rects(doc_id, range).unwrap_or_default();
     let rects: Vec<[f32; 4]> = flat
         .chunks_exact(4)
         .map(|c| [c[0], c[1], c[2], c[3]])
@@ -1233,13 +2106,36 @@ fn update_selection_rects(
     sync_visible_slices(ui, state, true);
 }
 
+fn word_highlight_color(idx: i32) -> &'static str {
+    match idx {
+        1 => "brightGreen",
+        2 => "turquoise",
+        3 => "pink",
+        4 => "darkYellow",
+        5 => "violet",
+        _ => "yellow",
+    }
+}
+
 fn highlight_color_hex(idx: i32) -> &'static str {
     match idx {
         1 => "#86EFAC",
         2 => "#93C5FD",
         3 => "#F9A8D4",
-        4 => "#FDBA74",
+        4 => "#FED7AA",
+        5 => "#DDD6FE",
         _ => "#FFF066",
+    }
+}
+
+fn highlight_color_rgb(idx: i32) -> (u8, u8, u8) {
+    match idx {
+        1 => (0x86, 0xEF, 0xAC),
+        2 => (0x93, 0xC5, 0xFD),
+        3 => (0xF9, 0xA8, 0xD4),
+        4 => (0xFE, 0xD7, 0xAA),
+        5 => (0xDD, 0xD6, 0xFE),
+        _ => (0xFF, 0xF0, 0x66),
     }
 }
 
@@ -1248,13 +2144,69 @@ fn markup_overlay_color(idx: i32, kind: &str) -> slint::Color {
         "underline" => slint::Color::from_argb_u8(0xCC, 0x25, 0x63, 0xEB),
         "strikeout" => slint::Color::from_argb_u8(0xCC, 0xDC, 0x26, 0x26),
         _ => match idx {
-            1 => slint::Color::from_argb_u8(0x57, 0x86, 0xEF, 0xAC), // ~34% soft green
-            2 => slint::Color::from_argb_u8(0x57, 0x93, 0xC5, 0xFD), // ~34% soft blue
-            3 => slint::Color::from_argb_u8(0x57, 0xF9, 0xA8, 0xD4), // ~34% soft pink
-            4 => slint::Color::from_argb_u8(0x57, 0xFD, 0xBA, 0x74), // ~34% soft orange
-            _ => slint::Color::from_argb_u8(0x57, 0xFF, 0xF0, 0x66), // ~34% soft yellow
+            1 => slint::Color::from_argb_u8(0x57, 0x86, 0xEF, 0xAC), // ~34% pastel green
+            2 => slint::Color::from_argb_u8(0x57, 0x93, 0xC5, 0xFD), // ~34% pastel blue
+            3 => slint::Color::from_argb_u8(0x57, 0xF9, 0xA8, 0xD4), // ~34% pastel pink
+            4 => slint::Color::from_argb_u8(0x66, 0xFB, 0x92, 0x3C), // translucent pastel orange
+            5 => slint::Color::from_argb_u8(0x66, 0xA7, 0x8B, 0xFA), // translucent pastel purple
+            _ => slint::Color::from_argb_u8(0x57, 0xFF, 0xF0, 0x66), // ~34% pastel yellow
         },
     }
+}
+
+fn sync_deck_state(
+    ui: &MainWindow,
+    state: &mut AppState,
+    worker: &WorkerPool,
+    req_counter: &AtomicU64,
+    keep_stale_page: Option<u32>,
+) {
+    let Some(ds) = state.deck_session.clone() else { return };
+    let Some(mut info) = state.active_doc.clone() else { return };
+    let doc_id = info.id;
+    let new_pages = ds.page_infos();
+    let count_changed = new_pages.len() != state.doc_pages.len();
+    info.pages = new_pages.clone();
+    info.dirty = ds.dirty;
+    info.undo = ds.undo_label();
+    info.redo = ds.redo_label();
+    info.read_only_reason = None;
+    info.allows_annotation = true;
+    info.allows_assembly = true;
+
+    worker.set_deck_pres(doc_id, Some(ds.pres()));
+    state.doc_pages = new_pages.clone();
+    state.active_doc = Some(info.clone());
+    if !new_pages.is_empty() && state.current_page as usize >= new_pages.len() {
+        state.current_page = (new_pages.len() - 1) as u32;
+        ui.set_current_page(state.current_page as i32);
+    }
+    if let Some(idx) = state.active_doc_idx {
+        if let Some(tab) = state.open_docs.get_mut(idx) {
+            tab.info = info.clone();
+            tab.pages = new_pages;
+            tab.deck_session = Some(ds);
+        }
+    }
+    if count_changed {
+        state.page_cache.clear_doc(doc_id);
+    } else if let Some(p) = keep_stale_page {
+        state.page_cache.invalidate_keep_stale(doc_id, Some(p));
+    } else {
+        state.page_cache.clear_doc(doc_id);
+    }
+    sync_doc_meta(ui, &info);
+    sync_open_docs(ui, state);
+    ui.set_doc_page_size(format_page_size(state.doc_pages.get(state.current_page as usize)).into());
+    recompute_layout(ui, state);
+    sync_visible_slices(ui, state, true);
+    if ui.get_slide_strip_open() {
+        sync_slide_thumbs(ui, state);
+    }
+    if ui.get_page_manager_open() {
+        sync_page_manager(ui, state);
+    }
+    dispatch_visible_renders(ui, state, worker, req_counter);
 }
 
 fn ink_color_hex(idx: i32) -> &'static str {
@@ -1540,11 +2492,20 @@ fn dispatch_visible_renders(
         return;
     };
     if doc.kind == DocumentKind::Sheets {
+        let sv = &state.sheet_view;
+        let vw = sv.viewport_w.max(120.0);
+        let vh = sv.viewport_h.max(80.0);
+        let r0 = (sv.scroll_y / SHEET_ROW_H).floor().max(0.0) as u32;
+        let vis_r = ((vh / SHEET_ROW_H).ceil() as u32 + 4).min(80);
+        let c0 = sv.col_at_x(sv.scroll_x);
+        let vis_c = ((vw / SHEET_DEFAULT_COL_W).ceil() as u32 + 4).min(48);
         worker.send(WorkerJob::LoadSheet {
             doc_id: doc.id,
             sheet: state.active_sheet,
-            rows: 0,
-            cols: 0,
+            row0: r0,
+            rows: vis_r,
+            col0: c0,
+            cols: vis_c,
         });
         return;
     }
@@ -1594,6 +2555,7 @@ fn dispatch_visible_renders(
             .unwrap_or((612.0, 792.0));
         let scale = raster_scale_for_page(target_bucket, pw, ph);
         let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let rotation_deg = doc_page_rotation(state, page);
         worker.send(WorkerJob::RenderPage {
             doc_id,
             page,
@@ -1602,6 +2564,7 @@ fn dispatch_visible_renders(
             request_id: req_id,
             epoch,
             kind,
+            rotation_deg,
         });
     }
     ui.set_rendering(missing_visible);
@@ -1769,16 +2732,31 @@ fn handle_worker_event(
     engine: &Arc<EngineBridge>,
     worker: &Arc<WorkerPool>,
     req_counter: &Arc<AtomicU64>,
+    backdrop_req_id: &Arc<AtomicU64>,
     ev: WorkerEvent,
 ) {
     let Some(ui) = ui_weak.upgrade() else {
         return;
     };
+    if let WorkerEvent::ModalBackdropReady { image, request_id } = ev {
+        // Handle outside AppState borrow so stale/late blur results never re-enter or crash.
+        let latest = backdrop_req_id.load(Ordering::Acquire);
+        let valid_buf = (image.width as usize)
+            .checked_mul(image.height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .is_some_and(|need| need > 0 && image.rgba.len() >= need);
+        if request_id == latest && ui.get_any_modal_open() && !ui.get_clean_appearance() && valid_buf {
+            ui.set_modal_backdrop_image(to_slint_image(image));
+            ui.set_modal_backdrop_ready(true);
+        }
+        return;
+    }
     let mut st = state.borrow_mut();
 
     match ev {
         WorkerEvent::DialogPickedFile(path) => {
-            if let Ok(abs) = std::fs::canonicalize(&path).or_else(|_| Ok::<PathBuf, ()>(path)) {
+            let abs = std::fs::canonicalize(&path).unwrap_or(path);
+            {
                 let p = abs.to_string_lossy().into_owned();
                 if let Some(existing_idx) = st.open_docs.iter().position(|t| t.path == p) {
                     save_active_doc_snapshot(&ui, &mut st);
@@ -1840,19 +2818,37 @@ fn handle_worker_event(
 
             let default_zoom = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
             let default_vm = if st.settings.reader_horizontal { 1 } else { 0 };
+            let mut open_info = info.clone();
+            let deck_session = if info.kind == DocumentKind::Slides
+                && path.to_ascii_lowercase().ends_with(".pptx")
+            {
+                match deck_session::DeckSession::open(&path, None) {
+                    Ok(ds) => {
+                        worker.set_deck_pres(info.id, Some(ds.pres()));
+                        open_info.read_only_reason = None;
+                        open_info.allows_annotation = true;
+                        open_info.allows_assembly = true;
+                        Some(ds)
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
             let new_idx = if let Some(pos) = st.open_docs.iter().position(|t| !path.is_empty() && t.path == path) {
                 pos
             } else {
                 st.open_docs.push(OpenDocTab {
-                    info: info.clone(),
+                    info: open_info.clone(),
                     path,
-                    pages: info.pages.clone(),
+                    pages: open_info.pages.clone(),
                     outline,
                     comments,
                     sheets,
                     active_sheet: 0,
                     selected_row: 0,
                     selected_col: 0,
+                    sheet_view: SheetViewState::default(),
                     current_page: 0,
                     zoom_pct: default_zoom,
                     zoom_f: default_zoom as f32,
@@ -1864,6 +2860,8 @@ fn handle_worker_event(
                     active_hit_idx: -1,
                     last_page_text: String::new(),
                     last_slide_notes: String::new(),
+                    word_page_rotations: HashMap::new(),
+                    deck_session,
                 });
                 st.open_docs.len() - 1
             };
@@ -1912,6 +2910,9 @@ fn handle_worker_event(
             if ui.get_slide_strip_open() && ui.get_doc_kind_id() == 2 {
                 sync_slide_thumbs(&ui, &mut st);
             }
+            if ui.get_page_manager_open() {
+                sync_page_manager(&ui, &mut st);
+            }
             if (st.thumb_dragging || ui.get_thumb_preview_visible())
                 && page == ui.get_thumb_preview_page().max(0) as u32
             {
@@ -1946,53 +2947,63 @@ fn handle_worker_event(
             doc_id,
             sheet,
             info,
-            axes,
+            col_widths_pt,
             cells,
         } => {
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
-            let nrows = axes.row_heights.len().max(1);
-            let ncols = axes.col_widths.len().max(1);
-            let mut cell_map: HashMap<(u32, u32), &artefact::CellView> = HashMap::new();
-            for c in &cells {
-                cell_map.insert((c.row, c.col), c);
+            let total_rows = info.rows.max(100);
+            let total_cols = info.cols.clamp(26, 512);
+            st.sheet_view.apply_axes_pt(&col_widths_pt, total_rows, total_cols);
+            st.sheet_view.visible_cells.clear();
+            for cv in cells {
+                st.sheet_view.visible_cells.insert((cv.row, cv.col), cv);
             }
-            let cols: Vec<GridColHeader> = (0..ncols)
-                .map(|c| GridColHeader {
-                    index: c as i32,
-                    label: col_label(c as u32).into(),
-                })
-                .collect();
-            let rows: Vec<GridRowData> = (0..nrows)
-                .map(|r| {
-                    let row_cells: Vec<GridCellData> = (0..ncols)
-                        .map(|c| {
-                            let cv = cell_map.get(&(r as u32, c as u32));
-                            GridCellData {
-                                row: r as i32,
-                                col: c as i32,
-                                text: cv.map(|v| v.text.clone()).unwrap_or_default().into(),
-                                bold: cv.map(|v| v.bold).unwrap_or(false),
-                            }
-                        })
-                        .collect();
-                    GridRowData {
-                        row_index: r as i32,
-                        label: (r + 1).to_string().into(),
-                        cells: ModelRc::new(VecModel::from(row_cells)),
-                    }
-                })
-                .collect();
-            ui.set_grid_cols(ModelRc::new(VecModel::from(cols)));
-            ui.set_grid_rows(ModelRc::new(VecModel::from(rows)));
+            st.sheet_view.last_window = None;
             ui.set_active_sheet(sheet as i32);
             ui.set_active_sheet_name(info.name.into());
-            ui.set_sheet_row_count(info.rows.max(nrows as u32) as i32);
-            ui.set_sheet_col_count(info.cols.max(ncols as u32) as i32);
-            ui.set_selected_cell_ref(format!("{}{}", col_label(st.selected_col), st.selected_row + 1).into());
-            if let Ok(val) = engine.sheet_input(doc_id, sheet, st.selected_row, st.selected_col) {
-                ui.set_formula_text(val.into());
+            ui.set_sheet_row_count(info.rows as i32);
+            ui.set_sheet_col_count(info.cols as i32);
+            sheet_sync_viewport(&ui, &mut st, engine, true);
+            sheet_sync_formula_and_format(&ui, &mut st, engine, true);
+            sheet_update_selection_stats(&ui, &mut st, engine);
+        }
+        WorkerEvent::SheetSearchFinished {
+            doc_id,
+            sheet,
+            query,
+            hits,
+        } => {
+            if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                if tab.active_sheet == sheet {
+                    tab.sheet_view.find_query = query.clone();
+                    tab.sheet_view.find_hit_set = hits.iter().map(|h| (h.row0, h.col0)).collect();
+                    tab.sheet_view.find_hits = hits.clone();
+                    tab.sheet_view.find_active_idx = if hits.is_empty() { -1 } else { 0 };
+                }
+            }
+            if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) || st.active_sheet != sheet {
+                return;
+            }
+            st.sheet_view.find_query = query;
+            st.sheet_view.find_hit_set = hits.iter().map(|h| (h.row0, h.col0)).collect();
+            let first = hits.first().copied();
+            st.sheet_view.find_hits = hits;
+            st.sheet_view.find_active_idx = if first.is_some() { 0 } else { -1 };
+            if let Some(h) = first {
+                st.sheet_view.sel_row = h.row0;
+                st.sheet_view.sel_col = h.col0;
+                st.sheet_view.sel_anchor_row = h.row0;
+                st.sheet_view.sel_anchor_col = h.col0;
+                st.sheet_view.sel_end_row = h.row0;
+                st.sheet_view.sel_end_col = h.col0;
+                st.sheet_view.ensure_cell_visible(h.row0, h.col0, true);
+                sheet_sync_viewport(&ui, &mut st, engine, true);
+                sheet_sync_formula_and_format(&ui, &mut st, engine, true);
+                sheet_update_selection_stats(&ui, &mut st, engine);
+            } else {
+                sheet_sync_viewport(&ui, &mut st, engine, false);
             }
         }
         WorkerEvent::SearchFinished { doc_id, query, hits } => {
@@ -2022,28 +3033,60 @@ fn handle_worker_event(
             outline,
             comments,
         } => {
+            let is_active = st.active_doc.as_ref().map(|d| d.id) == Some(info.id);
+            if is_active {
+                let new_len = info.pages.len() as u32;
+                if info.kind == DocumentKind::Word {
+                    st.word_page_rotations.retain(|&k, _| k < new_len);
+                } else {
+                    st.word_page_rotations.clear();
+                }
+            }
+            let effective_pages = if is_active && info.kind == DocumentKind::Word {
+                apply_word_rotations(&info.pages, &st.word_page_rotations)
+            } else if info.kind == DocumentKind::Word {
+                if let Some(tab) = st.open_docs.iter().find(|t| t.info.id == info.id) {
+                    apply_word_rotations(&info.pages, &tab.word_page_rotations)
+                } else {
+                    info.pages.clone()
+                }
+            } else {
+                info.pages.clone()
+            };
+            let active_rots = if is_active {
+                Some(st.word_page_rotations.clone())
+            } else {
+                None
+            };
             if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == info.id) {
                 tab.info = info.clone();
-                tab.pages = info.pages.clone();
+                if let Some(rots) = active_rots {
+                    tab.word_page_rotations = rots;
+                } else if info.kind == DocumentKind::Word {
+                    let new_len = info.pages.len() as u32;
+                    tab.word_page_rotations.retain(|&k, _| k < new_len);
+                }
+                tab.pages = effective_pages.clone();
                 tab.outline = outline.clone();
                 tab.comments = comments.clone();
             }
-            if st.active_doc.as_ref().map(|d| d.id) == Some(info.id) {
+            if is_active {
                 // Keep existing cached bitmaps displayed continuously when page count is unchanged
                 // (e.g. highlight/underline/strikeout) to completely eliminate document flashing.
-                if st.doc_pages.len() == info.pages.len() {
+                if st.doc_pages.len() == effective_pages.len() {
                     st.page_cache.invalidate_keep_stale(info.id, None);
                 } else {
                     st.page_cache.clear_doc(info.id);
                     st.pending_markups.retain(|(d, _, _, _)| *d != info.id);
                 }
-                st.doc_pages = info.pages.clone();
+                st.doc_pages = effective_pages;
                 st.doc_outline = outline.clone();
                 st.doc_comments = comments.clone();
                 if !st.doc_pages.is_empty() && st.current_page >= st.doc_pages.len() as u32 {
                     st.current_page = st.doc_pages.len() as u32 - 1;
                 }
                 sync_doc_meta(&ui, &info);
+                ui.set_doc_page_size(format_page_size(st.doc_pages.get(st.current_page as usize)).into());
                 sync_outline_and_comments(&ui, &outline, &comments);
                 st.active_doc = Some(info);
                 sync_form_fields(&ui, &mut st, engine);
@@ -2051,6 +3094,9 @@ fn handle_worker_event(
                 sync_open_docs(&ui, &st);
                 recompute_layout(&ui, &mut st);
                 sync_visible_slices(&ui, &mut st, true);
+                if ui.get_page_manager_open() {
+                    sync_page_manager(&ui, &mut st);
+                }
                 dispatch_visible_renders(&ui, &mut st, worker, req_counter);
             }
         }
@@ -2060,12 +3106,27 @@ fn handle_worker_event(
             message,
         } => {
             show_toast(&ui, &mut st, message, false);
-            if let Ok(info) = engine.document(doc_id) {
+            if let Ok(mut info) = engine.document(doc_id) {
                 if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                    if let Some(ds) = tab.deck_session.as_mut() {
+                        ds.dirty = false;
+                        ds.path = path.clone();
+                        info.pages = ds.page_infos();
+                        info.dirty = false;
+                        info.undo = ds.undo_label();
+                        info.redo = ds.redo_label();
+                        info.read_only_reason = None;
+                        info.allows_annotation = true;
+                        info.allows_assembly = true;
+                    }
                     tab.info = info.clone();
                     tab.path = path.clone();
                 }
                 if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
+                    if let Some(ds) = st.deck_session.as_mut() {
+                        ds.dirty = false;
+                        ds.path = path.clone();
+                    }
                     sync_doc_meta(&ui, &info);
                     st.active_doc = Some(info);
                     st.active_doc_path = Some(path);
@@ -2083,6 +3144,29 @@ fn handle_worker_event(
                 password: None,
             });
         }
+        WorkerEvent::WordMerged { doc_id } => {
+            show_toast(&ui, &mut st, "Document merged", false);
+            if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
+                st.page_cache.clear_doc(doc_id);
+                let bucket = zoom_bucket(st.zoom_pct);
+                let (pw, ph) = st
+                    .doc_pages
+                    .get(st.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                let scale = raster_scale_for_page(bucket, pw, ph);
+                let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                let rotation_deg = doc_page_rotation(&st, st.current_page);
+                worker.send(WorkerJob::RefreshDocState {
+                    doc_id,
+                    page: st.current_page,
+                    scale,
+                    zoom_bucket: bucket,
+                    request_id: req_id,
+                    rotation_deg,
+                });
+            }
+        }
         WorkerEvent::SplitCompleted { out_dir } => {
             show_toast(&ui, &mut st, format!("Split PDF saved to {out_dir}"), false);
         }
@@ -2093,6 +3177,7 @@ fn handle_worker_event(
                 password: None,
             });
         }
+        WorkerEvent::ModalBackdropReady { .. } => {}
         WorkerEvent::SignatureAdded => {
             show_toast(&ui, &mut st, "Signature placed", false);
             if let Some(d) = st.active_doc.as_ref() {
@@ -2110,6 +3195,7 @@ fn handle_worker_event(
                     scale,
                     zoom_bucket: bucket,
                     request_id: req_id,
+                    rotation_deg: 0,
                 });
             }
         }
@@ -2123,10 +3209,12 @@ fn main() -> Result<(), slint::PlatformError> {
     artefact::init_logging();
 
     let paths = AppPaths::resolve();
+    install_crash_hook(&paths.data_dir);
     let settings = paths.load_settings();
     let library = paths.load_library();
     let engine = Arc::new(EngineBridge::new());
     let req_counter = Arc::new(AtomicU64::new(0));
+    let backdrop_req_id = Arc::new(AtomicU64::new(0));
 
     let ui = MainWindow::new()?;
     let ui_weak = ui.as_weak();
@@ -2140,7 +3228,6 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_system_font(settings.system_font);
     ui.set_reading_night_mode(settings.reading_night_mode);
     ui.set_default_zoom_pct(settings.default_zoom_pct);
-    ui.set_author_name(settings.author_name.clone().into());
     ui.set_sidebar_collapsed(settings.sidebar_collapsed);
     ui.set_reader_dark_canvas(settings.reader_dark_canvas);
     let initial_view_mode = if settings.reader_horizontal { 1 } else { 0 };
@@ -2149,6 +3236,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_tool_count(engine.tools().len() as i32);
     ui.set_config_path(paths.config_dir.display().to_string().into());
     ui.set_data_path(paths.data_dir.display().to_string().into());
+
+    let grid_cols_model = Rc::new(VecModel::<GridColHeader>::default());
+    let grid_rows_model = Rc::new(VecModel::<GridRowHeader>::default());
+    let grid_cells_model = Rc::new(VecModel::<GridCellData>::default());
+    ui.set_grid_cols(ModelRc::from(grid_cols_model.clone()));
+    ui.set_grid_rows(ModelRc::from(grid_rows_model.clone()));
+    ui.set_grid_cells(ModelRc::from(grid_cells_model.clone()));
 
     let state = Rc::new(RefCell::new(AppState {
         paths,
@@ -2161,6 +3255,8 @@ fn main() -> Result<(), slint::PlatformError> {
         active_doc_path: None,
         pending_password_path: None,
         doc_pages: Vec::new(),
+        word_page_rotations: HashMap::new(),
+        deck_session: None,
         doc_outline: Vec::new(),
         doc_comments: Vec::new(),
         search_query: String::new(),
@@ -2172,6 +3268,8 @@ fn main() -> Result<(), slint::PlatformError> {
         sel_end_glyph: None,
         sel_rects: Vec::new(),
         sel_text: String::new(),
+        sel_word_anchor: None,
+        sel_word_focus: None,
         pending_markups: Vec::new(),
         ink_page: None,
         ink_stroke: Vec::new(),
@@ -2215,6 +3313,10 @@ fn main() -> Result<(), slint::PlatformError> {
         sheets: Vec::new(),
         selected_row: 0,
         selected_col: 0,
+        sheet_view: SheetViewState::default(),
+        grid_cols_model,
+        grid_rows_model,
+        grid_cells_model,
         active_note_id: None,
         notes_view_mode: 0,
         notes_active_list_id: String::new(),
@@ -2257,6 +3359,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         &ctx.engine,
                         &ctx.worker,
                         &ctx.req_counter,
+                        &ctx.backdrop_req_id,
                         ev,
                     );
                 }
@@ -2270,6 +3373,7 @@ fn main() -> Result<(), slint::PlatformError> {
             engine: engine.clone(),
             worker: worker.clone(),
             req_counter: req_counter.clone(),
+            backdrop_req_id: backdrop_req_id.clone(),
         });
     });
 
@@ -2365,6 +3469,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let closed = s.open_docs.remove(i);
+            w.set_deck_pres(closed.info.id, None);
             let _ = eng.close(closed.info.id, true);
             s.page_cache.clear_doc(closed.info.id);
             u.set_page_manager_open(false);
@@ -2374,12 +3479,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.active_doc = None;
                 s.active_doc_path = None;
                 s.doc_pages.clear();
+                s.word_page_rotations.clear();
+                s.deck_session = None;
                 s.doc_outline.clear();
                 s.doc_comments.clear();
                 s.search_hits.clear();
                 s.search_query.clear();
                 s.active_hit_idx = -1;
                 s.last_visible_key = None;
+                s.sheet_view = SheetViewState::default();
+                sync_vec_model(&s.grid_cols_model, Vec::new());
+                sync_vec_model(&s.grid_rows_model, Vec::new());
+                sync_vec_model(&s.grid_cells_model, Vec::new());
+                u.set_sheet_editing(false);
+                u.set_sheet_stats_text("".into());
                 u.set_doc_open(false);
                 u.set_doc_name("".into());
                 u.set_visible_pages(ModelRc::new(VecModel::from(Vec::<PageSliceData>::new())));
@@ -2582,6 +3695,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_toggle_theme(move || {
             let mut s = st.borrow_mut();
@@ -2591,11 +3705,13 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(u) = ui_w.upgrade() {
                 u.set_dark_mode(now_dark);
                 u.set_theme_choice(s.settings.theme.as_index());
+                sheet_sync_viewport(&u, &mut s, &eng, false);
             }
         });
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_theme_changed(move |idx| {
             let mut s = st.borrow_mut();
@@ -2603,6 +3719,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = s.paths.save_settings(&s.settings);
             if let Some(u) = ui_w.upgrade() {
                 u.set_dark_mode(resolve_dark(s.settings.theme));
+                sheet_sync_viewport(&u, &mut s, &eng, false);
             }
         });
     }
@@ -2655,14 +3772,6 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_zoom_default_changed(move |z| {
             let mut s = st.borrow_mut();
             s.settings.default_zoom_pct = z;
-            let _ = s.paths.save_settings(&s.settings);
-        });
-    }
-    {
-        let st = state.clone();
-        ui.on_author_changed(move |a| {
-            let mut s = st.borrow_mut();
-            s.settings.author_name = a.to_string();
             let _ = s.paths.save_settings(&s.settings);
         });
     }
@@ -2815,7 +3924,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             s.library.task_lists.retain(|l| l.id != lid.as_str());
-            let fallback = s.library.task_lists[0].id.clone();
+            let Some(fallback) = s.library.task_lists.first().map(|l| l.id.clone()) else {
+                return;
+            };
             for t in &mut s.library.tasks {
                 if t.list_id == lid.as_str() {
                     t.list_id = fallback.clone();
@@ -3102,6 +4213,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
                     u.set_active_note_dirty(false);
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Saved task", false);
@@ -3173,6 +4285,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_active_task_collections(&u, &s);
                 }
@@ -3193,6 +4306,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_active_task_collections(&u, &s);
                 }
@@ -3237,6 +4351,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_active_task_collections(&u, &s);
                 }
@@ -3336,6 +4451,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.inspector_kind = 0;
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                 }
@@ -3356,6 +4472,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let _ = s.paths.save_library(&s.library);
                 if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Deleted task", false);
@@ -3368,12 +4485,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_new_note(move || {
             let mut s = st.borrow_mut();
-            let tone = ((s.library.notes.len() % 7) + 1) as i32;
-            let note = Note::new_sticky("Sticky Note", "", tone);
+            let note = Note::new_text("Untitled Note", "");
             let id = note.id.clone();
             s.library.notes.insert(0, note);
             s.active_note_id = Some(id);
-            s.notes_view_mode = 3;
+            s.notes_view_mode = 4;
             s.inspector_kind = 2;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
@@ -3424,6 +4540,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.inspector_kind = 1;
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
+                sync_dashboard(&u, &s);
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
                 u.set_active_tab(2);
@@ -3435,10 +4552,52 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_open_note(move |id| {
             let mut s = st.borrow_mut();
-            s.active_note_id = Some(id.to_string());
-            s.inspector_kind = 2;
-            s.notes_view_mode = 3;
+            let id_str = id.as_str();
+            if let Some(tid) = id_str.strip_prefix("task:") {
+                s.active_task_id = Some(tid.to_string());
+                s.notes_view_mode = 0;
+                s.inspector_kind = 1;
+            } else if let Some(pos) = s.library.notes.iter().position(|n| n.id == id_str && n.kind == NoteKind::List) {
+                // Convert legacy NoteKind::List checklist into a TaskItem with live subtask checkboxes.
+                let note = s.library.notes.remove(pos);
+                let list_id = s
+                    .library
+                    .task_lists
+                    .first()
+                    .map(|l| l.id.clone())
+                    .unwrap_or_default();
+                let mut task = TaskItem::new(note.title, list_id, today_iso());
+                task.description = note.body;
+                task.subtasks = note
+                    .items
+                    .into_iter()
+                    .map(|it| SubTask {
+                        id: it.id,
+                        text: it.text,
+                        done: it.done,
+                    })
+                    .collect();
+                let tid = task.id.clone();
+                s.library.tasks.insert(0, task);
+                s.active_task_id = Some(tid);
+                s.active_note_id = None;
+                s.notes_view_mode = 0;
+                s.inspector_kind = 1;
+                let _ = s.paths.save_library(&s.library);
+            } else {
+                let is_sticky = s
+                    .library
+                    .notes
+                    .iter()
+                    .find(|n| n.id == id_str)
+                    .map(|n| n.is_sticky)
+                    .unwrap_or(false);
+                s.active_note_id = Some(id_str.to_string());
+                s.inspector_kind = 2;
+                s.notes_view_mode = if is_sticky { 3 } else { 4 };
+            }
             if let Some(u) = ui_w.upgrade() {
+                sync_dashboard(&u, &s);
                 sync_notes_workspace(&u, &s);
                 sync_inspector(&u, &s);
                 u.set_active_tab(2);
@@ -3455,7 +4614,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     n.title = title.to_string();
                     n.body = body.to_string();
                     n.tone = tone.clamp(0, 7);
-                    n.is_sticky = true;
                     n.touch();
                 }
                 s.inspector_kind = 0;
@@ -3466,6 +4624,74 @@ fn main() -> Result<(), slint::PlatformError> {
                     sync_notes_workspace(&u, &s);
                     sync_inspector(&u, &s);
                     show_toast(&u, &mut s, "Saved note", false);
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_toggle_pin_note(move |id| {
+            let mut s = st.borrow_mut();
+            let id_str = id.as_str();
+            if let Some(tid) = id_str.strip_prefix("task:") {
+                if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                    t.touch();
+                    if let Some(u) = ui_w.upgrade() {
+                        show_toast(&u, &mut s, "Pinning checklists isn't available yet", false);
+                    }
+                }
+                return;
+            }
+            if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id_str) {
+                n.pinned = !n.pinned;
+                n.touch();
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    if s.active_note_id.as_deref() == Some(id_str) {
+                        sync_inspector(&u, &s);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_remove_note(move |id| {
+            let mut s = st.borrow_mut();
+            let id_str = id.as_str();
+            if let Some(tid) = id_str.strip_prefix("task:") {
+                if s.library.tasks.iter().any(|t| t.id == tid) {
+                    s.library.tasks.retain(|t| t.id != tid);
+                    if s.active_task_id.as_deref() == Some(tid) {
+                        s.active_task_id = None;
+                        s.inspector_kind = 0;
+                    }
+                    let _ = s.paths.save_library(&s.library);
+                    if let Some(u) = ui_w.upgrade() {
+                        sync_dashboard(&u, &s);
+                        sync_notes_workspace(&u, &s);
+                        sync_inspector(&u, &s);
+                        show_toast(&u, &mut s, "Deleted checklist", false);
+                    }
+                }
+                return;
+            }
+            if s.library.notes.iter().any(|n| n.id == id_str) {
+                s.library.notes.retain(|n| n.id != id_str);
+                if s.active_note_id.as_deref() == Some(id_str) {
+                    s.active_note_id = None;
+                    s.inspector_kind = 0;
+                }
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                    show_toast(&u, &mut s, "Deleted note", false);
                 }
             }
         });
@@ -4044,9 +5270,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     if !s.page_cache.has_exact(doc_id, page, 50)
                         && s.page_cache.best_image(doc_id, page, 50).is_none()
                     {
+                        let rot = doc_page_rotation(&s, page);
                         s.doc_pages
                             .get(page as usize)
-                            .map(|p| (doc_id, doc_kind, page, p.width, p.height))
+                            .map(|p| (doc_id, doc_kind, page, p.width, p.height, rot))
                     } else {
                         None
                     }
@@ -4054,7 +5281,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     None
                 }
             };
-            if let Some((doc_id, kind, page, pw, ph)) = need_thumb {
+            if let Some((doc_id, kind, page, pw, ph, rotation_deg)) = need_thumb {
                 let scale = raster_scale_for_page(50, pw, ph).min(0.45);
                 let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
                 let epoch = w.bump_render_epoch();
@@ -4066,6 +5293,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     request_id: req_id,
                     epoch,
                     kind,
+                    rotation_deg,
                 });
             }
             schedule_visible_renders(&ui_w, &st, &w, &rc, 60);
@@ -4217,12 +5445,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     .unwrap_or((612.0, 792.0));
                 let scale = raster_scale_for_page(bucket, pw, ph);
                 let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
+                let rotation_deg = doc_page_rotation(&s, s.current_page);
                 w.send(WorkerJob::RefreshDocState {
                     doc_id: doc.id,
                     page: s.current_page,
                     scale,
                     zoom_bucket: bucket,
                     request_id: req_id,
+                    rotation_deg,
                 });
             }
         }
@@ -4232,20 +5462,46 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_rotate_cw(move || {
-            let (doc_id, kind, p) = {
+            let (doc_id, kind, page_0) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, d.kind, s.current_page + 1)
+                (d.id, d.kind, s.current_page)
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let mut s = st.borrow_mut();
+                    if let Some(ds) = s.deck_session.as_mut() {
+                        ds.rotate_slides(&[page_0 as usize], 90);
+                        let rot = ds.rotation_of(page_0 as usize);
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Rotated slide 90° right ({rot}°)"), false);
+                    } else {
+                        show_toast(&u, &mut s, "Rotation is supported for .pptx files", true);
+                    }
                 }
                 return;
             }
-            match eng.rotate_page(doc_id, p, 90) {
+            if kind == DocumentKind::Word {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    let next_deg = apply_word_page_rotation_delta(&mut s, page_0, 90);
+                    s.page_cache.clear_page(doc_id, page_0);
+                    u.set_doc_page_size(format_page_size(s.doc_pages.get(page_0 as usize)).into());
+                    recompute_layout(&u, &mut s);
+                    sync_visible_slices(&u, &mut s, true);
+                    if u.get_page_manager_open() {
+                        sync_page_manager(&u, &mut s);
+                    }
+                    dispatch_visible_renders(&u, &mut s, &w, &rc);
+                    show_toast(&u, &mut s, format!("Rotated page 90° right ({next_deg}°)"), false);
+                }
+                return;
+            }
+            match eng.rotate_page(doc_id, page_0 + 1, 90) {
                 Ok(_) => rf(),
                 Err(e) => {
                     if let Some(u) = ui_w.upgrade() {
@@ -4259,20 +5515,46 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_rotate_ccw(move || {
-            let (doc_id, kind, p) = {
+            let (doc_id, kind, page_0) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, d.kind, s.current_page + 1)
+                (d.id, d.kind, s.current_page)
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let mut s = st.borrow_mut();
+                    if let Some(ds) = s.deck_session.as_mut() {
+                        ds.rotate_slides(&[page_0 as usize], -90);
+                        let rot = ds.rotation_of(page_0 as usize);
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Rotated slide 90° left ({rot}°)"), false);
+                    } else {
+                        show_toast(&u, &mut s, "Rotation is supported for .pptx files", true);
+                    }
                 }
                 return;
             }
-            match eng.rotate_page(doc_id, p, -90) {
+            if kind == DocumentKind::Word {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    let next_deg = apply_word_page_rotation_delta(&mut s, page_0, -90);
+                    s.page_cache.clear_page(doc_id, page_0);
+                    u.set_doc_page_size(format_page_size(s.doc_pages.get(page_0 as usize)).into());
+                    recompute_layout(&u, &mut s);
+                    sync_visible_slices(&u, &mut s, true);
+                    if u.get_page_manager_open() {
+                        sync_page_manager(&u, &mut s);
+                    }
+                    dispatch_visible_renders(&u, &mut s, &w, &rc);
+                    show_toast(&u, &mut s, format!("Rotated page 90° left ({next_deg}°)"), false);
+                }
+                return;
+            }
+            match eng.rotate_page(doc_id, page_0 + 1, -90) {
                 Ok(_) => rf(),
                 Err(e) => {
                     if let Some(u) = ui_w.upgrade() {
@@ -4286,6 +5568,83 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_viewer_toggle_orientation(move || {
+            let (doc_id, kind, page_0) = {
+                let s = st.borrow();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                (d.id, d.kind, s.current_page)
+            };
+            if kind != DocumentKind::Word {
+                return;
+            }
+            match eng.word_rotate_page(doc_id, page_0) {
+                Ok(_) => {
+                    let Some(u) = ui_w.upgrade() else { return };
+                    if let Ok(info) = eng.document(doc_id) {
+                        let mut s = st.borrow_mut();
+                        // Immediately invalidate every cached page bitmap and thumbnail preview.
+                        s.page_cache.clear_doc(doc_id);
+                        s.pending_markups.retain(|(d, _, _, _)| *d != doc_id);
+                        s.last_visible_key = None;
+                        let new_len = info.pages.len() as u32;
+                        s.word_page_rotations.retain(|&k, _| k < new_len);
+                        let effective_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
+                        let active_rots = s.word_page_rotations.clone();
+                        if let Some(tab) = s.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
+                            tab.info = info.clone();
+                            tab.pages = effective_pages.clone();
+                            tab.word_page_rotations = active_rots;
+                        }
+                        s.doc_pages = effective_pages;
+                        if !s.doc_pages.is_empty() && s.current_page >= s.doc_pages.len() as u32 {
+                            s.current_page = s.doc_pages.len() as u32 - 1;
+                        }
+                        let cur = s.current_page;
+                        sync_doc_meta(&u, &info);
+                        u.set_doc_page_size(format_page_size(s.doc_pages.get(cur as usize)).into());
+                        s.active_doc = Some(info);
+                        sync_open_docs(&u, &s);
+                        recompute_layout(&u, &mut s);
+                        sync_visible_slices(&u, &mut s, true);
+                        sync_thumb_preview(&u, &mut s, cur);
+                        if u.get_page_manager_open() {
+                            sync_page_manager(&u, &mut s);
+                        }
+                        dispatch_visible_renders(&u, &mut s, &w, &rc);
+                        show_toast(
+                            &u,
+                            &mut s,
+                            "Toggled page orientation (Portrait / Landscape)",
+                            false,
+                        );
+                    } else {
+                        st.borrow_mut().page_cache.clear_doc(doc_id);
+                        rf();
+                        show_toast(
+                            &u,
+                            &mut st.borrow_mut(),
+                            "Toggled page orientation (Portrait / Landscape)",
+                            false,
+                        );
+                    }
+                }
+                Err(e) => {
+                    if let Some(u) = ui_w.upgrade() {
+                        show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_duplicate_page(move || {
             let (doc_id, kind, p) = {
@@ -4295,11 +5654,27 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let mut s = st.borrow_mut();
+                    let res = s.deck_session.as_mut().map(|ds| ds.duplicate_slide(p.saturating_sub(1) as usize));
+                    match res {
+                        Some(Ok(new_idx)) => {
+                            s.current_page = new_idx as u32;
+                            u.set_current_page(new_idx as i32);
+                            sync_deck_state(&u, &mut s, &w, &rc, None);
+                            show_toast(&u, &mut s, "Slide duplicated", false);
+                        }
+                        Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                        None => show_toast(&u, &mut s, "Slide editing requires a .pptx file", true),
+                    }
                 }
                 return;
             }
-            match eng.duplicate_page(doc_id, p) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_duplicate_page(doc_id, p.saturating_sub(1))
+            } else {
+                eng.duplicate_page(doc_id, p)
+            };
+            match res {
                 Ok(_) => {
                     rf();
                     if let Some(u) = ui_w.upgrade() {
@@ -4318,20 +5693,43 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_insert_blank_page(move || {
-            let (doc_id, kind, at_1based) = {
+            let (doc_id, kind, page_0, pw, ph) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, d.kind, s.current_page + 2)
+                let (w, h) = s
+                    .doc_pages
+                    .get(s.current_page as usize)
+                    .map(|p| (p.width, p.height))
+                    .unwrap_or((612.0, 792.0));
+                (d.id, d.kind, s.current_page, w, h)
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Slide editing isn't supported for .pptx yet — export as PDF to organize", true);
+                    let mut s = st.borrow_mut();
+                    let res = s.deck_session.as_mut().map(|ds| ds.add_blank_slide(page_0 as usize));
+                    match res {
+                        Some(Ok(new_idx)) => {
+                            s.current_page = new_idx as u32;
+                            u.set_current_page(new_idx as i32);
+                            sync_deck_state(&u, &mut s, &w, &rc, None);
+                            show_toast(&u, &mut s, "Added blank slide", false);
+                        }
+                        Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                        None => show_toast(&u, &mut s, "Slide editing requires a .pptx file", true),
+                    }
                 }
                 return;
             }
-            match eng.insert_blank_page(doc_id, at_1based) {
+            let res = if kind == DocumentKind::Word {
+                eng.word_insert_blank_page(doc_id, page_0, pw, ph)
+            } else {
+                eng.insert_blank_page(doc_id, page_0 + 2)
+            };
+            match res {
                 Ok(_) => {
                     rf();
                     if let Some(u) = ui_w.upgrade() {
@@ -4353,7 +5751,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
             if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) {
-                show_toast(&u, &mut s, "Slide organizing isn't supported for .pptx yet — export as PDF to organize", true);
+                show_toast(
+                    &u,
+                    &mut s,
+                    "Slide organizing isn't supported for .pptx yet — Export PDF to organize",
+                    true,
+                );
                 return;
             }
             if s.doc_pages.len() <= 1 {
@@ -4405,12 +5808,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_delete_selected(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            let (doc_id, pages_1based, count) = {
+            let (doc_id, kind, pages_0based, pages_1based, count) = {
                 let mut s = st.borrow_mut();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
                 let total = s.doc_pages.len();
                 let sel_count = s.page_manager_selected.len();
                 if sel_count == 0 {
@@ -4420,13 +5825,37 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut s, "Keep at least 1 page in the document", true);
                     return;
                 }
-                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
-                pages.sort_unstable();
+                let mut p0: Vec<u32> = s.page_manager_selected.iter().copied().collect();
+                p0.sort_unstable();
+                let p1: Vec<u32> = p0.iter().map(|&p| p + 1).collect();
                 s.page_manager_selected.clear();
-                (doc_id, pages, sel_count)
+                (doc_id, kind, p0, p1, sel_count)
             };
-            match eng.delete_pages(doc_id, &pages_1based) {
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let idxs: Vec<usize> = pages_0based.iter().map(|&p| p as usize).collect();
+                let res = s.deck_session.as_mut().map(|ds| ds.delete_slides(&idxs));
+                match res {
+                    Some(Ok(())) => {
+                        u.set_page_manager_open(false);
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Deleted {count} slide(s)"), false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                    None => show_toast(&u, &mut s, "Slide editing requires a .pptx file", true),
+                }
+                return;
+            }
+            let res = if kind == DocumentKind::Word {
+                eng.word_delete_pages(doc_id, &pages_0based)
+            } else {
+                eng.delete_pages(doc_id, &pages_1based)
+            };
+            match res {
                 Ok(_) => {
+                    if kind == DocumentKind::Word {
+                        remap_word_rotations_delete(&mut st.borrow_mut().word_page_rotations, &pages_0based);
+                    }
                     u.set_page_manager_open(false);
                     rf();
                     show_toast(
@@ -4446,17 +5875,73 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_rotate(move |deg| {
             let Some(u) = ui_w.upgrade() else { return };
-            let (doc_id, pages_1based) = {
+            let (doc_id, kind, pages_0based, pages_1based) = {
                 let s = st.borrow();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
-                let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
-                pages.sort_unstable();
-                if pages.is_empty() { return; }
-                (doc_id, pages)
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
+                let mut p0: Vec<u32> = s.page_manager_selected.iter().copied().collect();
+                p0.sort_unstable();
+                if p0.is_empty() { return; }
+                let p1: Vec<u32> = p0.iter().map(|&p| p + 1).collect();
+                (doc_id, kind, p0, p1)
             };
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let idxs: Vec<usize> = pages_0based.iter().map(|&p| p as usize).collect();
+                if let Some(ds) = s.deck_session.as_mut() {
+                    ds.rotate_slides(&idxs, deg);
+                    sync_deck_state(&u, &mut s, &w, &rc, None);
+                    show_toast(&u, &mut s, format!("Rotated {} slide(s)", idxs.len()), false);
+                } else {
+                    show_toast(&u, &mut s, "Rotation requires a .pptx file", true);
+                }
+                return;
+            }
+            if kind == DocumentKind::Word {
+                let mut s = st.borrow_mut();
+                for &p in &pages_0based {
+                    apply_word_page_rotation_delta(&mut s, p, deg);
+                    s.page_cache.clear_page(doc_id, p);
+                }
+                let cur = s.current_page;
+                u.set_doc_page_size(format_page_size(s.doc_pages.get(cur as usize)).into());
+                recompute_layout(&u, &mut s);
+                sync_visible_slices(&u, &mut s, true);
+                sync_page_manager(&u, &mut s);
+                dispatch_visible_renders(&u, &mut s, &w, &rc);
+                // Ensure off-screen selected pages also re-render rotated thumbnails for the modal
+                // without bumping the epoch (which would cancel the visible renders just queued).
+                let epoch = w.current_render_epoch();
+                for &p in &pages_0based {
+                    let target_bucket = zoom_bucket(s.zoom_pct);
+                    if s.page_cache.has_exact(doc_id, p, target_bucket)
+                        || s.page_cache.has_exact(doc_id, p, 50)
+                    {
+                        continue;
+                    }
+                    if let Some(info) = s.doc_pages.get(p as usize) {
+                        let scale = raster_scale_for_page(50, info.width, info.height).min(0.5);
+                        let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
+                        let rot = doc_page_rotation(&s, p);
+                        w.send(WorkerJob::RenderPage {
+                            doc_id,
+                            page: p,
+                            scale,
+                            zoom_bucket: 50,
+                            request_id: req_id,
+                            epoch,
+                            kind,
+                            rotation_deg: rot,
+                        });
+                    }
+                }
+                show_toast(&u, &mut s, format!("Rotated {} page(s)", pages_0based.len()), false);
+                return;
+            }
             match eng.rotate_pages(doc_id, &pages_1based, deg) {
                 Ok(_) => {
                     rf();
@@ -4473,44 +5958,114 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_move(move |delta| {
             let Some(u) = ui_w.upgrade() else { return };
-            let (doc_id, pages_1based, to_1based, next_sel) = {
+            let (doc_id, kind, total, pages_1based, to_1based, next_sel) = {
                 let s = st.borrow();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
-                let total = s.doc_pages.len() as i32;
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
+                let total = s.doc_pages.len();
                 let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
                 pages.sort_unstable();
-                if pages.is_empty() || total <= 1 { return; }
-                let first = pages[0] as i32;
-                let last = *pages.last().unwrap() as i32;
-                let target = if delta < 0 {
+                let (Some(&first_p), Some(&last_p)) = (pages.first(), pages.last()) else {
+                    return;
+                };
+                if total <= 1 { return; }
+                let first = first_p as usize;
+                let last = last_p as usize;
+                let k = pages.len();
+                let insert_pos = if delta < 0 {
                     if first <= 1 { return; }
-                    (first - 1) as u32
+                    first - 2
                 } else {
                     if last >= total { return; }
-                    (first + 1) as u32
+                    first.min(total - k)
                 };
-                let new_sel: HashSet<u32> = pages
-                    .iter()
-                    .enumerate()
-                    .map(|(i, _)| (target as usize + i).saturating_sub(1) as u32)
-                    .collect();
-                (doc_id, pages, target, new_sel)
+                let target = (insert_pos + 1) as u32;
+                let new_sel: HashSet<u32> = (insert_pos..insert_pos + k).map(|i| i as u32).collect();
+                (doc_id, kind, total, pages, target, new_sel)
             };
-            match eng.move_pages(doc_id, &pages_1based, to_1based) {
-                Ok(_) => {
-                    if let Ok(info) = eng.document(doc_id) {
-                        let mut s = st.borrow_mut();
-                        s.doc_pages = info.pages.clone();
-                        s.active_doc = Some(info);
-                        s.page_manager_selected = next_sel;
-                        sync_page_manager(&u, &mut s);
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let sel_0: Vec<usize> = pages_1based.iter().map(|&p| (p - 1) as usize).collect();
+                let insert_pos = (to_1based as usize).saturating_sub(1);
+                let res = s.deck_session.as_mut().map(|ds| ds.move_slides(&sel_0, insert_pos));
+                match res {
+                    Some(Ok(new_idxs)) => {
+                        s.page_manager_selected = new_idxs.into_iter().map(|i| i as u32).collect();
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
                     }
-                    rf();
+                    Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                    None => show_toast(&u, &mut s, "Reordering requires a .pptx file", true),
                 }
-                Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+                return;
+            }
+            if kind == DocumentKind::Word {
+                let selected_0: Vec<usize> = pages_1based.iter().map(|&p| (p - 1) as usize).collect();
+                let insert_pos = (to_1based as usize).saturating_sub(1);
+                let mut order: Vec<usize> = (0..total).collect();
+                let mut rots = st.borrow().word_page_rotations.clone();
+                let mut move_err = None;
+                // Pass 1: move pages shifting right, from right to left so targets stay valid.
+                for (i, &sel_page) in selected_0.iter().enumerate().rev() {
+                    let target = (insert_pos + i).min(order.len().saturating_sub(1));
+                    let Some(cur) = order.iter().position(|&x| x == sel_page) else { continue };
+                    if cur < target {
+                        if let Err(e) = eng.word_move_page(doc_id, cur as u32, target as u32) {
+                            move_err = Some(e);
+                            break;
+                        }
+                        let item = order.remove(cur);
+                        order.insert(target, item);
+                        remap_word_rotations_move(&mut rots, cur, target);
+                    }
+                }
+                // Pass 2: move pages shifting left, from left to right.
+                if move_err.is_none() {
+                    for (i, &sel_page) in selected_0.iter().enumerate() {
+                        let target = (insert_pos + i).min(order.len().saturating_sub(1));
+                        let Some(cur) = order.iter().position(|&x| x == sel_page) else { continue };
+                        if cur > target {
+                            if let Err(e) = eng.word_move_page(doc_id, cur as u32, target as u32) {
+                                move_err = Some(e);
+                                break;
+                            }
+                            let item = order.remove(cur);
+                            order.insert(target, item);
+                            remap_word_rotations_move(&mut rots, cur, target);
+                        }
+                    }
+                }
+                if let Ok(info) = eng.document(doc_id) {
+                    let mut s = st.borrow_mut();
+                    s.word_page_rotations = rots;
+                    s.doc_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
+                    s.active_doc = Some(info);
+                    if move_err.is_none() {
+                        s.page_manager_selected = next_sel;
+                    }
+                    sync_page_manager(&u, &mut s);
+                }
+                rf();
+                if let Some(e) = move_err {
+                    show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                }
+            } else {
+                match eng.move_pages(doc_id, &pages_1based, to_1based) {
+                    Ok(_) => {
+                        if let Ok(info) = eng.document(doc_id) {
+                            let mut s = st.borrow_mut();
+                            s.doc_pages = info.pages.clone();
+                            s.active_doc = Some(info);
+                            s.page_manager_selected = next_sel;
+                            sync_page_manager(&u, &mut s);
+                        }
+                        rf();
+                    }
+                    Err(e) => show_toast(&u, &mut st.borrow_mut(), e.to_string(), true),
+                }
             }
         });
     }
@@ -4518,26 +6073,59 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_page_manager_drag_move(move |from_idx, to_idx| {
             let Some(u) = ui_w.upgrade() else { return };
             if from_idx == to_idx || from_idx < 0 || to_idx < 0 {
                 return;
             }
-            let (doc_id, from_1, to_1) = {
+            let (doc_id, kind, from_1, to_1) = {
                 let s = st.borrow();
-                let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else { return };
+                let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
                 let total = s.doc_pages.len() as i32;
                 if from_idx >= total || to_idx >= total {
                     return;
                 }
-                (doc_id, from_idx as u32 + 1, to_idx as u32 + 1)
+                (doc_id, kind, from_idx as u32 + 1, to_idx as u32 + 1)
             };
-            match eng.move_pages(doc_id, &[from_1], to_1) {
+            if kind == DocumentKind::Slides {
+                let mut s = st.borrow_mut();
+                let res = s
+                    .deck_session
+                    .as_mut()
+                    .map(|ds| ds.drag_move_slide((from_1 - 1) as usize, (to_1 - 1) as usize));
+                match res {
+                    Some(Ok(())) => {
+                        s.page_manager_selected.clear();
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                        show_toast(&u, &mut s, format!("Moved slide {} to position {}", from_1, to_1), false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut s, e, true),
+                    None => show_toast(&u, &mut s, "Reordering requires a .pptx file", true),
+                }
+                return;
+            }
+            let res = if kind == DocumentKind::Word {
+                eng.word_move_page(doc_id, from_1 - 1, to_1 - 1)
+            } else {
+                eng.move_pages(doc_id, &[from_1], to_1)
+            };
+            match res {
                 Ok(_) => {
                     if let Ok(info) = eng.document(doc_id) {
                         let mut s = st.borrow_mut();
-                        s.doc_pages = info.pages.clone();
+                        if kind == DocumentKind::Word {
+                            remap_word_rotations_move(
+                                &mut s.word_page_rotations,
+                                (from_1 - 1) as usize,
+                                (to_1 - 1) as usize,
+                            );
+                            s.doc_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
+                        } else {
+                            s.doc_pages = info.pages.clone();
+                        }
                         s.active_doc = Some(info);
                         s.page_cache.clear_doc(doc_id);
                         s.page_manager_selected.clear();
@@ -4565,10 +6153,13 @@ fn main() -> Result<(), slint::PlatformError> {
             pages.sort_unstable();
             if pages.is_empty() { return; }
             let stem = doc_stem(&d.name);
+            let is_word = d.kind == DocumentKind::Word;
+            let ext = if is_word { "docx" } else { "pdf" };
             w.send(WorkerJob::PickExtractDestination {
                 doc_id: d.id,
+                is_word,
                 pages_1based: pages,
-                suggested_name: format!("{stem}_extracted.pdf"),
+                suggested_name: format!("{stem}_extracted.{ext}"),
                 preferred_folder: doc_preferred_folder(&s),
             });
         });
@@ -4585,7 +6176,22 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 if d.kind == DocumentKind::Slides {
                     drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), "Merging isn't supported for .pptx yet — export as PDF to merge", true);
+                    show_toast(
+                        &u,
+                        &mut st.borrow_mut(),
+                        "Merging isn't supported for .pptx yet — Export PDF to merge",
+                        true,
+                    );
+                    return;
+                }
+                if d.kind == DocumentKind::Word {
+                    let folder = doc_preferred_folder(&s);
+                    let doc_id = d.id;
+                    drop(s);
+                    w.send(WorkerJob::PickMergeWord {
+                        doc_id,
+                        current_folder: folder,
+                    });
                     return;
                 }
                 let base_path = s
@@ -4646,6 +6252,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.sel_page = Some(page);
                     s.sel_anchor_glyph = Some(glyph);
                     s.sel_end_glyph = Some(glyph);
+                    s.sel_word_anchor = Some((page, px, py));
+                    s.sel_word_focus = Some((page, px, py));
                     update_selection_rects(&u, &mut s, &eng);
                     return;
                 }
@@ -4667,6 +6275,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let vy = u.get_doc_content_y();
             if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
                 if page == sel_page {
+                    s.sel_word_focus = Some((page, px, py));
                     if let Ok(Some(glyph)) = eng.nearest_glyph(doc_id, page, px, py) {
                         if s.sel_end_glyph != Some(glyph) {
                             s.sel_end_glyph = Some(glyph);
@@ -4741,6 +6350,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_markup_selection(move |kind| {
             let Some(u) = ui_w.upgrade() else { return };
@@ -4751,11 +6362,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 };
-                if d.kind == DocumentKind::Slides {
-                    drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — export as PDF to annotate", true);
-                    return;
-                }
                 let Some(page) = s.sel_page else {
                     drop(s);
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
@@ -4766,20 +6372,37 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 }
-                (d.id, page, page + 1, s.sel_rects.clone())
+                (
+                    d.id,
+                    d.kind,
+                    page,
+                    page + 1,
+                    s.sel_rects.clone(),
+                    s.sel_word_anchor,
+                    s.sel_word_focus,
+                )
             };
             let hl_idx = u.get_highlight_color_idx();
-            let color = match kind.as_str() {
-                "underline" => "#2563EB",
-                "strikeout" => "#DC2626",
-                _ => highlight_color_hex(hl_idx),
-            };
-            match eng.add_markup_quads(target.0, target.2, kind.as_str(), &target.3, color) {
-                Ok(_) => {
-                    let overlay_tint = markup_overlay_color(hl_idx, kind.as_str());
-                    {
+            if target.1 == DocumentKind::Slides {
+                let sel_text = st.borrow().sel_text.clone();
+                let color_rgb = (kind.as_str() == "highlight").then(|| highlight_color_rgb(hl_idx));
+                let res = {
+                    let mut s = st.borrow_mut();
+                    s.deck_session.as_mut().map(|ds| {
+                        ds.markup_slide_selection(
+                            target.2 as usize,
+                            &target.4,
+                            &sel_text,
+                            kind.as_str(),
+                            color_rgb,
+                        )
+                    })
+                };
+                match res {
+                    Some(Ok(_)) => {
+                        let overlay_tint = markup_overlay_color(hl_idx, kind.as_str());
                         let mut s = st.borrow_mut();
-                        for r in &target.3 {
+                        for r in &target.4 {
                             let overlay_rect = match kind.as_str() {
                                 "underline" => [r[0], r[3] - 1.5, r[2], r[3]],
                                 "strikeout" => {
@@ -4789,9 +6412,60 @@ fn main() -> Result<(), slint::PlatformError> {
                                 _ => *r,
                             };
                             s.pending_markups
-                                .push((target.0, target.1, overlay_rect, overlay_tint));
+                                .push((target.0, target.2, overlay_rect, overlay_tint));
                         }
-                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1));
+                        clear_selection(&u, &mut s);
+                        sync_deck_state(&u, &mut s, &w, &rc, Some(target.2));
+                        let label = match kind.as_str() {
+                            "underline" => "Underline added",
+                            "strikeout" => "Strikethrough added",
+                            _ => "Highlight added",
+                        };
+                        show_toast(&u, &mut s, label, false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut st.borrow_mut(), e, true),
+                    None => show_toast(&u, &mut st.borrow_mut(), "Slide editing requires a .pptx file", true),
+                }
+                return;
+            }
+            let res = if target.1 == DocumentKind::Word {
+                let (Some(anchor), Some(focus)) = (target.5, target.6) else {
+                    show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
+                    return;
+                };
+                eng.word_markup_selection(
+                    target.0,
+                    anchor,
+                    focus,
+                    kind.as_str(),
+                    word_highlight_color(hl_idx),
+                )
+            } else {
+                let color = match kind.as_str() {
+                    "underline" => "#2563EB",
+                    "strikeout" => "#DC2626",
+                    _ => highlight_color_hex(hl_idx),
+                };
+                eng.add_markup_quads(target.0, target.3, kind.as_str(), &target.4, color)
+            };
+            match res {
+                Ok(_) => {
+                    let overlay_tint = markup_overlay_color(hl_idx, kind.as_str());
+                    {
+                        let mut s = st.borrow_mut();
+                        for r in &target.4 {
+                            let overlay_rect = match kind.as_str() {
+                                "underline" => [r[0], r[3] - 1.5, r[2], r[3]],
+                                "strikeout" => {
+                                    let mid = (r[1] + r[3]) * 0.5;
+                                    [r[0], mid - 0.75, r[2], mid + 0.75]
+                                }
+                                _ => *r,
+                            };
+                            s.pending_markups
+                                .push((target.0, target.2, overlay_rect, overlay_tint));
+                        }
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.2));
                         clear_selection(&u, &mut s);
                     }
                     rf();
@@ -5251,6 +6925,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_undo(move || {
             let Some((id, kind)) = st.borrow().active_doc.as_ref().map(|d| (d.id, d.kind)) else {
@@ -5258,11 +6934,26 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Presentations open read-only in this version", true);
+                    let mut s = st.borrow_mut();
+                    let changed = s.deck_session.as_mut().map(|ds| ds.undo()).unwrap_or(false);
+                    if changed {
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                    }
+                }
+                return;
+            }
+            if kind == DocumentKind::Sheets {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    sheet_commit_if_editing(&u, &mut s, &eng);
+                    if eng.undo(id, kind).is_ok() {
+                        sheet_reload_metadata_and_view(&u, &mut s, &eng, true);
+                    }
                 }
                 return;
             }
             if eng.undo(id, kind).is_ok() {
+                st.borrow_mut().page_cache.invalidate_keep_stale(id, None);
                 rf();
             }
         });
@@ -5271,6 +6962,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_redo(move || {
             let Some((id, kind)) = st.borrow().active_doc.as_ref().map(|d| (d.id, d.kind)) else {
@@ -5278,11 +6971,26 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 if let Some(u) = ui_w.upgrade() {
-                    show_toast(&u, &mut st.borrow_mut(), "Presentations open read-only in this version", true);
+                    let mut s = st.borrow_mut();
+                    let changed = s.deck_session.as_mut().map(|ds| ds.redo()).unwrap_or(false);
+                    if changed {
+                        sync_deck_state(&u, &mut s, &w, &rc, None);
+                    }
+                }
+                return;
+            }
+            if kind == DocumentKind::Sheets {
+                if let Some(u) = ui_w.upgrade() {
+                    let mut s = st.borrow_mut();
+                    sheet_commit_if_editing(&u, &mut s, &eng);
+                    if eng.redo(id, kind).is_ok() {
+                        sheet_reload_metadata_and_view(&u, &mut s, &eng, true);
+                    }
                 }
                 return;
             }
             if eng.redo(id, kind).is_ok() {
+                st.borrow_mut().page_cache.invalidate_keep_stale(id, None);
                 rf();
             }
         });
@@ -5437,12 +7145,34 @@ fn main() -> Result<(), slint::PlatformError> {
     // ---- Search, Comments & Highlights ----
     {
         let st = state.clone();
+        let eng = engine.clone();
         let w = worker.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_search(move |q| {
             let mut s = st.borrow_mut();
             let Some(d) = s.active_doc.clone() else { return };
             s.search_query = q.to_string();
+            if d.kind == DocumentKind::Sheets {
+                if q.trim().is_empty() {
+                    s.sheet_view.find_query.clear();
+                    s.sheet_view.find_hits.clear();
+                    s.sheet_view.find_hit_set.clear();
+                    s.sheet_view.find_active_idx = -1;
+                    if let Some(u) = ui_w.upgrade() {
+                        sheet_sync_viewport(&u, &mut s, &eng, false);
+                    }
+                    return;
+                }
+                w.send(WorkerJob::Search {
+                    doc_id: d.id,
+                    kind: d.kind,
+                    sheet: s.active_sheet,
+                    page_count: d.pages.len() as u32,
+                    query: q.to_string(),
+                    case_sensitive: false,
+                });
+                return;
+            }
             if q.trim().is_empty() {
                 s.search_hits.clear();
                 s.active_hit_idx = -1;
@@ -5462,6 +7192,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             w.send(WorkerJob::Search {
                 doc_id: d.id,
+                kind: d.kind,
+                sheet: 0,
                 page_count: d.pages.len() as u32,
                 query: q.to_string(),
                 case_sensitive: false,
@@ -5495,12 +7227,37 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
         let go = smooth_goto_page.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_prev_search_hit(move || {
             let Some(u) = ui_w.upgrade() else { return };
             let target_page = {
                 let mut s = st.borrow_mut();
+                if s.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Sheets) {
+                    let len = s.sheet_view.find_hits.len() as i32;
+                    if len == 0 {
+                        return;
+                    }
+                    let next = if s.sheet_view.find_active_idx <= 0 {
+                        len - 1
+                    } else {
+                        s.sheet_view.find_active_idx - 1
+                    };
+                    s.sheet_view.find_active_idx = next;
+                    let h = s.sheet_view.find_hits[next as usize];
+                    s.sheet_view.sel_row = h.row0;
+                    s.sheet_view.sel_col = h.col0;
+                    s.sheet_view.sel_anchor_row = h.row0;
+                    s.sheet_view.sel_anchor_col = h.col0;
+                    s.sheet_view.sel_end_row = h.row0;
+                    s.sheet_view.sel_end_col = h.col0;
+                    s.sheet_view.ensure_cell_visible(h.row0, h.col0, true);
+                    sheet_sync_viewport(&u, &mut s, &eng, true);
+                    sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+                    sheet_update_selection_stats(&u, &mut s, &eng);
+                    return;
+                }
                 let len = s.search_hits.len() as i32;
                 if len == 0 {
                     return;
@@ -5526,12 +7283,52 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
+        let w = worker.clone();
         let go = smooth_goto_page.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_next_search_hit(move || {
             let Some(u) = ui_w.upgrade() else { return };
             let target_page = {
                 let mut s = st.borrow_mut();
+                if s.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Sheets) {
+                    let typed = u.get_search_query().to_string();
+                    if typed.trim() != s.sheet_view.find_query.trim() {
+                        if let Some(d) = s.active_doc.as_ref() {
+                            w.send(WorkerJob::Search {
+                                doc_id: d.id,
+                                kind: d.kind,
+                                sheet: s.active_sheet,
+                                page_count: d.pages.len() as u32,
+                                query: typed,
+                                case_sensitive: false,
+                            });
+                        }
+                        return;
+                    }
+                    let len = s.sheet_view.find_hits.len() as i32;
+                    if len == 0 {
+                        return;
+                    }
+                    let next = if s.sheet_view.find_active_idx < 0 || s.sheet_view.find_active_idx + 1 >= len {
+                        0
+                    } else {
+                        s.sheet_view.find_active_idx + 1
+                    };
+                    s.sheet_view.find_active_idx = next;
+                    let h = s.sheet_view.find_hits[next as usize];
+                    s.sheet_view.sel_row = h.row0;
+                    s.sheet_view.sel_col = h.col0;
+                    s.sheet_view.sel_anchor_row = h.row0;
+                    s.sheet_view.sel_anchor_col = h.col0;
+                    s.sheet_view.sel_end_row = h.row0;
+                    s.sheet_view.sel_end_col = h.col0;
+                    s.sheet_view.ensure_cell_visible(h.row0, h.col0, true);
+                    sheet_sync_viewport(&u, &mut s, &eng, true);
+                    sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+                    sheet_update_selection_stats(&u, &mut s, &eng);
+                    return;
+                }
                 let len = s.search_hits.len() as i32;
                 if len == 0 {
                     return;
@@ -5559,17 +7356,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let rf = trigger_refresh.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_highlight_active_hit(move || {
             let Some(u) = ui_w.upgrade() else { return };
             let target = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                if d.kind == DocumentKind::Slides {
-                    drop(s);
-                    show_toast(&u, &mut st.borrow_mut(), "Markup annotations aren't supported for .pptx yet — export as PDF to annotate", true);
-                    return;
-                }
                 let idx = s.active_hit_idx;
                 if idx < 0 || idx as usize >= s.search_hits.len() {
                     return;
@@ -5579,18 +7373,53 @@ fn main() -> Result<(), slint::PlatformError> {
                 if r.len() < 4 {
                     return;
                 }
-                (d.id, h.range.page + 1, [r[0], r[1], r[2], r[3]])
+                (d.id, d.kind, h.range.page + 1, [r[0], r[1], r[2], r[3]])
             };
             let hl_idx = u.get_highlight_color_idx();
-            let color = highlight_color_hex(hl_idx);
-            match eng.add_highlight_on_search(target.0, target.1, target.2, color) {
+            if target.1 == DocumentKind::Slides {
+                let color_rgb = Some(highlight_color_rgb(hl_idx));
+                let slide_idx = (target.2 - 1) as usize;
+                let res = {
+                    let mut s = st.borrow_mut();
+                    s.deck_session.as_mut().map(|ds| {
+                        ds.markup_slide_selection(slide_idx, &[target.3], "", "highlight", color_rgb)
+                    })
+                };
+                match res {
+                    Some(Ok(_)) => {
+                        let tint = markup_overlay_color(hl_idx, "highlight");
+                        let mut s = st.borrow_mut();
+                        s.pending_markups.push((target.0, target.2 - 1, target.3, tint));
+                        sync_deck_state(&u, &mut s, &w, &rc, Some(target.2 - 1));
+                        show_toast(&u, &mut s, "Highlight added", false);
+                    }
+                    Some(Err(e)) => show_toast(&u, &mut st.borrow_mut(), e, true),
+                    None => show_toast(&u, &mut st.borrow_mut(), "Slide editing requires a .pptx file", true),
+                }
+                return;
+            }
+            let res = if target.1 == DocumentKind::Word {
+                let r = target.3;
+                let cy = (r[1] + r[3]) * 0.5;
+                eng.word_markup_selection(
+                    target.0,
+                    (target.2 - 1, r[0], cy),
+                    (target.2 - 1, r[2], cy),
+                    "highlight",
+                    word_highlight_color(hl_idx),
+                )
+            } else {
+                let color = highlight_color_hex(hl_idx);
+                eng.add_highlight_on_search(target.0, target.2, target.3, color)
+            };
+            match res {
                 Ok(_) => {
                     let tint = markup_overlay_color(hl_idx, "highlight");
                     {
                         let mut s = st.borrow_mut();
                         s.pending_markups
-                            .push((target.0, target.1 - 1, target.2, tint));
-                        s.page_cache.invalidate_keep_stale(target.0, Some(target.1 - 1));
+                            .push((target.0, target.2 - 1, target.3, tint));
+                        s.page_cache.invalidate_keep_stale(target.0, Some(target.2 - 1));
                         sync_visible_slices(&u, &mut s, true);
                     }
                     rf();
@@ -5696,56 +7525,47 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // ---- Word Editing ----
+    // ---- Excel / ODS / CSV Virtualized Spreadsheet Grid ----
     {
         let st = state.clone();
         let eng = engine.clone();
-        let rf = trigger_refresh.clone();
-        let ui_w = ui_weak.clone();
-        ui.on_viewer_word_insert(move |text| {
-            let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else {
-                return;
-            };
-            match eng.word_command(doc_id, "text.insert", serde_json::json!({ "text": text.as_str() })) {
-                Ok(_) => rf(),
-                Err(e) => {
-                    if let Some(u) = ui_w.upgrade() {
-                        show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
-                    }
-                }
-            }
-        });
-    }
-    {
-        let st = state.clone();
-        let eng = engine.clone();
-        let rf = trigger_refresh.clone();
-        ui.on_viewer_word_bold(move || {
-            let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else {
-                return;
-            };
-            if eng.word_command(doc_id, "format.bold", serde_json::json!({})).is_ok() {
-                rf();
-            }
-        });
-    }
-
-    // ---- Excel Spreadsheet Grid ----
-    {
-        let st = state.clone();
         let w = worker.clone();
+        let ui_w = ui_weak.clone();
         ui.on_viewer_select_sheet(move |idx| {
+            let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
+            sheet_commit_if_editing(&u, &mut s, &eng);
             let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else {
                 return;
             };
             s.active_sheet = idx.max(0) as u32;
             s.selected_row = 0;
             s.selected_col = 0;
+            s.sheet_view.sel_row = 0;
+            s.sheet_view.sel_col = 0;
+            s.sheet_view.sel_anchor_row = 0;
+            s.sheet_view.sel_anchor_col = 0;
+            s.sheet_view.sel_end_row = 0;
+            s.sheet_view.sel_end_col = 0;
+            s.sheet_view.scroll_x = 0.0;
+            s.sheet_view.scroll_y = 0.0;
+            s.sheet_view.find_query.clear();
+            s.sheet_view.find_hits.clear();
+            s.sheet_view.find_hit_set.clear();
+            s.sheet_view.find_active_idx = -1;
+            u.set_search_query("".into());
+            s.sheet_view.last_window = None;
+            let vw = s.sheet_view.viewport_w.max(120.0);
+            let vh = s.sheet_view.viewport_h.max(80.0);
+            let vis_r = ((vh / SHEET_ROW_H).ceil() as u32 + 4).min(80);
+            let vis_c = ((vw / SHEET_DEFAULT_COL_W).ceil() as u32 + 4).min(48);
             w.send(WorkerJob::LoadSheet {
                 doc_id,
                 sheet: s.active_sheet,
-                rows: 0,
-                cols: 0,
+                row0: 0,
+                rows: vis_r,
+                col0: 0,
+                cols: vis_c,
             });
         });
     }
@@ -5753,55 +7573,572 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let eng = engine.clone();
         let ui_w = ui_weak.clone();
-        ui.on_viewer_select_cell(move |r, c| {
+        ui.on_sheet_viewport_resized(move |vw, vh| {
+            if vw <= 10.0 || vh <= 10.0 {
+                return;
+            }
+            let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
-            let Some(doc_id) = s.active_doc.as_ref().map(|d| d.id) else {
+            if (s.sheet_view.viewport_w - vw).abs() < 1.0 && (s.sheet_view.viewport_h - vh).abs() < 1.0 {
+                return;
+            }
+            s.sheet_view.viewport_w = vw;
+            s.sheet_view.viewport_h = vh;
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_scroll(move |dx, dy, _shift| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.active_doc.as_ref().map(|d| d.kind) != Some(DocumentKind::Sheets) {
+                return;
+            }
+            let mult = 1.6f32;
+            s.sheet_view.scroll_x += dx * mult;
+            s.sheet_view.scroll_y += dy * mult;
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_scroll_to_frac(move |fx, fy| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.active_doc.as_ref().map(|d| d.kind) != Some(DocumentKind::Sheets) {
+                return;
+            }
+            let vw = s.sheet_view.viewport_w.max(120.0);
+            let vh = s.sheet_view.viewport_h.max(80.0);
+            if fx >= 0.0 {
+                let max_sx = (s.sheet_view.content_w() - vw).max(0.0);
+                s.sheet_view.scroll_x = fx.clamp(0.0, 1.0) * max_sx;
+            }
+            if fy >= 0.0 {
+                let max_sy = (s.sheet_view.content_h() - vh).max(0.0);
+                s.sheet_view.scroll_y = fy.clamp(0.0, 1.0) * max_sy;
+            }
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_pointer_down(move |lx, ly, shift| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.active_doc.as_ref().map(|d| d.kind) != Some(DocumentKind::Sheets) {
+                return;
+            }
+            sheet_commit_if_editing(&u, &mut s, &eng);
+            let r = s.sheet_view.row_at_y(ly + s.sheet_view.scroll_y);
+            let c = s.sheet_view.col_at_x(lx + s.sheet_view.scroll_x);
+            if shift {
+                s.sheet_view.sel_end_row = r;
+                s.sheet_view.sel_end_col = c;
+                s.sheet_view.sel_row = r;
+                s.sheet_view.sel_col = c;
+            } else {
+                s.sheet_view.sel_anchor_row = r;
+                s.sheet_view.sel_anchor_col = c;
+                s.sheet_view.sel_end_row = r;
+                s.sheet_view.sel_end_col = c;
+                s.sheet_view.sel_row = r;
+                s.sheet_view.sel_col = c;
+            }
+            s.sheet_view.selecting = true;
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+            sheet_update_selection_stats(&u, &mut s, &eng);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_pointer_move(move |lx, ly| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if !s.sheet_view.selecting {
+                return;
+            }
+            let r = s.sheet_view.row_at_y(ly + s.sheet_view.scroll_y);
+            let c = s.sheet_view.col_at_x(lx + s.sheet_view.scroll_x);
+            if r == s.sheet_view.sel_end_row && c == s.sheet_view.sel_end_col {
+                return;
+            }
+            s.sheet_view.sel_end_row = r;
+            s.sheet_view.sel_end_col = c;
+            s.sheet_view.sel_row = r;
+            s.sheet_view.sel_col = c;
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            sheet_update_selection_stats(&u, &mut s, &eng);
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_sheet_pointer_up(move || {
+            st.borrow_mut().sheet_view.selecting = false;
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_double_click(move |lx, ly| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(doc_id) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| d.id) else {
                 return;
             };
-            s.selected_row = r.max(0) as u32;
-            s.selected_col = c.max(0) as u32;
-            if let Some(u) = ui_w.upgrade() {
-                u.set_selected_row(r);
-                u.set_selected_col(c);
-                u.set_selected_cell_ref(format!("{}{}", col_label(s.selected_col), s.selected_row + 1).into());
-                let val = eng
-                    .sheet_input(doc_id, s.active_sheet, s.selected_row, s.selected_col)
-                    .unwrap_or_default();
-                u.set_formula_text(val.into());
+            sheet_commit_if_editing(&u, &mut s, &eng);
+            let r = s.sheet_view.row_at_y(ly + s.sheet_view.scroll_y);
+            let c = s.sheet_view.col_at_x(lx + s.sheet_view.scroll_x);
+            s.sheet_view.sel_row = r;
+            s.sheet_view.sel_col = c;
+            s.sheet_view.sel_anchor_row = r;
+            s.sheet_view.sel_anchor_col = c;
+            s.sheet_view.sel_end_row = r;
+            s.sheet_view.sel_end_col = c;
+            s.sheet_view.ensure_cell_visible(r, c, false);
+            let raw = eng.sheet_input(doc_id, s.active_sheet, r, c).unwrap_or_default();
+            s.sheet_view.edit_original = raw.clone();
+            s.sheet_view.editing = true;
+            s.sheet_view.formula_dirty = false;
+            u.set_formula_text(raw.into());
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            sheet_sync_formula_and_format(&u, &mut s, &eng, false);
+            u.set_sheet_editing(true);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_col_header_click(move |col, shift| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if col < 0 || s.active_doc.as_ref().map(|d| d.kind) != Some(DocumentKind::Sheets) {
+                return;
+            }
+            sheet_commit_if_editing(&u, &mut s, &eng);
+            let c = (col as u32).min(s.sheet_view.total_cols.saturating_sub(1));
+            let last_r = s.sheet_view.total_rows.saturating_sub(1);
+            if shift {
+                s.sheet_view.sel_end_col = c;
+                s.sheet_view.sel_end_row = last_r;
+                s.sheet_view.sel_col = c;
+            } else {
+                s.sheet_view.sel_anchor_row = 0;
+                s.sheet_view.sel_anchor_col = c;
+                s.sheet_view.sel_end_row = last_r;
+                s.sheet_view.sel_end_col = c;
+                s.sheet_view.sel_row = 0;
+                s.sheet_view.sel_col = c;
+            }
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+            sheet_update_selection_stats(&u, &mut s, &eng);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_row_header_click(move |row, shift| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if row < 0 || s.active_doc.as_ref().map(|d| d.kind) != Some(DocumentKind::Sheets) {
+                return;
+            }
+            sheet_commit_if_editing(&u, &mut s, &eng);
+            let r = (row as u32).min(s.sheet_view.total_rows.saturating_sub(1));
+            let last_c = s.sheet_view.total_cols.saturating_sub(1);
+            if shift {
+                s.sheet_view.sel_end_row = r;
+                s.sheet_view.sel_end_col = last_c;
+                s.sheet_view.sel_row = r;
+            } else {
+                s.sheet_view.sel_anchor_row = r;
+                s.sheet_view.sel_anchor_col = 0;
+                s.sheet_view.sel_end_row = r;
+                s.sheet_view.sel_end_col = last_c;
+                s.sheet_view.sel_row = r;
+                s.sheet_view.sel_col = 0;
+            }
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+            sheet_update_selection_stats(&u, &mut s, &eng);
+        });
+    }
+    {
+        ui.on_sheet_col_resize_begin(move |_col| {});
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_col_resize_drag(move |col, dx| {
+            if col < 0 || dx.abs() < 0.1 {
+                return;
+            }
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let c = col as usize;
+            let Some(slot) = s.sheet_view.col_widths_px.get_mut(c) else {
+                return;
+            };
+            let next_w = (*slot + dx).clamp(SHEET_MIN_COL_W, SHEET_MAX_COL_W);
+            *slot = next_w;
+            s.sheet_view.rebuild_offsets();
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_col_resize_end(move |col| {
+            let mut s = st.borrow_mut();
+            if col < 0 {
+                return;
+            }
+            let c = col as usize;
+            let Some((doc_id, sheet)) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| (d.id, s.active_sheet)) else {
+                return;
+            };
+            let Some(&w) = s.sheet_view.col_widths_px.get(c) else {
+                return;
+            };
+            let label = col_label(c as u32);
+            let _ = eng.sheet_command(
+                doc_id,
+                sheet,
+                CellSpan { row0: 0, col0: c as u32, row1: 0, col1: c as u32 },
+                "home.columnWidth",
+                serde_json::json!({ "cols": format!("{label}:{label}"), "width": w.clamp(24.0, 1800.0) }),
+            );
+            if let Ok(info) = eng.document(doc_id) {
+                if let Some(u) = ui_w.upgrade() {
+                    sync_doc_meta(&u, &info);
+                }
+                s.active_doc = Some(info);
             }
         });
     }
     {
         let st = state.clone();
         let eng = engine.clone();
-        let w = worker.clone();
         let ui_w = ui_weak.clone();
-        ui.on_viewer_commit_cell(move |val| {
-            let (doc_id, sheet, r, c) = {
-                let s = st.borrow();
-                let Some(d) = s.active_doc.as_ref() else { return };
-                (d.id, s.active_sheet, s.selected_row, s.selected_col)
+        ui.on_sheet_col_autofit(move |col| {
+            if col < 0 {
+                return;
+            }
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let c = col as usize;
+            let Some((doc_id, sheet)) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| (d.id, s.active_sheet)) else {
+                return;
             };
-            match eng.sheet_set_cell(doc_id, sheet, r, c, val.as_str()) {
-                Ok(()) => {
-                    w.send(WorkerJob::LoadSheet {
-                        doc_id,
-                        sheet,
-                        rows: 0,
-                        cols: 0,
-                    });
-                    if let Ok(info) = eng.document(doc_id) {
-                        if let Some(u) = ui_w.upgrade() {
-                            sync_doc_meta(&u, &info);
+            if c >= s.sheet_view.col_widths_px.len() {
+                return;
+            }
+            let measure = |text: &str, bold: bool| -> f32 {
+                let raw: f32 = text
+                    .chars()
+                    .map(|ch| {
+                        if !ch.is_ascii() {
+                            9.6
+                        } else if ch.is_ascii_uppercase() || ch.is_ascii_digit() {
+                            7.4
+                        } else {
+                            6.2
                         }
-                        st.borrow_mut().active_doc = Some(info);
+                    })
+                    .sum();
+                raw * (if bold { 1.08 } else { 1.0 }) + 22.0
+            };
+            let mut best = measure(&col_label(col as u32), true);
+            for (&(_, cc), cv) in &s.sheet_view.visible_cells {
+                if cc == col as u32 {
+                    best = best.max(measure(&cv.text, cv.bold));
+                }
+            }
+            let sample_rows = s.sheet_view.total_rows.clamp(1, 300);
+            if let Ok(cells) = eng.sheet_cells_range(doc_id, sheet, 0, sample_rows, col as u32, 1) {
+                for cv in cells {
+                    best = best.max(measure(&cv.text, cv.bold));
+                }
+            }
+            let fitted = best.clamp(56.0, 520.0);
+            s.sheet_view.col_widths_px[c] = fitted;
+            s.sheet_view.rebuild_offsets();
+            let label = col_label(col as u32);
+            let _ = eng.sheet_command(
+                doc_id,
+                sheet,
+                CellSpan { row0: 0, col0: col as u32, row1: 0, col1: col as u32 },
+                "home.columnWidth",
+                serde_json::json!({ "cols": format!("{label}:{label}"), "width": fitted }),
+            );
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            if let Ok(info) = eng.document(doc_id) {
+                sync_doc_meta(&u, &info);
+                s.active_doc = Some(info);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_begin_edit(move |initial, replace| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(doc_id) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| d.id) else {
+                return;
+            };
+            if replace {
+                let mut chars = initial.chars();
+                let (Some(ch), None) = (chars.next(), chars.next()) else {
+                    return;
+                };
+                if ch.is_control() || ('\u{E000}'..='\u{F8FF}').contains(&ch) {
+                    return;
+                }
+            }
+            let (r, c) = (s.sheet_view.sel_row, s.sheet_view.sel_col);
+            let raw = eng.sheet_input(doc_id, s.active_sheet, r, c).unwrap_or_default();
+            s.sheet_view.edit_original = raw.clone();
+            s.sheet_view.editing = true;
+            s.sheet_view.formula_dirty = false;
+            s.sheet_view.ensure_cell_visible(r, c, false);
+            u.set_formula_text(if replace { initial } else { raw.into() });
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            u.set_sheet_editing(true);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_commit_edit(move |val, dr, dc| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(doc_id) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| d.id) else {
+                return;
+            };
+            let (r, c) = (s.sheet_view.sel_row, s.sheet_view.sel_col);
+            let was_editing = s.sheet_view.editing || s.sheet_view.formula_dirty;
+            let original = std::mem::take(&mut s.sheet_view.edit_original);
+            s.sheet_view.editing = false;
+            s.sheet_view.formula_dirty = false;
+            u.set_sheet_editing(false);
+            let text = val.to_string();
+            let changed = eng
+                .sheet_input(doc_id, s.active_sheet, r, c)
+                .map(|cur| text != cur)
+                .unwrap_or(text != original);
+            if was_editing && changed {
+                if let Err(e) = eng.sheet_set_cell(doc_id, s.active_sheet, r, c, &text) {
+                    show_toast(&u, &mut s, e.to_string(), true);
+                    return;
+                }
+                if let Ok(info) = eng.document(doc_id) {
+                    sync_doc_meta(&u, &info);
+                    s.active_doc = Some(info);
+                }
+            }
+            if dr != 0 || dc != 0 {
+                let nr = (r as i64 + dr as i64).clamp(0, s.sheet_view.total_rows.saturating_sub(1) as i64) as u32;
+                let nc = (c as i64 + dc as i64).clamp(0, s.sheet_view.total_cols.saturating_sub(1) as i64) as u32;
+                s.sheet_view.sel_row = nr;
+                s.sheet_view.sel_col = nc;
+                s.sheet_view.sel_anchor_row = nr;
+                s.sheet_view.sel_anchor_col = nc;
+                s.sheet_view.sel_end_row = nr;
+                s.sheet_view.sel_end_col = nc;
+                s.sheet_view.ensure_cell_visible(nr, nc, false);
+            }
+            sheet_sync_viewport(&u, &mut s, &eng, true);
+            sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+            sheet_update_selection_stats(&u, &mut s, &eng);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_cancel_edit(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            s.sheet_view.editing = false;
+            s.sheet_view.formula_dirty = false;
+            s.sheet_view.edit_original.clear();
+            u.set_sheet_editing(false);
+            sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_sheet_formula_edited(move || {
+            st.borrow_mut().sheet_view.formula_dirty = true;
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_move_selection(move |dr, dc, shift| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            if s.active_doc.as_ref().map(|d| d.kind) != Some(DocumentKind::Sheets) {
+                return;
+            }
+            let max_r = s.sheet_view.total_rows.saturating_sub(1) as i64;
+            let max_c = s.sheet_view.total_cols.saturating_sub(1) as i64;
+            let nr = (s.sheet_view.sel_row as i64 + dr as i64).clamp(0, max_r) as u32;
+            let nc = (s.sheet_view.sel_col as i64 + dc as i64).clamp(0, max_c) as u32;
+            s.sheet_view.sel_row = nr;
+            s.sheet_view.sel_col = nc;
+            s.sheet_view.sel_end_row = nr;
+            s.sheet_view.sel_end_col = nc;
+            if !shift {
+                s.sheet_view.sel_anchor_row = nr;
+                s.sheet_view.sel_anchor_col = nc;
+            }
+            s.sheet_view.ensure_cell_visible(nr, nc, false);
+            sheet_sync_viewport(&u, &mut s, &eng, false);
+            sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+            sheet_update_selection_stats(&u, &mut s, &eng);
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_clear_selection(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let Some(doc_id) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| d.id) else {
+                return;
+            };
+            let span = s.sheet_view.selection_span();
+            match eng.sheet_command(doc_id, s.active_sheet, span, "edit.clearContents", serde_json::json!({})) {
+                Ok(_) => {
+                    sheet_sync_viewport(&u, &mut s, &eng, true);
+                    sheet_sync_formula_and_format(&u, &mut s, &eng, true);
+                    sheet_update_selection_stats(&u, &mut s, &eng);
+                    if let Ok(info) = eng.document(doc_id) {
+                        sync_doc_meta(&u, &info);
+                        s.active_doc = Some(info);
                     }
                 }
-                Err(e) => {
-                    if let Some(u) = ui_w.upgrade() {
-                        show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
+                Err(e) => show_toast(&u, &mut s, e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_format(move |kind, value| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            sheet_commit_if_editing(&u, &mut s, &eng);
+            let Some(doc_id) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| d.id) else {
+                return;
+            };
+            let span = s.sheet_view.selection_span();
+            let (cmd, params) = match kind.as_str() {
+                "bold" => ("home.bold", serde_json::json!({})),
+                "italic" => ("home.italic", serde_json::json!({})),
+                "align" => match value.as_str() {
+                    "center" => ("home.alignCenter", serde_json::json!({})),
+                    "right" => ("home.alignRight", serde_json::json!({})),
+                    _ => ("home.alignLeft", serde_json::json!({})),
+                },
+                "fill" => ("home.fillColor", serde_json::json!({ "color": value.as_str() })),
+                "ink" => ("home.fontColor", serde_json::json!({ "color": value.as_str() })),
+                _ => return,
+            };
+            match eng.sheet_command(doc_id, s.active_sheet, span, cmd, params) {
+                Ok(_) => {
+                    sheet_sync_viewport(&u, &mut s, &eng, true);
+                    sheet_sync_formula_and_format(&u, &mut s, &eng, false);
+                    if let Ok(info) = eng.document(doc_id) {
+                        sync_doc_meta(&u, &info);
+                        s.active_doc = Some(info);
                     }
                 }
+                Err(e) => show_toast(&u, &mut s, e.to_string(), true),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let eng = engine.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_sheet_structure(move |action| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            sheet_commit_if_editing(&u, &mut s, &eng);
+            let Some(doc_id) = s.active_doc.as_ref().filter(|d| d.kind == DocumentKind::Sheets).map(|d| d.id) else {
+                return;
+            };
+            let span = s.sheet_view.selection_span();
+            let col_l = col_label(s.sheet_view.sel_col);
+            let (cmd, params, msg, reload_axes) = match action.as_str() {
+                "insert_row" => (
+                    "home.insertRows",
+                    serde_json::json!({ "rows": format!("{}:{}", span.row0 + 1, span.row1 + 1) }),
+                    "Inserted row(s)",
+                    false,
+                ),
+                "delete_row" => (
+                    "home.deleteRows",
+                    serde_json::json!({ "rows": format!("{}:{}", span.row0 + 1, span.row1 + 1) }),
+                    "Deleted row(s)",
+                    false,
+                ),
+                "insert_col" => (
+                    "home.insertColumns",
+                    serde_json::json!({ "cols": format!("{}:{}", col_label(span.col0), col_label(span.col1)) }),
+                    "Inserted column(s)",
+                    true,
+                ),
+                "delete_col" => (
+                    "home.deleteColumns",
+                    serde_json::json!({ "cols": format!("{}:{}", col_label(span.col0), col_label(span.col1)) }),
+                    "Deleted column(s)",
+                    true,
+                ),
+                "sort_asc" => (
+                    "data.sortAscending",
+                    serde_json::json!({ "column": col_l }),
+                    "Sorted column A → Z",
+                    false,
+                ),
+                "sort_desc" => (
+                    "data.sortDescending",
+                    serde_json::json!({ "column": col_l }),
+                    "Sorted column Z → A",
+                    false,
+                ),
+                _ => return,
+            };
+            match eng.sheet_command(doc_id, s.active_sheet, span, cmd, params) {
+                Ok(_) => {
+                    sheet_reload_metadata_and_view(&u, &mut s, &eng, reload_axes);
+                    show_toast(&u, &mut s, msg, false);
+                }
+                Err(e) => show_toast(&u, &mut s, e.to_string(), true),
             }
         });
     }
@@ -5906,7 +8243,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             for ev in events.drain(..) {
                 match ev {
-                    wayland_gestures::PinchEvent::Begin { fingers } if fingers == 2 => {
+                    wayland_gestures::PinchEvent::Begin { fingers: 2 } => {
                         let mut s = st.borrow_mut();
                         s.pinch_active = true;
                         s.pinch_start_zoom = s.zoom_f;
@@ -5967,6 +8304,8 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    wire_modal_backdrop(&ui, &ui_weak, &worker, &backdrop_req_id);
+
     ui.run()?;
     drop(wayland_poll_timer);
     drop(wayland_attach_timer);
@@ -5974,4 +8313,621 @@ fn main() -> Result<(), slint::PlatformError> {
     worker.send(WorkerJob::Shutdown);
     engine.release_memory();
     Ok(())
+}
+
+fn wire_modal_backdrop(
+    ui: &MainWindow,
+    ui_weak: &Weak<MainWindow>,
+    worker: &Arc<WorkerPool>,
+    backdrop_req_id: &Arc<AtomicU64>,
+) {
+    {
+        let bri = backdrop_req_id.clone();
+        let w = worker.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_modal_backdrop_requested(move || {
+            let Some(u) = ui_w.upgrade() else { return };
+            // Use an AtomicU64 outside AppState so synchronous `changed any-modal-open`
+            // callbacks never re-enter or collide with an active RefCell borrow.
+            let req_id = bri.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+            u.set_modal_backdrop_ready(false);
+            u.set_modal_backdrop_image(Image::default());
+            if u.get_clean_appearance() || !u.get_any_modal_open() {
+                return;
+            }
+            u.set_modal_overlay_suppressed(true);
+            let snap = u.window().take_snapshot();
+            u.set_modal_overlay_suppressed(false);
+            match snap {
+                Ok(buf) => {
+                    let bytes = buf.as_bytes();
+                    let valid = (buf.width() as usize)
+                        .checked_mul(buf.height() as usize)
+                        .and_then(|px| px.checked_mul(4))
+                        .is_some_and(|need| need > 0 && bytes.len() >= need);
+                    if valid {
+                        let image = artefact::RenderedImage {
+                            width: buf.width(),
+                            height: buf.height(),
+                            rgba: bytes.to_vec(),
+                        };
+                        w.send(WorkerJob::BlurBackdrop { image, request_id: req_id });
+                    }
+                }
+                Err(e) => {
+                    log::warn!("take_snapshot unavailable for modal backdrop: {e}");
+                    u.set_modal_backdrop_ready(false);
+                }
+            }
+        });
+    }
+    {
+        let bri = backdrop_req_id.clone();
+        let ui_w = ui_weak.clone();
+        ui.on_modal_backdrop_clear(move || {
+            bri.fetch_add(1, Ordering::AcqRel);
+            if let Some(u) = ui_w.upgrade() {
+                u.set_modal_backdrop_ready(false);
+                u.set_modal_backdrop_image(Image::default());
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "artefact_linux_test_{}_{}",
+            label,
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    /// Writes a minimal valid uncompressed (STORE) ZIP archive for DOCX smoke testing.
+    fn write_stored_zip(path: &Path, entries: &[(&str, &[u8])]) -> std::io::Result<()> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for &(name, data) in entries {
+            let offset = out.len() as u32;
+            let name_bytes = name.as_bytes();
+            let crc = crc32(data);
+            let size = data.len() as u32;
+            // Local file header
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes()); // version
+            out.extend_from_slice(&0u16.to_le_bytes()); // flags
+            out.extend_from_slice(&0u16.to_le_bytes()); // method STORE
+            out.extend_from_slice(&0u16.to_le_bytes()); // time
+            out.extend_from_slice(&0u16.to_le_bytes()); // date
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            // Central directory header
+            cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&crc.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(name_bytes);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = cd.len() as u32;
+        out.extend_from_slice(&cd);
+        let count = entries.len() as u16;
+        // End of central directory
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        std::fs::write(path, out)
+    }
+
+    fn make_minimal_docx(path: &Path) {
+        let content_types = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+        let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+        let doc = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Hello Artefact DOCX</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#;
+        write_stored_zip(
+            path,
+            &[
+                ("[Content_Types].xml", content_types),
+                ("_rels/.rels", rels),
+                ("word/document.xml", doc),
+            ],
+        )
+        .expect("write minimal docx");
+    }
+
+    fn make_minimal_pptx(path: &Path) {
+        let mut pres = deckcraft_model::Presentation::default();
+        let new_id = deckcraft_model::SlideId(pres.alloc_id().expect("slide id"));
+        pres.slides.push(Arc::new(deckcraft_model::Slide {
+            id: new_id,
+            ..deckcraft_model::Slide::default()
+        }));
+        let bytes = deckcraft_pptx::export(&pres).expect("export minimal pptx");
+        std::fs::write(path, bytes).expect("write minimal pptx");
+    }
+
+    #[test]
+    fn ui_smoke_pages_modals_and_stale_backdrop() {
+        i_slint_backend_testing::init_no_event_loop();
+        let tmp = make_temp_dir("ui");
+        let paths = AppPaths {
+            settings_file: tmp.join("settings.json"),
+            library_file: tmp.join("library.json"),
+            config_dir: tmp.clone(),
+            data_dir: tmp.clone(),
+            cache_dir: tmp.clone(),
+        };
+        let engine = Arc::new(EngineBridge::new());
+        let req_counter = Arc::new(AtomicU64::new(0));
+        let backdrop_req_id = Arc::new(AtomicU64::new(0));
+        let worker = Arc::new(WorkerPool::spawn(engine.clone(), |_| {}));
+        let ui = MainWindow::new().expect("create MainWindow");
+        let ui_weak = ui.as_weak();
+
+        let grid_cols_model = Rc::new(VecModel::<GridColHeader>::default());
+        let grid_rows_model = Rc::new(VecModel::<GridRowHeader>::default());
+        let grid_cells_model = Rc::new(VecModel::<GridCellData>::default());
+        let library = paths.load_library();
+        let state = Rc::new(RefCell::new(AppState {
+            paths,
+            settings: AppSettings::default(),
+            library,
+            thumbs: HashMap::new(),
+            open_docs: Vec::new(),
+            active_doc_idx: None,
+            active_doc: None,
+            active_doc_path: None,
+            pending_password_path: None,
+            doc_pages: Vec::new(),
+            word_page_rotations: HashMap::new(),
+            deck_session: None,
+            doc_outline: Vec::new(),
+            doc_comments: Vec::new(),
+            search_query: String::new(),
+            search_hits: Vec::new(),
+            active_hit_idx: -1,
+            page_manager_selected: HashSet::new(),
+            sel_page: None,
+            sel_anchor_glyph: None,
+            sel_end_glyph: None,
+            sel_rects: Vec::new(),
+            sel_text: String::new(),
+            sel_word_anchor: None,
+            sel_word_focus: None,
+            pending_markups: Vec::new(),
+            ink_page: None,
+            ink_stroke: Vec::new(),
+            pdf_text_pos: None,
+            added_texts: Vec::new(),
+            sig_strokes: Vec::new(),
+            form_widgets: Vec::new(),
+            layout: DocLayout::default(),
+            page_cache: PageCache::default(),
+            view_mode: 0,
+            last_visible_key: None,
+            current_page: 0,
+            zoom_pct: 100,
+            zoom_f: 100.0,
+            settle_render_timer: Timer::default(),
+            pill_hide_timer: Timer::default(),
+            thumb_hide_timer: Timer::default(),
+            thumb_preview_timer: Timer::default(),
+            thumb_dragging: false,
+            thumb_hovered: false,
+            present_hide_timer: Timer::default(),
+            present_pill_hovered: false,
+            present_prev_fullscreen: false,
+            hud_hovered: false,
+            dragging: false,
+            scroll_target_x: 0.0,
+            scroll_target_y: 0.0,
+            scroll_last_x: 0.0,
+            scroll_last_y: 0.0,
+            scroll_min_x: 0.0,
+            scroll_min_y: 0.0,
+            last_viewport_w: 1200.0,
+            last_viewport_h: 800.0,
+            last_cursor_canvas_x: 0.0,
+            last_cursor_canvas_y: 0.0,
+            pinch_active: false,
+            pinch_start_zoom: 100.0,
+            scroll_active: false,
+            scroll_timer: Timer::default(),
+            active_sheet: 0,
+            sheets: Vec::new(),
+            selected_row: 0,
+            selected_col: 0,
+            sheet_view: SheetViewState::default(),
+            grid_cols_model,
+            grid_rows_model,
+            grid_cells_model,
+            active_note_id: None,
+            notes_view_mode: 0,
+            notes_active_list_id: String::new(),
+            notes_active_tag: String::new(),
+            inspector_kind: 0,
+            active_task_id: None,
+            desk_filter: 0,
+            desk_search: String::new(),
+            last_page_text: String::new(),
+            toast_timer: Timer::default(),
+        }));
+
+        // Wire exact production modal backdrop handlers + modal action callbacks
+        wire_modal_backdrop(&ui, &ui_weak, &worker, &backdrop_req_id);
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_task_save(move |title, desc, list_id, due| {
+                let mut s = st.borrow_mut();
+                if let Some(tid) = s.active_task_id.clone() {
+                    if let Some(t) = s.library.tasks.iter_mut().find(|t| t.id == tid) {
+                        t.title = title.to_string();
+                        t.description = desc.to_string();
+                        t.list_id = list_id.to_string();
+                        t.due_date = due.trim().to_string();
+                        t.touch();
+                    }
+                    s.inspector_kind = 0;
+                    if let Some(u) = ui_w.upgrade() {
+                        sync_inspector(&u, &s);
+                    }
+                }
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_note_save(move |title, body, tone| {
+                let mut s = st.borrow_mut();
+                if let Some(id) = s.active_note_id.clone() {
+                    if let Some(n) = s.library.notes.iter_mut().find(|n| n.id == id) {
+                        n.title = title.to_string();
+                        n.body = body.to_string();
+                        n.tone = tone.clamp(0, 7);
+                        n.touch();
+                    }
+                    s.inspector_kind = 0;
+                    if let Some(u) = ui_w.upgrade() {
+                        sync_inspector(&u, &s);
+                    }
+                }
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_w = ui_weak.clone();
+            ui.on_notes_close_inspector(move || {
+                let mut s = st.borrow_mut();
+                s.inspector_kind = 0;
+                if let Some(u) = ui_w.upgrade() {
+                    sync_inspector(&u, &s);
+                }
+            });
+        }
+        {
+            let ui_w = ui_weak.clone();
+            ui.on_cancel_password(move || {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_password_modal_open(false);
+                }
+            });
+        }
+        {
+            let ui_w = ui_weak.clone();
+            ui.on_submit_password(move |_pw| {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_password_modal_open(false);
+                }
+            });
+        }
+
+        // Visit every top-level page in light, dark, and clean flat modes
+        for clean in [false, true] {
+            ui.set_clean_appearance(clean);
+            for dark in [false, true] {
+                ui.set_dark_mode(dark);
+                for tab in [0, 2, 3, 4] {
+                    ui.set_active_tab(tab);
+                    let found = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+                        &ui, "Rectangle",
+                    )
+                    .next();
+                    assert!(found.is_some(), "expected rendered elements on tab {tab}");
+                }
+            }
+        }
+        ui.set_clean_appearance(false);
+        ui.set_dark_mode(false);
+
+        // Open and close every modal and invoke inner callbacks (including re-entrant borrows)
+        ui.set_shortcuts_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.set_shortcuts_modal_open(false);
+        assert!(!ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_page_manager_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_page_manager_select_all();
+        ui.invoke_page_manager_clear();
+        ui.invoke_page_manager_rotate(90);
+        ui.invoke_page_manager_move(-1);
+        ui.invoke_page_manager_extract();
+        ui.invoke_page_manager_delete_selected();
+        ui.set_page_manager_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_split_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_viewer_run_split(1);
+        ui.set_split_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_signature_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_sig_clear();
+        ui.invoke_sig_apply_drawn();
+        ui.invoke_sig_apply_typed("Test".into());
+        ui.set_signature_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_forms_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_form_apply_all();
+        ui.set_forms_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+
+        ui.set_password_modal_open(true);
+        assert!(ui.get_any_modal_open());
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_submit_password("secret".into());
+        assert!(!ui.get_password_modal_open());
+        ui.invoke_modal_backdrop_clear();
+        ui.set_password_modal_open(true);
+        ui.invoke_modal_backdrop_requested();
+        ui.invoke_cancel_password();
+        assert!(!ui.get_password_modal_open());
+        ui.invoke_modal_backdrop_clear();
+
+        // Task/checklist modal: Save + Close while AppState is mutably borrowed (Step 1 regression)
+        ui.set_active_tab(2);
+        let tid = {
+            let s = state.borrow();
+            s.library.tasks.first().map(|t| t.id.clone()).expect("seeded task")
+        };
+        {
+            let mut s = state.borrow_mut();
+            s.active_task_id = Some(tid);
+            s.inspector_kind = 1;
+            sync_inspector(&ui, &s);
+            ui.invoke_modal_backdrop_requested();
+        }
+        assert!(ui.get_any_modal_open());
+        ui.invoke_task_due_preset(1);
+        ui.invoke_task_toggle_tag("Priority".into());
+        ui.invoke_subtask_add("Item A".into());
+        ui.invoke_task_save("Updated Task".into(), "Desc".into(), "".into(), "".into());
+        {
+            // Direct regression guard: closing backdrop while AppState is mutably borrowed must not panic.
+            let _s = state.borrow_mut();
+            ui.invoke_modal_backdrop_clear();
+        }
+        assert!(!ui.get_any_modal_open());
+
+        // Re-open task modal and close via X (notes-close-inspector)
+        {
+            let mut s = state.borrow_mut();
+            s.inspector_kind = 1;
+            sync_inspector(&ui, &s);
+            ui.invoke_modal_backdrop_requested();
+        }
+        ui.invoke_notes_close_inspector();
+        {
+            let _s = state.borrow_mut();
+            ui.invoke_modal_backdrop_clear();
+        }
+        assert!(!ui.get_any_modal_open());
+
+        // Note/sticky modal: Save + Close while AppState is mutably borrowed
+        let nid = {
+            let s = state.borrow();
+            s.library.notes.first().map(|n| n.id.clone()).expect("seeded note")
+        };
+        {
+            let mut s = state.borrow_mut();
+            s.active_note_id = Some(nid);
+            s.inspector_kind = 2;
+            sync_inspector(&ui, &s);
+            ui.invoke_modal_backdrop_requested();
+        }
+        assert!(ui.get_any_modal_open());
+        ui.invoke_note_save("Updated Note".into(), "Body".into(), 2);
+        ui.invoke_modal_backdrop_clear();
+        assert!(!ui.get_any_modal_open());
+
+        // Stale blur result after modal closes must be ignored
+        ui.set_shortcuts_modal_open(true);
+        ui.invoke_modal_backdrop_requested();
+        let open_id = backdrop_req_id.load(Ordering::Acquire);
+        ui.set_shortcuts_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+        let cleared_id = backdrop_req_id.load(Ordering::Acquire);
+        assert_ne!(open_id, cleared_id, "closing modal must invalidate backdrop_req_id");
+        let sample = artefact::RenderedImage {
+            width: 4,
+            height: 4,
+            rgba: vec![200u8; 4 * 4 * 4],
+        };
+        handle_worker_event(
+            &ui_weak,
+            &state,
+            &engine,
+            &worker,
+            &req_counter,
+            &backdrop_req_id,
+            WorkerEvent::ModalBackdropReady {
+                image: sample.clone(),
+                request_id: open_id,
+            },
+        );
+        assert!(!ui.get_modal_backdrop_ready(), "stale blur must be ignored");
+
+        // Fresh blur result while modal is open must apply, then clear on close
+        ui.set_shortcuts_modal_open(true);
+        ui.invoke_modal_backdrop_requested();
+        let live_id = backdrop_req_id.load(Ordering::Acquire);
+        assert_ne!(cleared_id, live_id, "re-opening modal must advance backdrop_req_id");
+        handle_worker_event(
+            &ui_weak,
+            &state,
+            &engine,
+            &worker,
+            &req_counter,
+            &backdrop_req_id,
+            WorkerEvent::ModalBackdropReady {
+                image: sample,
+                request_id: live_id,
+            },
+        );
+        assert!(ui.get_modal_backdrop_ready(), "fresh blur must apply while open");
+        ui.set_shortcuts_modal_open(false);
+        ui.invoke_modal_backdrop_clear();
+        assert!(!ui.get_modal_backdrop_ready(), "backdrop must clear on close");
+
+        worker.send(WorkerJob::Shutdown);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn engine_opens_all_supported_formats() {
+        let tmp = make_temp_dir("formats");
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let pdf = manifest_dir.join("../mobile/tests/data/highlights-evince.pdf");
+        let xlsx = manifest_dir.join("../mobile/tests/data/charts.xlsx");
+        let docx = tmp.join("sample.docx");
+        let pptx = tmp.join("sample.pptx");
+        let md = tmp.join("sample.md");
+        let txt = tmp.join("sample.txt");
+        let csv = tmp.join("sample.csv");
+
+        make_minimal_docx(&docx);
+        make_minimal_pptx(&pptx);
+        std::fs::write(&md, "# Heading\n\n- Bullet item\n\nBody text.\n").expect("write md");
+        std::fs::write(&txt, "Plain text line 1\nPlain text line 2\n").expect("write txt");
+        std::fs::write(&csv, "Name,Score\nAda,98\nBob,91\n").expect("write csv");
+
+        let engine = EngineBridge::new();
+        let cases = [
+            ("pdf", pdf, DocumentKind::Pdf),
+            ("docx", docx, DocumentKind::Word),
+            ("xlsx", xlsx, DocumentKind::Sheets),
+            ("pptx", pptx, DocumentKind::Slides),
+            ("md", md.clone(), DocumentKind::Word),
+            ("txt", txt.clone(), DocumentKind::Word),
+            ("csv", csv, DocumentKind::Sheets),
+        ];
+
+        for (ext, path, expected_kind) in cases {
+            let path_str = path.to_string_lossy().into_owned();
+            let info = engine
+                .open(&path_str, None)
+                .unwrap_or_else(|e| panic!("failed to open {ext} ({path_str}): {e}"));
+            assert_eq!(info.kind, expected_kind, "unexpected kind for {ext}");
+            assert!(!info.pages.is_empty(), "{ext} reported 0 pages");
+            let _ = engine.close(info.id, true);
+        }
+
+        assert!(render_util::render_text_thumbnail(&md.to_string_lossy(), 240).is_some());
+        assert!(render_util::render_text_thumbnail(&txt.to_string_lossy(), 240).is_some());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn worker_blur_handles_valid_and_invalid_dimensions() {
+        let valid = artefact::RenderedImage {
+            width: 32,
+            height: 24,
+            rgba: vec![120u8; 32 * 24 * 4],
+        };
+        let out = worker::blur_rgba_downsampled(&valid, 4, 3);
+        assert_eq!(out.width, 8);
+        assert_eq!(out.height, 6);
+        assert_eq!(out.rgba.len(), 8 * 6 * 4);
+
+        let empty = artefact::RenderedImage {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+        };
+        let out_empty = worker::blur_rgba_downsampled(&empty, 4, 3);
+        assert_eq!(out_empty.width, 1);
+
+        let huge = artefact::RenderedImage {
+            width: u32::MAX,
+            height: u32::MAX,
+            rgba: vec![0u8; 4],
+        };
+        let out_huge = worker::blur_rgba_downsampled(&huge, 4, 3);
+        assert_eq!(out_huge.width, 1);
+    }
 }

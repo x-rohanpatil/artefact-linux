@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use artefact::{
     CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, MobileSession,
-    OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, TextRange, ToolInfo,
-    WidgetInfo, WordCaret, WordParagraph,
+    OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, SheetStats,
+    TextRange, ToolInfo, WidgetInfo, WordCaret, WordParagraph,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
@@ -548,6 +548,126 @@ impl EngineBridge {
         self.session.word_command(doc, command.into(), params.to_string())
     }
 
+    pub fn word_select_coords(
+        &self,
+        doc: u64,
+        anchor: (u32, f32, f32),
+        focus: (u32, f32, f32),
+    ) -> Result<(), MobileError> {
+        self.word_command(
+            doc,
+            "caret.set",
+            json!({ "page": anchor.0, "x": anchor.1, "y": anchor.2 }),
+        )?;
+        self.word_command(
+            doc,
+            "caret.set",
+            json!({ "page": focus.0, "x": focus.1, "y": focus.2, "extend": true }),
+        )?;
+        Ok(())
+    }
+
+    pub fn word_markup_selection(
+        &self,
+        doc: u64,
+        anchor: (u32, f32, f32),
+        focus: (u32, f32, f32),
+        kind: &str,
+        color_name: &str,
+    ) -> Result<String, MobileError> {
+        self.word_select_coords(doc, anchor, focus)?;
+        match kind {
+            "underline" => self.word_command(doc, "format.underline", json!({})),
+            "strikeout" => self.word_command(doc, "format.strikethrough", json!({})),
+            _ => self.word_command(doc, "format.highlight", json!({ "color": color_name })),
+        }
+    }
+
+    pub fn word_insert_blank_page(
+        &self,
+        doc: u64,
+        page_0based: u32,
+        page_w: f32,
+        page_h: f32,
+    ) -> Result<String, MobileError> {
+        // Place caret at the bottom-right of the active page (WordCraft snaps to end of page text).
+        let _ = self.word_command(
+            doc,
+            "caret.set",
+            json!({ "page": page_0based, "x": page_w.max(1.0), "y": page_h.max(1.0) }),
+        );
+        self.word_command(doc, "insert.blankPage", json!({}))
+    }
+
+    pub fn word_rotate_page(&self, doc: u64, page_0based: u32) -> Result<String, MobileError> {
+        let _ = self.word_command(doc, "caret.set", json!({ "page": page_0based, "x": 1.0, "y": 1.0 }));
+        self.word_command(doc, "layout.orientation", json!({ "apply": "document" }))
+    }
+
+    pub fn word_duplicate_page(&self, doc: u64, page_0based: u32) -> Result<String, MobileError> {
+        self.word_command(doc, "page.duplicate", json!({ "page": page_0based }))
+    }
+
+    pub fn word_delete_pages(&self, doc: u64, pages_0based: &[u32]) -> Result<String, MobileError> {
+        self.word_command(doc, "page.delete", json!({ "pages": pages_0based }))
+    }
+
+    pub fn word_move_page(&self, doc: u64, from_0based: u32, to_0based: u32) -> Result<String, MobileError> {
+        self.word_command(doc, "page.move", json!({ "from": from_0based, "to": to_0based }))
+    }
+
+    pub fn word_extract_pages(&self, doc: u64, pages_1based: &[u32], out_path: &str) -> Result<String, MobileError> {
+        let total = self.document(doc)?.pages.len() as u32;
+        if total == 0 {
+            return Err(MobileError::Command("document has no pages".into()));
+        }
+        let keep: std::collections::HashSet<u32> = pages_1based
+            .iter()
+            .filter_map(|&p| (p >= 1 && p <= total).then_some(p - 1))
+            .collect();
+        if keep.is_empty() {
+            return Err(MobileError::Command("no valid pages selected to extract".into()));
+        }
+        let to_delete: Vec<u32> = (0..total).filter(|p| !keep.contains(p)).collect();
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = std::env::temp_dir().join(format!(
+            "artefact_word_extract_{}_{}_{}.docx",
+            doc,
+            std::process::id(),
+            nanos
+        ));
+        let tmp_str = tmp_path.to_string_lossy().into_owned();
+
+        // export_office captures unsaved edits without clearing the live document's dirty flag.
+        self.export_office(doc, "docx", &tmp_str)?;
+        if to_delete.is_empty() {
+            let res = std::fs::copy(&tmp_path, out_path)
+                .map(|_| out_path.to_string())
+                .map_err(|e| MobileError::Command(format!("could not write {out_path}: {e}")));
+            let _ = std::fs::remove_file(&tmp_path);
+            return res;
+        }
+
+        let res = (|| {
+            let tmp_doc = self.open(&tmp_str, None)?.id;
+            let op_res = self
+                .word_delete_pages(tmp_doc, &to_delete)
+                .and_then(|_| self.save_office(tmp_doc, out_path));
+            let _ = self.close(tmp_doc, true);
+            op_res.map(|_| out_path.to_string())
+        })();
+        let _ = std::fs::remove_file(&tmp_path);
+        res
+    }
+
+    pub fn word_merge_file(&self, doc: u64, path: &str) -> Result<String, MobileError> {
+        self.word_command(doc, "page.merge", json!({ "path": path }))
+    }
+
     pub fn word_paragraph_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<WordParagraph>, MobileError> {
         self.session.word_paragraph_at(doc, page, x, y)
     }
@@ -572,12 +692,60 @@ impl EngineBridge {
         self.session.sheets(doc)
     }
 
-    pub fn sheet_axes(&self, doc: u64, sheet: u32, rows: u32, cols: u32) -> Result<SheetAxes, MobileError> {
-        self.session.sheet_axes(doc, sheet, 0, rows, 0, cols)
+    pub fn sheet_axes_range(
+        &self,
+        doc: u64,
+        sheet: u32,
+        row0: u32,
+        rows: u32,
+        col0: u32,
+        cols: u32,
+    ) -> Result<SheetAxes, MobileError> {
+        self.session.sheet_axes(doc, sheet, row0, rows, col0, cols)
     }
 
-    pub fn sheet_cells(&self, doc: u64, sheet: u32, rows: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
-        self.session.sheet_cells(doc, sheet, 0, rows, 0, cols)
+    pub fn sheet_cells_range(
+        &self,
+        doc: u64,
+        sheet: u32,
+        row0: u32,
+        rows: u32,
+        col0: u32,
+        cols: u32,
+    ) -> Result<Vec<CellView>, MobileError> {
+        self.session.sheet_cells(doc, sheet, row0, rows, col0, cols)
+    }
+
+    pub fn sheet_stats(
+        &self,
+        doc: u64,
+        sheet: u32,
+        area: CellSpan,
+    ) -> Result<SheetStats, MobileError> {
+        self.session.sheet_stats(doc, sheet, area)
+    }
+
+    pub fn sheet_find(
+        &self,
+        doc: u64,
+        sheet: u32,
+        query: &str,
+        case_sensitive: bool,
+        limit: u32,
+    ) -> Result<Vec<CellSpan>, MobileError> {
+        self.session.sheet_find(doc, sheet, query.to_string(), case_sensitive, limit)
+    }
+
+    pub fn sheet_command(
+        &self,
+        doc: u64,
+        sheet: u32,
+        area: CellSpan,
+        command: &str,
+        params: serde_json::Value,
+    ) -> Result<String, MobileError> {
+        self.session
+            .sheet_command(doc, sheet, area, command.to_string(), params.to_string())
     }
 
     pub fn sheet_input(&self, doc: u64, sheet: u32, row: u32, col: u32) -> Result<String, MobileError> {

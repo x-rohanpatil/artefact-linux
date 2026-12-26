@@ -17,28 +17,38 @@ export global Candy {
 }
 
 export global Theme {
+    out property <string> app-name: "Artefact";
     in-out property <bool> dark: false;
     in-out property <bool> clean: false;
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
     in-out property <bool> reader-dark-canvas: false;
+    in-out property <length> win-w: 1280px;
+    in-out property <length> win-h: 820px;
+
+    out property <image> aurora-light-blur: @image-url("../assets/wallpaper/aurora_light_blur.jpg");
+    out property <image> aurora-dark-blur: @image-url("../assets/wallpaper/aurora_dark_blur.jpg");
 
     out property <string> font-sans: system-font ? "" : "Inter";
+    out property <string> font-display: system-font ? "" : "Outfit";
     out property <string> font-mono: "JetBrains Mono";
-    out property <string> font-serif: "Source Serif 4";
+
+    // Primary action colour (single source of truth for Open File, Save, modal Save, Apply, Unlock)
+    out property <color> primary: Candy.sky;
+    out property <color> primary-ink: #FFFFFF;
 
     // Wallpaper / window background
-    out property <color> wall-top: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #0A0B1E : #9AB4DC);
-    out property <color> wall-mid: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #14123A : #B3C5E8);
-    out property <color> wall-bot: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #0B1030 : #A8BEE3);
+    out property <color> wall-top: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #0E1526 : #DCEAF8);
+    out property <color> wall-mid: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #111B30 : #E4ECF8);
+    out property <color> wall-bot: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #10192D : #E6EFFA);
 
     // Subtle aurora accents
-    out property <color> bloom-a: dark ? #1E6FD955 : #CDF2F388;
-    out property <color> bloom-b: dark ? #7C3AED66 : #D9C3F477;
-    out property <color> bloom-c: dark ? #D62C8638 : #F7BEDD4D;
+    out property <color> bloom-a: dark ? #17425655 : #C8E3F688;
+    out property <color> bloom-b: dark ? #2D255466 : #D4C6F277;
+    out property <color> bloom-c: dark ? #1A325038 : #F3CBD955;
 
     // Text hierarchy
-    out property <color> hero: clean ? ink : #FFFFFF;
+    out property <color> hero: ink;
     out property <color> ink: dark ? #EEF1FF : #172033;
     out property <color> ink-soft: dark ? #EEF1FFAD : #172033A3;
     out property <color> ink-faint: dark ? #EEF1FF70 : #17203366;
@@ -66,10 +76,11 @@ export global Theme {
     out property <color> reader-pill-ink-soft: #EEF1FFA8;
     out property <color> sidebar-bg: clean ? (dark ? #181C22 : #FFFFFF) : (dark ? #10122BDD : #EBF0F9CC);
     out property <color> input-bg: dark ? #0D0F2499 : #FFFFFFB8;
-    out property <color> pill-active-bg: dark ? #4D6A96 : #506A90;
-    out property <color> pill-active-border: dark ? #6A86B2 : #435B7E;
-    out property <color> pill-active-ink: #FFFFFF;
-    out property <color> overlay-scrim: #00000066;
+    // Unified selected chip style (yellow pastel chip everywhere, light and dark)
+    out property <color> pill-active-bg: Candy.chip;
+    out property <color> pill-active-border: #D7DC4F;
+    out property <color> pill-active-ink: #172033;
+    out property <color> overlay-scrim: dark ? #090E1C59 : #17203329;
 
     // Card Tones: Paper
     out property <color> paper-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #CBD5FF29 : #FFFFFFE0);

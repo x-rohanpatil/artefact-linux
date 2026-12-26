@@ -2,7 +2,7 @@
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, DeskChip, ToggleSwitch, CandyPill } from "components.slint";
+import { GlassPanel, DeskChip, ToggleSwitch, CandyPill, PageHeader } from "components.slint";
 
 component SettingRow inherits HorizontalLayout {
     in property <string> icon;
@@ -60,7 +60,6 @@ export component SettingsView inherits Flickable {
     in-out property <bool> system-font: false;
     in-out property <bool> reading-night-mode: false;
     in-out property <int> default-zoom-pct: 100;
-    in-out property <string> author-name: "";
     in property <string> config-path: "";
     in property <string> data-path: "";
     in property <string> engine-version: "";
@@ -72,23 +71,21 @@ export component SettingsView inherits Flickable {
     callback font-toggled(bool);
     callback night-toggled(bool);
     callback zoom-changed(int);
-    callback author-changed(string);
     callback open-shortcuts();
 
     content-height: col.preferred-height + 48px;
 
     col := VerticalLayout {
-        width: Math.min(root.width, 820px);
-        x: (root.width - self.width) / 2;
-        padding: 32px;
-        spacing: 20px;
+        width: root.width;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 24px;
+        padding-bottom: 32px;
+        spacing: 18px;
 
-        Text {
-            text: "Settings";
-            font-family: Theme.font-sans;
-            font-size: 36px;
-            font-weight: 700;
-            color: Theme.hero;
+        PageHeader {
+            title: "Settings";
+            subtitle: "Appearance, reading defaults, and local storage";
         }
 
         // Appearance
@@ -234,44 +231,6 @@ export component SettingsView inherits Flickable {
                             label: "View";
                             filled: false;
                             clicked => { root.open-shortcuts(); }
-                        }
-                    }
-                }
-
-                Rectangle { height: 1px; background: Theme.line; }
-
-                SettingRow {
-                    icon: Icons.comment;
-                    tile-color: Candy.lemon;
-                    title: "Comment Author Name";
-                    subtitle: "Used when adding new PDF comments and highlights";
-
-                    Rectangle {
-                        width: 200px;
-                        height: 34px;
-                        border-radius: 10px;
-                        background: Theme.input-bg;
-                        border-width: author-in.has-focus ? 1.5px : 1px;
-                        border-color: author-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
-                        y: 4px;
-
-                        TouchArea {
-                            width: 100%;
-                            height: 100%;
-                            mouse-cursor: MouseCursor.text;
-                            clicked => { author-in.focus(); }
-                        }
-
-                        author-in := TextInput {
-                            x: 10px;
-                            width: parent.width - 20px;
-                            height: parent.height;
-                            text <=> root.author-name;
-                            font-family: Theme.font-sans;
-                            font-size: 13px;
-                            color: Theme.ink;
-                            vertical-alignment: center;
-                            edited => { root.author-changed(self.text); }
                         }
                     }
                 }

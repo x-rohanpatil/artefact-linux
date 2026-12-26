@@ -73,19 +73,36 @@ export struct SheetTabRow {
 export struct GridCellData {
     row: int,
     col: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
     text: string,
     bold: bool,
+    italic: bool,
+    align: int,
+    has-fill: bool,
+    fill: color,
+    has-ink: bool,
+    ink: color,
+    is-match: bool,
+    is-active-match: bool,
 }
 
-export struct GridRowData {
-    row-index: int,
+export struct GridRowHeader {
+    index: int,
     label: string,
-    cells: [GridCellData],
+    y: length,
+    height: length,
+    is-selected: bool,
 }
 
 export struct GridColHeader {
     index: int,
     label: string,
+    x: length,
+    width: length,
+    is-selected: bool,
 }
 
 export struct MarkupOverlayRect {
@@ -334,29 +351,61 @@ export component ViewerView inherits VerticalLayout {
     in property <[AddedTextRow]> added-text-items;
 
     // Dropdowns & floating popovers
-    in-out property <int> open-menu: 0; // 0=none, 1=Highlight Swatches, 2=Pages
+    in-out property <int> open-menu: 0; // 0=none, 1=Highlight Swatches, 2=Pages, 10=Sheet Fill, 11=Sheet Ink
+    property <length> pages-anchor-x: 0px;
+    property <bool> pages-anchor-set: false;
+    property <length> hl-anchor-x: 0px;
+    property <bool> hl-anchor-set: false;
+    property <length> fill-anchor-x: 260px;
+    property <length> ink-anchor-x: 296px;
     in-out property <bool> search-open: false;
     in-out property <bool> props-open: false; // Read-only Document Properties popover
     in property <bool> is-fullscreen: false;
+
+    changed width => {
+        if root.open-menu != 0 {
+            root.open-menu = 0;
+        }
+    }
 
     // Data lists
     in property <[SearchHitRow]> search-hits;
     in property <int> active-hit-idx: -1;
     in-out property <string> search-query: "";
-    in-out property <string> word-insert-text: "";
 
-    // Sheets state & stats
+    // Sheets state & stats (viewport-virtualized for 10,000+ row files)
     in property <[SheetTabRow]> sheet-tabs;
     in property <int> active-sheet: 0;
     in property <string> active-sheet-name: "";
     in property <int> sheet-row-count: 0;
     in property <int> sheet-col-count: 0;
     in property <[GridColHeader]> grid-cols;
-    in property <[GridRowData]> grid-rows;
+    in property <[GridRowHeader]> grid-rows;
+    in property <[GridCellData]> grid-cells;
     in property <int> selected-row: 0;
     in property <int> selected-col: 0;
     in-out property <string> formula-text: "";
     in property <string> selected-cell-ref: "A1";
+    in-out property <bool> sheet-editing: false;
+    in property <length> sheet-sel-x: 0px;
+    in property <length> sheet-sel-y: 0px;
+    in property <length> sheet-sel-w: 116px;
+    in property <length> sheet-sel-h: 28px;
+    in property <length> sheet-range-x: 0px;
+    in property <length> sheet-range-y: 0px;
+    in property <length> sheet-range-w: 116px;
+    in property <length> sheet-range-h: 28px;
+    in property <bool> sheet-has-range: false;
+    in property <length> sheet-content-w: 1000px;
+    in property <length> sheet-content-h: 2800px;
+    in property <length> sheet-scroll-x: 0px;
+    in property <length> sheet-scroll-y: 0px;
+    in property <bool> sheet-active-bold: false;
+    in property <bool> sheet-active-italic: false;
+    in property <string> sheet-active-align: "l";
+    in property <string> sheet-stats-text: "";
+    in property <int> sheet-find-count: 0;
+    in property <int> sheet-find-active: -1;
 
     // Callbacks
     callback back-to-desk();
@@ -408,6 +457,7 @@ export component ViewerView inherits VerticalLayout {
     callback thumb-hover-changed(bool);
     callback rotate-cw();
     callback rotate-ccw();
+    callback toggle-orientation();
     callback duplicate-page();
     callback insert-blank-page();
     callback open-page-manager();
@@ -422,11 +472,29 @@ export component ViewerView inherits VerticalLayout {
     callback prev-search-hit();
     callback next-search-hit();
     callback highlight-active-hit();
-    callback word-insert(string);
-    callback word-toggle-bold();
     callback select-sheet(int);
-    callback select-cell(int, int);
-    callback commit-cell(string);
+    callback sheet-viewport-resized(float, float);
+    callback sheet-scroll(float, float, bool);
+    callback sheet-scroll-to-frac(float, float);
+    callback sheet-pointer-down(float, float, bool);
+    callback sheet-pointer-move(float, float);
+    callback sheet-pointer-up();
+    callback sheet-double-click(float, float);
+    callback sheet-col-header-click(int, bool);
+    callback sheet-row-header-click(int, bool);
+    callback sheet-col-resize-begin(int);
+    callback sheet-col-resize-drag(int, float);
+    callback sheet-col-resize-end(int);
+    callback sheet-col-autofit(int);
+    callback sheet-begin-edit(string, bool);
+    callback sheet-commit-edit(string, int, int);
+    callback sheet-cancel-edit();
+    callback sheet-formula-edited();
+    callback sheet-move-selection(int, int, bool);
+    callback sheet-clear-selection();
+    callback sheet-format(string, string);
+    callback sheet-structure(string);
+    callback sheet-focus-main();
 
     spacing: 0px;
 
@@ -513,12 +581,14 @@ export component ViewerView inherits VerticalLayout {
                 spacing: 4px;
                 alignment: end;
 
-                if root.doc-kind-id == 0 || root.doc-kind-id == 2: VerticalLayout {
+                if root.doc-kind-id != 3: VerticalLayout {
                     alignment: center;
-                    ToolbarDropBtn {
+                    pages-drop-btn := ToolbarDropBtn {
                         label: "Pages";
                         open: root.open-menu == 2;
                         clicked => {
+                            root.pages-anchor-x = self.absolute-position.x - root.absolute-position.x + self.width / 2;
+                            root.pages-anchor-set = true;
                             root.open-menu = root.open-menu == 2 ? 0 : 2;
                             root.search-open = false;
                             root.props-open = false;
@@ -607,7 +677,7 @@ export component ViewerView inherits VerticalLayout {
                             pill-height: 29px;
                             label: Theme.toolbar-labels ? "Save" : "";
                             icon: Icons.save;
-                            filled: false;
+                            tint: Theme.primary;
                             clicked => { root.open-menu = 0; root.save(); }
                         }
                     }
@@ -668,7 +738,7 @@ export component ViewerView inherits VerticalLayout {
                             pill-height: 29px;
                             label: Theme.toolbar-labels ? "Save" : "";
                             icon: Icons.save;
-                            tint: root.doc-dirty ? Candy.sky : Candy.mint;
+                            tint: Theme.primary;
                             clicked => { root.open-menu = 0; root.save(); }
                         }
                     }
@@ -754,100 +824,6 @@ export component ViewerView inherits VerticalLayout {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    // Inline Word quick-edit toolbar (DOCX/DOC/ODT/RTF)
-    if root.doc-kind-id == 1 && !root.is-fullscreen: Rectangle {
-        height: 44px;
-        background: Theme.glass-strong;
-        Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
-
-        HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 14px;
-            spacing: 8px;
-
-            Text {
-                text: "WORD EDIT";
-                font-family: Theme.font-sans;
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 0.9px;
-                color: Candy.word-blue;
-                vertical-alignment: center;
-            }
-
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 30px;
-                y: 7px;
-                border-radius: 8px;
-                background: Theme.input-bg;
-                border-width: word-in.has-focus ? 1.5px : 1px;
-                border-color: word-in.has-focus ? Candy.word-blue.with-alpha(0.7) : Theme.rim;
-
-                TouchArea {
-                    width: 100%;
-                    height: 100%;
-                    mouse-cursor: MouseCursor.text;
-                    clicked => { word-in.focus(); }
-                }
-
-                if root.word-insert-text == "": Text {
-                    x: 10px;
-                    width: parent.width - 20px;
-                    height: parent.height;
-                    text: "Type text to insert into document and press Enter...";
-                    font-family: Theme.font-sans;
-                    font-size: 12px;
-                    color: Theme.ink-faint;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-
-                word-in := TextInput {
-                    x: 10px;
-                    width: parent.width - 20px;
-                    height: parent.height;
-                    text <=> root.word-insert-text;
-                    font-family: Theme.font-sans;
-                    font-size: 12.5px;
-                    color: Theme.ink;
-                    vertical-alignment: center;
-                    accepted => {
-                        if root.word-insert-text != "" {
-                            root.word-insert(root.word-insert-text);
-                            root.word-insert-text = "";
-                        }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                CandyPill {
-                    pill-height: 28px;
-                    label: "Insert";
-                    tint: Candy.word-blue;
-                    clicked => {
-                        if root.word-insert-text != "" {
-                            root.word-insert(root.word-insert-text);
-                            root.word-insert-text = "";
-                        }
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                CandyPill {
-                    pill-height: 28px;
-                    label: "B";
-                    filled: false;
-                    clicked => { root.word-toggle-bold(); }
                 }
             }
         }
@@ -942,10 +918,19 @@ export component ViewerView inherits VerticalLayout {
                                     background: Theme.dark ? #FFFFFF10 : #FFFFFF;
                                     border-width: 1px;
                                     border-color: Theme.line;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        spacing: 5px;
+                                        alignment: center;
+                                        property <float> pulse: Theme.clean ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                                        Rectangle { width: 42%; height: 4px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.35); opacity: parent.pulse; }
+                                        Rectangle { width: 82%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }
+                                        Rectangle { width: 68%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }
+                                    }
                                     Text {
                                         text: st.label;
                                         font-family: Theme.font-mono;
-                                        font-size: 12px;
+                                        font-size: 11px;
                                         color: Theme.ink-faint;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -1031,7 +1016,7 @@ export component ViewerView inherits VerticalLayout {
                         width: hl.width;
                         height: hl.height;
                         border-radius: 2px;
-                        background: hl.is-active ? #FF9F0A66 : #FFE04A4D;
+                        background: hl.is-active ? #D9822B52 : #E2B64940;
                     }
 
                     // Cursor text selection highlight spans
@@ -1096,7 +1081,7 @@ export component ViewerView inherits VerticalLayout {
                     property <bool> selecting: false;
                     property <bool> drawing: false;
 
-                    mouse-cursor: (root.doc-kind-id == 0 || root.doc-kind-id == 2)
+                    mouse-cursor: root.doc-kind-id != 3
                         ? (root.reader-tool == 0
                             ? MouseCursor.text
                             : (root.reader-tool == 2 || root.reader-tool == 3
@@ -1113,7 +1098,7 @@ export component ViewerView inherits VerticalLayout {
                             }
                             self.drag-last-x = self.mouse-x;
                             self.drag-last-y = self.mouse-y;
-                            if (root.doc-kind-id == 0 || root.doc-kind-id == 2) && root.reader-tool == 0 {
+                            if root.doc-kind-id != 3 && root.reader-tool == 0 {
                                 self.selecting = true;
                                 root.select-text-begin(self.mouse-x / 1px, self.mouse-y / 1px);
                             } else if root.doc-kind-id == 0 && root.reader-tool == 2 {
@@ -1435,32 +1420,116 @@ export component ViewerView inherits VerticalLayout {
                     }
                 }
 
-                // Thin horizontal scrollbar rail
-                if root.view-mode == 1 && root.doc-content-w > reader-canvas.width: Rectangle {
-                    x: 6px;
-                    y: parent.height - 10px;
-                    width: parent.width - 12px;
-                    height: 8px;
-                    border-radius: 4px;
-                    background: hscroll-touch.has-hover ? Theme.reader-scroll-track : transparent;
+                // ==================== TWO-LAYER TRACK + THICK FLOATING PILL HORIZONTAL SCROLLER ====================
+                if root.view-mode == 1 && root.doc-content-w > reader-canvas.width: hthumb-scroller := Rectangle {
+                    x: 12px;
+                    y: parent.height - 28px;
+                    width: parent.width - 24px;
+                    height: 28px;
+                    background: transparent;
 
+                    property <length> max-scroll: Math.max(1px, root.doc-content-w - reader-canvas.width);
+                    property <float> scroll-frac: Math.clamp(-root.doc-content-x / max-scroll, 0.0, 1.0);
+                    property <length> raw-thumb-width: self.width * (reader-canvas.width / Math.max(1px, root.doc-content-w));
+                    property <length> thumb-w: Math.clamp(self.raw-thumb-width, 44px, 120px);
+                    property <length> max-travel: Math.max(0px, self.width - thumb-w);
+                    property <bool> on-dark: Theme.dark || root.reader-dark-canvas;
+
+                    property <bool> is-dragging-thumb: false;
+                    property <length> drag-offset: 0px;
+                    property <length> drag-thumb-x: 0px;
+                    property <length> thumb-x: is-dragging-thumb ? drag-thumb-x : (max-travel * scroll-frac);
+                    property <bool> engaged: is-dragging-thumb || hscroll-touch.has-hover || hscroll-touch.pressed;
+
+                    // Layer 1: Stationary slim 4px background rail
+                    hthumb-rail := Rectangle {
+                        x: 0px;
+                        y: parent.height - 14px;
+                        width: parent.width;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: hthumb-scroller.on-dark ? #FFFFFF1F : #0F172A14;
+                        border-width: 1px;
+                        border-color: hthumb-scroller.on-dark ? #FFFFFF18 : #0F172A12;
+                    }
+
+                    // Layer 2: Crisp frosted-white floating pill (44px–120px clamped) matching vertical thumb pill
                     Rectangle {
-                        property <float> ratio: Math.clamp(reader-canvas.width / root.doc-content-w, 0.04, 1.0);
-                        property <length> max-scroll: Math.max(1px, root.doc-content-w - reader-canvas.width);
-                        property <float> frac: Math.clamp(-root.doc-content-x / max-scroll, 0.0, 1.0);
-                        height: hscroll-touch.has-hover ? 6px : 4px;
-                        y: parent.height - self.height - 1px;
-                        width: Math.max(28px, parent.width * ratio);
-                        x: (parent.width - self.width) * frac;
-                        border-radius: 3px;
-                        background: hscroll-touch.has-hover ? Theme.reader-scroll-thumb-hover : Theme.reader-scroll-thumb;
-                        animate height { duration: 120ms; }
-                        animate background { duration: 120ms; }
+                        width: hthumb-scroller.thumb-w;
+                        height: hthumb-scroller.engaged ? 16px : 14px;
+                        x: hthumb-scroller.thumb-x;
+                        y: hthumb-rail.y + (hthumb-rail.height - self.height) / 2;
+                        border-radius: self.height / 2;
+                        background: #FFFFFF;
+                        border-width: 1px;
+                        border-color: #CBD5E1;
+                        drop-shadow-blur: hthumb-scroller.engaged ? 12px : 7px;
+                        drop-shadow-color: #00000033;
+                        drop-shadow-offset-y: 2px;
+
+                        animate height { duration: 110ms; easing: ease-out; }
+                        animate y { duration: 110ms; easing: ease-out; }
+
+                        // 3 crisp vertical grip lines centered horizontally inside the pill
+                        HorizontalLayout {
+                            x: (parent.width - 10.5px) / 2;
+                            y: 0px;
+                            width: 10.5px;
+                            height: parent.height;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            spacing: 3px;
+                            alignment: center;
+                            Rectangle { width: 1.5px; border-radius: 0.75px; background: #94A3B8; }
+                            Rectangle { width: 1.5px; border-radius: 0.75px; background: #94A3B8; }
+                            Rectangle { width: 1.5px; border-radius: 0.75px; background: #94A3B8; }
+                        }
                     }
 
                     hscroll-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.scrollbar-jump(Math.clamp(self.mouse-x / parent.width, 0.0, 1.0)); }
+                        x: 0px;
+                        y: parent.height - 24px;
+                        width: parent.width;
+                        height: 24px;
+                        mouse-cursor: hthumb-scroller.is-dragging-thumb ? grabbing : pointer;
+
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                if self.mouse-x >= hthumb-scroller.thumb-x - 6px && self.mouse-x <= hthumb-scroller.thumb-x + hthumb-scroller.thumb-w + 6px {
+                                    hthumb-scroller.drag-offset = self.mouse-x - hthumb-scroller.thumb-x;
+                                    hthumb-scroller.drag-thumb-x = hthumb-scroller.thumb-x;
+                                    hthumb-scroller.is-dragging-thumb = true;
+                                } else {
+                                    root.scrollbar-jump(
+                                        Math.clamp(
+                                            (self.mouse-x - hthumb-scroller.thumb-w * 0.5) / Math.max(1px, hthumb-scroller.max-travel),
+                                            0.0,
+                                            1.0,
+                                        )
+                                    );
+                                }
+                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                hthumb-scroller.is-dragging-thumb = false;
+                            }
+                        }
+
+                        moved => {
+                            if hthumb-scroller.is-dragging-thumb {
+                                hthumb-scroller.drag-thumb-x = Math.clamp(
+                                    self.mouse-x - hthumb-scroller.drag-offset,
+                                    0px,
+                                    hthumb-scroller.max-travel,
+                                );
+                                root.scrollbar-jump(
+                                    Math.clamp(
+                                        hthumb-scroller.drag-thumb-x / Math.max(1px, hthumb-scroller.max-travel),
+                                        0.0,
+                                        1.0,
+                                    )
+                                );
+                            }
+                        }
+
                         scroll-event(event) => {
                             root.smooth-scroll(
                                 (event.delta-x != 0px ? event.delta-x / 1px : event.delta-y / 1px) * 2.5,
@@ -1588,8 +1657,8 @@ export component ViewerView inherits VerticalLayout {
                         spacing: 3px;
                         alignment: center;
 
-                        // PDF & PPTX selection & markup tools (Pencil & Text temporarily removed until upstream API audit)
-                        if root.doc-kind-id == 0 || root.doc-kind-id == 2: HorizontalLayout {
+                        // PDF, Word & PPTX selection & markup tools (full layout parity)
+                        if root.doc-kind-id != 3: HorizontalLayout {
                             height: parent.height;
                             spacing: 2px;
                             alignment: center;
@@ -1637,7 +1706,8 @@ export component ViewerView inherits VerticalLayout {
                                     icon-tint: root.highlight-color-idx == 0 ? #C9AD2E
                                         : (root.highlight-color-idx == 1 ? #38B068
                                         : (root.highlight-color-idx == 2 ? #4B8FE2
-                                        : (root.highlight-color-idx == 3 ? #D46C9E : #DE8F45)));
+                                        : (root.highlight-color-idx == 3 ? #D46C9E
+                                        : (root.highlight-color-idx == 4 ? #DE8F45 : #8B5CF6))));
                                     clicked => {
                                         root.open-menu = 0;
                                         root.markup-selected-text("highlight");
@@ -1646,7 +1716,7 @@ export component ViewerView inherits VerticalLayout {
                             }
                             VerticalLayout {
                                 alignment: center;
-                                Rectangle {
+                                hl-swatch-btn := Rectangle {
                                     width: 22px;
                                     height: 26px;
                                     border-radius: 6px;
@@ -1660,13 +1730,16 @@ export component ViewerView inherits VerticalLayout {
                                         background: root.highlight-color-idx == 0 ? #FFF066
                                             : (root.highlight-color-idx == 1 ? #86EFAC
                                             : (root.highlight-color-idx == 2 ? #93C5FD
-                                            : (root.highlight-color-idx == 3 ? #F9A8D4 : #FDBA74)));
+                                            : (root.highlight-color-idx == 3 ? #F9A8D4
+                                            : (root.highlight-color-idx == 4 ? #FED7AA : #DDD6FE))));
                                         border-width: 1px;
                                         border-color: #00000028;
                                     }
                                     hlsw-t := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => {
+                                            root.hl-anchor-x = hl-swatch-btn.absolute-position.x - root.absolute-position.x + hl-swatch-btn.width / 2;
+                                            root.hl-anchor-set = true;
                                             root.open-menu = root.open-menu == 1 ? 0 : 1;
                                             root.search-open = false;
                                             root.props-open = false;
@@ -1815,10 +1888,14 @@ export component ViewerView inherits VerticalLayout {
             }
 
             // ---- POPOVER 1: Soft Pastel Highlight Swatches (opens above bottom pill in fullscreen) ----
-            if root.open-menu == 1 && (root.doc-kind-id == 0 || root.doc-kind-id == 2): Rectangle {
-                x: Math.max(12px, (parent.width - self.width) / 2 - 110px);
+            if root.open-menu == 1 && root.doc-kind-id != 3: Rectangle {
+                x: Math.clamp(
+                    root.hl-anchor-set ? (root.hl-anchor-x - self.width / 2) : ((parent.width - self.width) / 2 - 110px),
+                    12px,
+                    Math.max(12px, parent.width - self.width - 12px),
+                );
                 y: root.is-fullscreen ? (parent.height - 102px) : 58px;
-                width: 174px;
+                width: 204px;
                 height: 38px;
                 border-radius: 19px;
                 background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
@@ -1842,13 +1919,20 @@ export component ViewerView inherits VerticalLayout {
                     VerticalLayout { alignment: center; SwatchDot { swatch-color: #86EFAC; selected: root.highlight-color-idx == 1; clicked => { root.highlight-color-idx = 1; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
                     VerticalLayout { alignment: center; SwatchDot { swatch-color: #93C5FD; selected: root.highlight-color-idx == 2; clicked => { root.highlight-color-idx = 2; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
                     VerticalLayout { alignment: center; SwatchDot { swatch-color: #F9A8D4; selected: root.highlight-color-idx == 3; clicked => { root.highlight-color-idx = 3; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
-                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FDBA74; selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #FED7AA; selected: root.highlight-color-idx == 4; clicked => { root.highlight-color-idx = 4; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
+                    VerticalLayout { alignment: center; SwatchDot { swatch-color: #DDD6FE; selected: root.highlight-color-idx == 5; clicked => { root.highlight-color-idx = 5; root.open-menu = 0; if root.has-text-selection { root.markup-selected-text("highlight"); } } } }
                 }
             }
 
             // ---- DROPDOWN 2: Pages Menu (strictly content-fitted height!) ----
-            if root.open-menu == 2 && (root.doc-kind-id == 0 || root.doc-kind-id == 2): Rectangle {
-                x: Math.max(12px, parent.width - self.width - (root.doc-kind-id == 2 ? 290px : 210px));
+            if root.open-menu == 2 && root.doc-kind-id != 3: Rectangle {
+                x: Math.clamp(
+                    root.pages-anchor-set
+                        ? (root.pages-anchor-x - self.width / 2)
+                        : (parent.width - self.width - (root.doc-kind-id == 2 ? 290px : (root.doc-kind-id == 1 ? 306px : 210px))),
+                    12px,
+                    Math.max(12px, parent.width - self.width - 12px),
+                );
                 y: 6px;
                 width: 196px;
                 height: pages-menu-col.preferred-height;
@@ -1871,6 +1955,7 @@ export component ViewerView inherits VerticalLayout {
                     spacing: 2px;
                     DropdownRow { icon: Icons.rotate-ccw; label: "Rotate 90° Left"; clicked => { root.open-menu = 0; root.rotate-ccw(); } }
                     DropdownRow { icon: Icons.rotate-cw; label: "Rotate 90° Right"; clicked => { root.open-menu = 0; root.rotate-cw(); } }
+                    if root.doc-kind-id == 1: DropdownRow { icon: Icons.view-horizontal; label: "Toggle Orientation"; badge: "P/L"; clicked => { root.open-menu = 0; root.toggle-orientation(); } }
                     DropdownRow { icon: Icons.copy; label: root.doc-kind-id == 2 ? "Duplicate Slide" : "Duplicate Page"; clicked => { root.open-menu = 0; root.duplicate-page(); } }
                     DropdownRow { icon: Icons.plus; label: root.doc-kind-id == 2 ? "Add Blank Slide" : "Add Blank Page"; clicked => { root.open-menu = 0; root.insert-blank-page(); } }
                     Rectangle { height: 1px; background: Theme.line; }
@@ -1993,7 +2078,7 @@ export component ViewerView inherits VerticalLayout {
                     }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-left; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.prev-search-hit(); } } }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-right; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.next-search-hit(); } } }
-                    if root.doc-kind-id == 0 || root.doc-kind-id == 2: VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; disabled: root.search-hits.length == 0; icon-tint: root.search-hits.length > 0 ? Candy.tangerine : Theme.ink-faint; clicked => { root.highlight-active-hit(); } } }
+                    if root.doc-kind-id != 3: VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.highlighter; disabled: root.search-hits.length == 0; icon-tint: root.search-hits.length > 0 ? Candy.tangerine : Theme.ink-faint; clicked => { root.highlight-active-hit(); } } }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.search-open = false; } } }
                 }
             }
@@ -2132,7 +2217,7 @@ export component ViewerView inherits VerticalLayout {
                             CandyPill {
                                 pill-height: 27px;
                                 label: root.pdf-text-edit-index > 0 ? "Update" : "Add";
-                                tint: Candy.sky;
+                                tint: Theme.primary;
                                 clicked => { root.pdf-text-apply(); }
                             }
                         }
@@ -2238,110 +2323,1003 @@ export component ViewerView inherits VerticalLayout {
             }
         }
 
-        // ---- Excel / CSV Virtualized Spreadsheet Grid ----
+        // ---- Excel / CSV Viewport-Virtualized Spreadsheet Grid ----
         if root.doc-kind-id == 3: VerticalLayout {
             width: parent.width;
             height: parent.height;
             spacing: 0px;
 
+            // 1. Compact Formatting & Sheet Actions Bar
             Rectangle {
-                height: 44px;
+                height: 38px;
+                background: Theme.frost;
+                Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 4px;
+
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 28px; icon: Icons.undo; disabled: !root.can-undo; icon-tint: Theme.ink-soft; clicked => { root.open-menu = 0; root.undo(); } } }
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 28px; icon: Icons.redo; disabled: !root.can-redo; icon-tint: Theme.ink-soft; clicked => { root.open-menu = 0; root.redo(); } } }
+
+                    VerticalLayout { alignment: center; Rectangle { width: 1px; height: 18px; background: Theme.line; } }
+
+                    // Bold / Italic
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 28px; height: 26px; border-radius: 6px;
+                            background: root.sheet-active-bold ? Candy.sheet-green.with-alpha(0.22) : (b-ta.has-hover ? Theme.glass-hover : transparent);
+                            border-width: root.sheet-active-bold ? 1px : 0px;
+                            border-color: Candy.sheet-green.with-alpha(0.5);
+                            Text { text: "B"; font-family: Theme.font-sans; font-size: 13px; font-weight: 800; color: root.sheet-active-bold ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                            b-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-format("bold", ""); } }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 28px; height: 26px; border-radius: 6px;
+                            background: root.sheet-active-italic ? Candy.sheet-green.with-alpha(0.22) : (i-ta.has-hover ? Theme.glass-hover : transparent);
+                            border-width: root.sheet-active-italic ? 1px : 0px;
+                            border-color: Candy.sheet-green.with-alpha(0.5);
+                            Text { text: "I"; font-family: Theme.font-sans; font-italic: true; font-size: 14px; font-weight: 600; color: root.sheet-active-italic ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                            i-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-format("italic", ""); } }
+                        }
+                    }
+
+                    VerticalLayout { alignment: center; Rectangle { width: 1px; height: 18px; background: Theme.line; } }
+
+                    // Alignment
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.align-left; active: root.sheet-active-align == "l"; icon-tint: root.sheet-active-align == "l" ? Candy.sheet-green : Theme.ink-soft; clicked => { root.open-menu = 0; root.sheet-format("align", "left"); } } }
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.align-center; active: root.sheet-active-align == "c"; icon-tint: root.sheet-active-align == "c" ? Candy.sheet-green : Theme.ink-soft; clicked => { root.open-menu = 0; root.sheet-format("align", "center"); } } }
+                    VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.align-right; active: root.sheet-active-align == "r"; icon-tint: root.sheet-active-align == "r" ? Candy.sheet-green : Theme.ink-soft; clicked => { root.open-menu = 0; root.sheet-format("align", "right"); } } }
+
+                    VerticalLayout { alignment: center; Rectangle { width: 1px; height: 18px; background: Theme.line; } }
+
+                    // Fill Color & Text Color popover triggers
+                    VerticalLayout {
+                        alignment: center;
+                        fill-btn := Rectangle {
+                            width: 34px; height: 26px; border-radius: 6px;
+                            background: root.open-menu == 10 ? Theme.glass-hover : (fill-ta.has-hover ? Theme.glass-hover : transparent);
+                            Icon { x: 8px; y: 3px; data: Icons.fill-bucket; icon-size: 14px; tint: Theme.ink-soft; }
+                            Rectangle { x: 8px; y: 20px; width: 18px; height: 3px; border-radius: 1.5px; background: #FDE047; }
+                            fill-ta := TouchArea {
+                                width: 100%; height: 100%; mouse-cursor: pointer;
+                                clicked => {
+                                    root.fill-anchor-x = fill-btn.absolute-position.x - root.absolute-position.x + fill-btn.width / 2;
+                                    root.open-menu = root.open-menu == 10 ? 0 : 10;
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ink-btn := Rectangle {
+                            width: 30px; height: 26px; border-radius: 6px;
+                            background: root.open-menu == 11 ? Theme.glass-hover : (ink-ta.has-hover ? Theme.glass-hover : transparent);
+                            Text { x: 0px; y: 1px; width: parent.width; height: 18px; text: "A"; font-family: Theme.font-sans; font-size: 13px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                            Rectangle { x: 7px; y: 20px; width: 16px; height: 3px; border-radius: 1.5px; background: #BE4B6A; }
+                            ink-ta := TouchArea {
+                                width: 100%; height: 100%; mouse-cursor: pointer;
+                                clicked => {
+                                    root.ink-anchor-x = ink-btn.absolute-position.x - root.absolute-position.x + ink-btn.width / 2;
+                                    root.open-menu = root.open-menu == 11 ? 0 : 11;
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout { alignment: center; Rectangle { width: 1px; height: 18px; background: Theme.line; } }
+
+                    // Insert / Delete Row & Column
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: ins-r-row.preferred-width + 12px; height: 26px; border-radius: 6px;
+                            background: ins-r-ta.has-hover ? Theme.glass-hover : transparent;
+                            ins-r-row := HorizontalLayout {
+                                x: 6px; spacing: 3px;
+                                Text { text: "+Row"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                            }
+                            ins-r-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("insert_row"); } }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: del-r-row.preferred-width + 12px; height: 26px; border-radius: 6px;
+                            background: del-r-ta.has-hover ? Candy.tomato.with-alpha(0.12) : transparent;
+                            del-r-row := HorizontalLayout {
+                                x: 6px; spacing: 3px;
+                                Text { text: "−Row"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: del-r-ta.has-hover ? Candy.tomato : Theme.ink-soft; vertical-alignment: center; }
+                            }
+                            del-r-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("delete_row"); } }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: ins-c-row.preferred-width + 12px; height: 26px; border-radius: 6px;
+                            background: ins-c-ta.has-hover ? Theme.glass-hover : transparent;
+                            ins-c-row := HorizontalLayout {
+                                x: 6px; spacing: 3px;
+                                Text { text: "+Col"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                            }
+                            ins-c-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("insert_col"); } }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: del-c-row.preferred-width + 12px; height: 26px; border-radius: 6px;
+                            background: del-c-ta.has-hover ? Candy.tomato.with-alpha(0.12) : transparent;
+                            del-c-row := HorizontalLayout {
+                                x: 6px; spacing: 3px;
+                                Text { text: "−Col"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: del-c-ta.has-hover ? Candy.tomato : Theme.ink-soft; vertical-alignment: center; }
+                            }
+                            del-c-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("delete_col"); } }
+                        }
+                    }
+
+                    VerticalLayout { alignment: center; Rectangle { width: 1px; height: 18px; background: Theme.line; } }
+
+                    // Sort A->Z / Z->A
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: sa-row.preferred-width + 12px; height: 26px; border-radius: 6px;
+                            background: sa-ta.has-hover ? Theme.glass-hover : transparent;
+                            sa-row := HorizontalLayout {
+                                x: 6px; spacing: 4px;
+                                VerticalLayout { alignment: center; Icon { data: Icons.sort-asc; icon-size: 13px; tint: Theme.ink-soft; } }
+                                Text { text: "A→Z"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                            }
+                            sa-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("sort_asc"); } }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: sd-row.preferred-width + 12px; height: 26px; border-radius: 6px;
+                            background: sd-ta.has-hover ? Theme.glass-hover : transparent;
+                            sd-row := HorizontalLayout {
+                                x: 6px; spacing: 4px;
+                                VerticalLayout { alignment: center; Icon { data: Icons.sort-desc; icon-size: 13px; tint: Theme.ink-soft; } }
+                                Text { text: "Z→A"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                            }
+                            sd-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("sort_desc"); } }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                    // Find in Sheet (Ctrl+F)
+                    VerticalLayout {
+                        alignment: center;
+                        IconBtn {
+                            btn-size: 28px;
+                            icon: Icons.search;
+                            active: root.search-open;
+                            icon-tint: root.search-open ? Candy.sheet-green : Theme.ink-soft;
+                            clicked => {
+                                root.open-menu = 0;
+                                root.search-open = !root.search-open;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Formula Bar (`fx` synced live with active cell; no redundant Set button)
+            Rectangle {
+                height: 36px;
                 background: Theme.glass-strong;
                 Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
 
                 HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
+                    padding-left: 10px;
+                    padding-right: 10px;
                     spacing: 8px;
-
-                    Rectangle {
-                        width: 54px; height: 28px; y: 8px; border-radius: 6px;
-                        background: Candy.sheet-green.with-alpha(0.16);
-                        Text { text: root.selected-cell-ref; font-family: Theme.font-mono; font-size: 12px; font-weight: 700; color: Candy.sheet-green; horizontal-alignment: center; vertical-alignment: center; }
-                    }
-
-                    Text { text: "fx"; font-family: Theme.font-serif; font-italic: true; font-size: 15px; color: Theme.ink-soft; vertical-alignment: center; }
-
-                    Rectangle {
-                        horizontal-stretch: 1; height: 30px; y: 7px; border-radius: 8px;
-                        background: Theme.input-bg;
-                        border-width: formula-in.has-focus ? 1.5px : 1px;
-                        border-color: formula-in.has-focus ? Candy.sheet-green.with-alpha(0.7) : Theme.rim;
-                        TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { formula-in.focus(); } }
-                        formula-in := TextInput {
-                            x: 10px; width: parent.width - 20px; height: parent.height;
-                            text <=> root.formula-text; font-family: Theme.font-mono; font-size: 12.5px; color: Theme.ink;
-                            vertical-alignment: center; accepted => { root.commit-cell(root.formula-text); }
-                        }
-                    }
 
                     VerticalLayout {
                         alignment: center;
-                        CandyPill { pill-height: 28px; label: "Set"; tint: Candy.sheet-green; clicked => { root.commit-cell(root.formula-text); } }
+                        Rectangle {
+                            min-width: 62px; height: 24px; border-radius: 6px;
+                            background: Candy.sheet-green.with-alpha(0.14);
+                            Text {
+                                text: root.selected-cell-ref;
+                                font-family: Theme.font-mono; font-size: 11.5px; font-weight: 700;
+                                color: Candy.sheet-green; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Text { text: "fx"; font-family: Theme.font-sans; font-italic: true; font-size: 15px; color: Theme.ink-soft; vertical-alignment: center; }
+
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: 26px; border-radius: 7px;
+                            background: Theme.input-bg;
+                            border-width: formula-in.has-focus ? 1.5px : 1px;
+                            border-color: formula-in.has-focus ? Candy.sheet-green.with-alpha(0.75) : Theme.rim;
+                            clip: true;
+                            TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { formula-in.focus(); } }
+                            formula-scope := FocusScope {
+                                width: parent.width; height: parent.height;
+                                capture-key-pressed(ev) => {
+                                    if ev.text == Key.Return || ev.text == "\n" {
+                                        root.sheet-commit-edit(root.formula-text, 1, 0);
+                                        root.sheet-focus-main();
+                                        return accept;
+                                    }
+                                    if ev.text == Key.Tab {
+                                        root.sheet-commit-edit(root.formula-text, 0, ev.modifiers.shift ? -1 : 1);
+                                        root.sheet-focus-main();
+                                        return accept;
+                                    }
+                                    if ev.text == Key.Escape {
+                                        root.sheet-cancel-edit();
+                                        root.sheet-focus-main();
+                                        return accept;
+                                    }
+                                    reject
+                                }
+                                formula-in := TextInput {
+                                    x: 8px; width: parent.width - 16px; height: parent.height;
+                                    text <=> root.formula-text;
+                                    font-family: Theme.font-mono; font-size: 12px; color: Theme.ink;
+                                    vertical-alignment: center;
+                                    edited => { root.sheet-formula-edited(); }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            Rectangle {
+            // 3. Viewport-Virtualized Spreadsheet Canvas
+            grid-shell := Rectangle {
                 vertical-stretch: 1;
                 background: Theme.dark ? #111328 : #FFFFFF;
                 clip: true;
 
-                property <length> grid-total-w: 48px + root.grid-cols.length * 116px;
+                property <length> row-hdr-w: 54px;
+                property <length> col-hdr-h: 28px;
 
-                Flickable {
-                    width: parent.width;
-                    height: parent.height;
-                    content-width: Math.max(self.width, parent.grid-total-w);
-                    content-height: self.height;
+                // Corner Square (selects A1)
+                Rectangle {
+                    x: 0px; y: 0px;
+                    width: grid-shell.row-hdr-w;
+                    height: grid-shell.col-hdr-h;
+                    background: Theme.frost;
+                    border-width: 0.5px;
+                    border-color: Theme.line;
+                    TouchArea {
+                        width: 100%; height: 100%;
+                        clicked => {
+                            root.open-menu = 0;
+                            root.sheet-pointer-down(1, 1, false);
+                            root.sheet-pointer-up();
+                            root.sheet-focus-main();
+                        }
+                    }
+                }
 
-                    Rectangle {
-                        x: 0px; y: 0px;
-                        width: Math.max(parent.width, 48px + root.grid-cols.length * 116px);
+                // Sticky Column Headers + Draggable Resize Dividers + Double-Click Auto-Fit
+                Rectangle {
+                    x: grid-shell.row-hdr-w;
+                    y: 0px;
+                    width: Math.max(0px, parent.width - grid-shell.row-hdr-w);
+                    height: grid-shell.col-hdr-h;
+                    background: Theme.frost;
+                    clip: true;
+
+                    for col in root.grid-cols: Rectangle {
+                        x: col.x;
+                        y: 0px;
+                        width: col.width;
                         height: parent.height;
+                        background: col.is-selected ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
+                        Rectangle { x: parent.width - 1px; y: 0px; width: 1px; height: parent.height; background: Theme.line; }
+                        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.line; }
 
-                        HorizontalLayout {
-                            x: 0px; y: 0px; width: parent.width; height: 28px; spacing: 0px;
-                            Rectangle { width: 48px; background: Theme.frost; border-width: 0.5px; border-color: Theme.line; }
-                            for col in root.grid-cols: Rectangle {
-                                width: 116px;
-                                background: col.index == root.selected-col ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
-                                border-width: 0.5px; border-color: Theme.line;
-                                Text { text: col.label; font-family: Theme.font-sans; font-size: 11px; font-weight: 700; color: col.index == root.selected-col ? Candy.sheet-green : Theme.ink-soft; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            x: 0px; y: 0px;
+                            width: Math.max(0px, parent.width - 5px);
+                            height: parent.height;
+                            pointer-event(ev) => {
+                                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                    root.open-menu = 0;
+                                    root.sheet-col-header-click(col.index, ev.modifiers.shift);
+                                    root.sheet-focus-main();
+                                }
                             }
                         }
 
-                        ListView {
-                            x: 0px; y: 28px; width: parent.width; height: parent.height - 28px;
-                            for grow in root.grid-rows: HorizontalLayout {
-                                height: 28px; spacing: 0px;
-                                Rectangle {
-                                    width: 48px;
-                                    background: grow.row-index == root.selected-row ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
-                                    border-width: 0.5px; border-color: Theme.line;
-                                    Text { text: grow.label; font-family: Theme.font-mono; font-size: 11px; color: grow.row-index == root.selected-row ? Candy.sheet-green : Theme.ink-soft; horizontal-alignment: center; vertical-alignment: center; }
+                        Text {
+                            x: 4px; width: Math.max(0px, parent.width - 8px); height: parent.height;
+                            text: col.label;
+                            font-family: Theme.font-sans; font-size: 11px; font-weight: 700;
+                            color: col.is-selected ? Candy.sheet-green : Theme.ink-soft;
+                            horizontal-alignment: center; vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // Resize handle at right edge of column header
+                        Rectangle {
+                            x: parent.width - 5px;
+                            y: 0px;
+                            width: 10px;
+                            height: parent.height;
+                            background: transparent;
+
+                            Rectangle {
+                                x: 4px; y: 3px; width: 2px; height: parent.height - 6px;
+                                border-radius: 1px;
+                                background: (col-rz.has-hover || col-rz.pressed) ? Candy.sheet-green : transparent;
+                            }
+
+                            col-rz := TouchArea {
+                                width: 100%; height: 100%;
+                                mouse-cursor: MouseCursor.col-resize;
+                                pointer-event(ev) => {
+                                    if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                        root.sheet-col-resize-begin(col.index);
+                                    } else if ev.kind == PointerEventKind.move && self.pressed {
+                                        root.sheet-col-resize-drag(col.index, (self.mouse-x - self.pressed-x) / 1px);
+                                    } else if ev.kind == PointerEventKind.up {
+                                        root.sheet-col-resize-end(col.index);
+                                    }
                                 }
-                                for cell in grow.cells: Rectangle {
-                                    width: 116px;
-                                    background: (cell.row == root.selected-row && cell.col == root.selected-col) ? Candy.sheet-green.with-alpha(0.16) : transparent;
-                                    border-width: (cell.row == root.selected-row && cell.col == root.selected-col) ? 1.5px : 0.5px;
-                                    border-color: (cell.row == root.selected-row && cell.col == root.selected-col) ? Candy.sheet-green : Theme.line;
-                                    Text { x: 6px; width: parent.width - 12px; height: parent.height; text: cell.text; font-family: Theme.font-sans; font-size: 12px; font-weight: cell.bold ? 700 : 400; color: Theme.ink; vertical-alignment: center; overflow: elide; }
-                                    TouchArea { clicked => { root.select-cell(cell.row, cell.col); } }
+                                double-clicked => {
+                                    root.sheet-col-autofit(col.index);
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Sticky Row Headers
+                Rectangle {
+                    x: 0px;
+                    y: grid-shell.col-hdr-h;
+                    width: grid-shell.row-hdr-w;
+                    height: Math.max(0px, parent.height - grid-shell.col-hdr-h);
+                    background: Theme.frost;
+                    clip: true;
+
+                    for grow in root.grid-rows: Rectangle {
+                        x: 0px;
+                        y: grow.y;
+                        width: parent.width;
+                        height: grow.height;
+                        background: grow.is-selected ? Candy.sheet-green.with-alpha(0.18) : Theme.frost;
+                        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.line; }
+                        Rectangle { x: parent.width - 1px; y: 0px; width: 1px; height: parent.height; background: Theme.line; }
+                        Text {
+                            text: grow.label;
+                            font-family: Theme.font-mono; font-size: 10.5px;
+                            color: grow.is-selected ? Candy.sheet-green : Theme.ink-soft;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        TouchArea {
+                            width: 100%; height: 100%;
+                            pointer-event(ev) => {
+                                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                    root.open-menu = 0;
+                                    root.sheet-row-header-click(grow.index, ev.modifiers.shift);
+                                    root.sheet-focus-main();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Virtualized Cells Viewport
+                cells-vp := Rectangle {
+                    x: grid-shell.row-hdr-w;
+                    y: grid-shell.col-hdr-h;
+                    width: Math.max(0px, parent.width - grid-shell.row-hdr-w);
+                    height: Math.max(0px, parent.height - grid-shell.col-hdr-h);
+                    background: Theme.dark ? #111328 : #FFFFFF;
+                    clip: true;
+
+                    init => {
+                        root.sheet-viewport-resized(self.width / 1px, self.height / 1px);
+                    }
+                    changed width => {
+                        root.sheet-viewport-resized(self.width / 1px, self.height / 1px);
+                    }
+                    changed height => {
+                        root.sheet-viewport-resized(self.width / 1px, self.height / 1px);
+                    }
+
+                    // Layer 1: Subtle zebra striping & horizontal gridlines
+                    for grow in root.grid-rows: Rectangle {
+                        x: 0px;
+                        y: grow.y;
+                        width: parent.width;
+                        height: grow.height;
+                        background: Math.mod(grow.index, 2) == 1 ? (Theme.dark ? #FFFFFF06 : #17203305) : transparent;
+                        Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
+                    }
+
+                    // Layer 2: Vertical gridlines
+                    for col in root.grid-cols: Rectangle {
+                        x: col.x + col.width - 1px;
+                        y: 0px;
+                        width: 1px;
+                        height: parent.height;
+                        background: Theme.line;
+                    }
+
+                    // Layer 3: Visible populated / styled / search-matched cells
+                    for cell in root.grid-cells: Rectangle {
+                        property <float> bg-lum: cell.has-fill
+                            ? (0.2126 * cell.fill.red + 0.7152 * cell.fill.green + 0.0722 * cell.fill.blue) / 255.0
+                            : (Theme.dark ? 0.08 : 1.0);
+                        property <float> ink-lum: (0.2126 * cell.ink.red + 0.7152 * cell.ink.green + 0.0722 * cell.ink.blue) / 255.0;
+                        x: cell.x;
+                        y: cell.y;
+                        width: Math.max(0px, cell.width - 1px);
+                        height: Math.max(0px, cell.height - 1px);
+                        background: cell.is-active-match ? #D9822B33 :
+                                    cell.is-match ? #E2B64938 :
+                                    cell.has-fill ? cell.fill : transparent;
+                        border-width: cell.is-active-match ? 1.5px : 0px;
+                        border-color: #B8622A;
+                        clip: true;
+
+                        Text {
+                            x: 6px;
+                            y: 0px;
+                            width: Math.max(0px, parent.width - 12px);
+                            height: parent.height;
+                            text: cell.text;
+                            font-family: Theme.font-sans;
+                            font-size: 12px;
+                            font-weight: cell.bold ? 700 : 400;
+                            font-italic: cell.italic;
+                            color: cell.has-ink
+                                ? (parent.bg-lum > 0.5 && parent.ink-lum > 0.75 ? #1E293B
+                                   : (!cell.has-fill && Theme.dark && parent.ink-lum < 0.25 ? Theme.ink : cell.ink))
+                                : (cell.has-fill && parent.bg-lum > 0.5 ? #1E293B
+                                   : (cell.has-fill && parent.bg-lum <= 0.5 ? #EEF1FF : Theme.ink));
+                            horizontal-alignment: cell.align == 2 ? TextHorizontalAlignment.right :
+                                                  cell.align == 1 ? TextHorizontalAlignment.center :
+                                                  TextHorizontalAlignment.left;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    // Layer 4: Multi-cell range tint & crisp active cell outline
+                    if root.sheet-has-range: Rectangle {
+                        x: root.sheet-range-x;
+                        y: root.sheet-range-y;
+                        width: root.sheet-range-w;
+                        height: root.sheet-range-h;
+                        background: Candy.sheet-green.with-alpha(0.11);
+                        border-width: 1px;
+                        border-color: Candy.sheet-green.with-alpha(0.65);
+                    }
+
+                    Rectangle {
+                        x: root.sheet-sel-x;
+                        y: root.sheet-sel-y;
+                        width: root.sheet-sel-w;
+                        height: root.sheet-sel-h;
+                        background: root.sheet-has-range ? transparent : Candy.sheet-green.with-alpha(0.06);
+                        border-width: 2px;
+                        border-color: Candy.sheet-green;
+                    }
+
+                    // Layer 5: Unified fast TouchArea for selection, drag-range, double-click edit & trackpad scroll
+                    sheet-ta := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: MouseCursor.default;
+                        scroll-event(ev) => {
+                            if ev.modifiers.shift {
+                                root.sheet-scroll(-ev.delta-y / 1px, 0, true);
+                            } else {
+                                root.sheet-scroll(-ev.delta-x / 1px, -ev.delta-y / 1px, false);
+                            }
+                            return accept;
+                        }
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                root.open-menu = 0;
+                                root.sheet-pointer-down(self.mouse-x / 1px, self.mouse-y / 1px, ev.modifiers.shift);
+                                if !root.sheet-editing {
+                                    root.sheet-focus-main();
+                                }
+                            } else if ev.kind == PointerEventKind.move && self.pressed {
+                                root.sheet-pointer-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                            } else if ev.kind == PointerEventKind.up {
+                                root.sheet-pointer-up();
+                            }
+                        }
+                        double-clicked => {
+                            root.open-menu = 0;
+                            root.sheet-double-click(self.mouse-x / 1px, self.mouse-y / 1px);
+                        }
+                    }
+
+                    // Layer 6: Inline Floating Cell Editor (expands smoothly for long strings!)
+                    if root.sheet-editing: Rectangle {
+                        x: Math.max(0px, Math.min(root.sheet-sel-x, parent.width - self.width - 2px));
+                        y: Math.max(0px, Math.min(root.sheet-sel-y, parent.height - self.height - 2px));
+                        width: Math.max(root.sheet-sel-w, Math.min(parent.width - 4px, cell-edit-sizer.preferred-width + 26px));
+                        height: Math.max(28px, root.sheet-sel-h);
+                        background: Theme.dark ? #161B33 : #FFFFFF;
+                        border-width: 2px;
+                        border-color: Candy.sheet-green;
+                        border-radius: 2px;
+                        drop-shadow-blur: 10px;
+                        drop-shadow-color: #00000030;
+                        drop-shadow-offset-y: 2px;
+
+                        cell-edit-sizer := Text {
+                            visible: false;
+                            text: root.formula-text;
+                            font-family: Theme.font-sans;
+                            font-size: 12.5px;
+                        }
+
+                        FocusScope {
+                            width: parent.width;
+                            height: parent.height;
+                            capture-key-pressed(ev) => {
+                                if ev.text == Key.Return || ev.text == "\n" {
+                                    root.sheet-commit-edit(root.formula-text, 1, 0);
+                                    root.sheet-focus-main();
+                                    return accept;
+                                }
+                                if ev.text == Key.Tab {
+                                    root.sheet-commit-edit(root.formula-text, 0, ev.modifiers.shift ? -1 : 1);
+                                    root.sheet-focus-main();
+                                    return accept;
+                                }
+                                if ev.text == Key.Escape {
+                                    root.sheet-cancel-edit();
+                                    root.sheet-focus-main();
+                                    return accept;
+                                }
+                                reject
+                            }
+                            cell-edit-in := TextInput {
+                                x: 6px;
+                                y: 0px;
+                                width: Math.max(0px, parent.width - 12px);
+                                height: parent.height;
+                                text <=> root.formula-text;
+                                font-family: Theme.font-sans;
+                                font-size: 12.5px;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                init => {
+                                    self.focus();
+                                    self.set-selection-offsets(self.text.character-count, self.text.character-count);
+                                }
+                            }
+                        }
+                    }
+
+                    // Layer 7: Floating Find-in-Sheet Popover (`Ctrl+F`)
+                    if root.search-open: Rectangle {
+                        x: Math.max(12px, parent.width - self.width - 20px);
+                        y: 10px;
+                        width: Math.min(340px, parent.width - 28px);
+                        height: 40px;
+                        border-radius: 12px;
+                        background: Theme.dark ? #1B2133F5 : #FFFFFFFA;
+                        border-width: 1px;
+                        border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                        drop-shadow-blur: 18px;
+                        drop-shadow-color: #00000038;
+                        drop-shadow-offset-y: 5px;
+
+                        TouchArea { width: 100%; height: 100%; }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 4px;
+
+                            VerticalLayout { alignment: center; Icon { data: Icons.search; icon-size: 14px; tint: Theme.ink-faint; } }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                height: 100%;
+                                clip: true;
+                                TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { sheet-find-in.focus(); } }
+                                if root.search-query == "": Text {
+                                    x: 4px; width: parent.width - 8px; height: parent.height;
+                                    text: "Find in sheet...";
+                                    font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink-faint;
+                                    vertical-alignment: center; overflow: elide;
+                                }
+                                sheet-find-in := TextInput {
+                                    x: 4px; width: parent.width - 8px; height: parent.height;
+                                    text <=> root.search-query;
+                                    font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink;
+                                    vertical-alignment: center;
+                                    init => { self.focus(); }
+                                    edited => { if root.search-query == "" { root.run-search(""); } }
+                                    accepted => {
+                                        if root.sheet-find-count > 0 && root.search-query != "" {
+                                            root.next-search-hit();
+                                        } else {
+                                            root.run-search(root.search-query);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: root.sheet-find-count > 0 ? ((root.sheet-find-active + 1) + "/" + root.sheet-find-count) : (root.search-query != "" ? "0" : "");
+                                font-family: Theme.font-mono; font-size: 11px; color: Theme.ink-faint;
+                                vertical-alignment: center; min-width: 30px; horizontal-alignment: right;
+                            }
+                            VerticalLayout { alignment: center; IconBtn { btn-size: 24px; icon: Icons.chevron-left; disabled: root.sheet-find-count == 0; icon-tint: Theme.ink-soft; clicked => { root.prev-search-hit(); } } }
+                            VerticalLayout { alignment: center; IconBtn { btn-size: 24px; icon: Icons.chevron-right; disabled: root.sheet-find-count == 0; icon-tint: Theme.ink-soft; clicked => { root.next-search-hit(); } } }
+                            VerticalLayout { alignment: center; IconBtn { btn-size: 24px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.search-open = false; root.sheet-focus-main(); } } }
+                        }
+                    }
+
+                    // Layer 8: Signature Two-Layer Track + Green-Tinted Frosted Pill Vertical Scrollbar
+                    if root.sheet-content-h > cells-vp.height + 1px: sheet-vsb := Rectangle {
+                        x: parent.width - 28px;
+                        y: 10px;
+                        width: 28px;
+                        height: Math.max(44px, parent.height - (root.sheet-content-w > cells-vp.width + 1px ? 26px : 20px));
+                        background: transparent;
+
+                        property <length> max-scroll: Math.max(1px, root.sheet-content-h - parent.height);
+                        property <float> scroll-frac: Math.clamp(root.sheet-scroll-y / max-scroll, 0.0, 1.0);
+                        property <length> raw-thumb-height: self.height * (parent.height / Math.max(1px, root.sheet-content-h));
+                        property <length> thumb-h: Math.clamp(self.raw-thumb-height, 44px, 120px);
+                        property <length> max-travel: Math.max(0px, self.height - thumb-h);
+
+                        // Relative-grab drag state (breaks binding feedback loop while dragging)
+                        property <bool> is-dragging-thumb: false;
+                        property <length> drag-offset: 0px;
+                        property <length> drag-thumb-y: 0px;
+                        property <length> thumb-y: is-dragging-thumb ? drag-thumb-y : (max-travel * scroll-frac);
+                        property <bool> engaged: is-dragging-thumb || vsb-ta.has-hover || vsb-ta.pressed;
+
+                        // Layer 1: Stationary slim 4px soft-green rail
+                        sheet-vsb-rail := Rectangle {
+                            x: parent.width - 14px;
+                            y: 0px;
+                            width: 4px;
+                            height: parent.height;
+                            border-radius: 2px;
+                            background: Theme.dark ? #10B98124 : #10B9811A;
+                            border-width: 1px;
+                            border-color: Theme.dark ? #10B9812E : #10B98122;
+                        }
+
+                        // Layer 2: Thick floating frosted pill (44px–120px clamped) with soft-green tint
+                        Rectangle {
+                            width: sheet-vsb.engaged ? 16px : 14px;
+                            height: sheet-vsb.thumb-h;
+                            x: sheet-vsb-rail.x + (sheet-vsb-rail.width - self.width) / 2;
+                            y: sheet-vsb.thumb-y;
+                            border-radius: self.width / 2;
+                            background: Theme.dark
+                                ? (sheet-vsb.engaged ? #064E3BF2 : #064E3BE0)
+                                : (sheet-vsb.engaged ? #ECFDF5 : #ECFDF5F2);
+                            border-width: 1px;
+                            border-color: Theme.dark
+                                ? (sheet-vsb.engaged ? #10B981CC : #10B98188)
+                                : (sheet-vsb.engaged ? #10B981B8 : #10B98170);
+                            drop-shadow-blur: sheet-vsb.engaged ? 12px : 7px;
+                            drop-shadow-color: Theme.dark ? #00000044 : #10B98130;
+                            drop-shadow-offset-y: 2px;
+
+                            animate width { duration: 110ms; easing: ease-out; }
+                            animate x { duration: 110ms; easing: ease-out; }
+
+                            // 3 crisp horizontal grip lines centered vertically inside the pill
+                            VerticalLayout {
+                                x: 0px;
+                                y: (parent.height - 10.5px) / 2;
+                                width: parent.width;
+                                height: 10.5px;
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 3px;
+                                alignment: center;
+                                Rectangle { height: 1.5px; border-radius: 0.75px; background: sheet-vsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                                Rectangle { height: 1.5px; border-radius: 0.75px; background: sheet-vsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                                Rectangle { height: 1.5px; border-radius: 0.75px; background: sheet-vsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                            }
+                        }
+
+                        // Fixed 24px-wide track-space TouchArea: relative drag, track jump, wheel pass-through
+                        vsb-ta := TouchArea {
+                            x: parent.width - 24px;
+                            y: 0px;
+                            width: 24px;
+                            height: parent.height;
+                            mouse-cursor: sheet-vsb.is-dragging-thumb ? grabbing : pointer;
+
+                            pointer-event(ev) => {
+                                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                    if self.mouse-y >= sheet-vsb.thumb-y - 6px && self.mouse-y <= sheet-vsb.thumb-y + sheet-vsb.thumb-h + 6px {
+                                        sheet-vsb.drag-offset = self.mouse-y - sheet-vsb.thumb-y;
+                                        sheet-vsb.drag-thumb-y = sheet-vsb.thumb-y;
+                                        sheet-vsb.is-dragging-thumb = true;
+                                    } else {
+                                        let f = Math.clamp(
+                                            (self.mouse-y - sheet-vsb.thumb-h * 0.5) / Math.max(1px, sheet-vsb.max-travel),
+                                            0.0,
+                                            1.0,
+                                        );
+                                        root.sheet-scroll-to-frac(-1.0, f);
+                                    }
+                                } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                    sheet-vsb.is-dragging-thumb = false;
+                                }
+                            }
+
+                            moved => {
+                                if sheet-vsb.is-dragging-thumb {
+                                    sheet-vsb.drag-thumb-y = Math.clamp(
+                                        self.mouse-y - sheet-vsb.drag-offset,
+                                        0px,
+                                        sheet-vsb.max-travel,
+                                    );
+                                    let f = Math.clamp(
+                                        sheet-vsb.drag-thumb-y / Math.max(1px, sheet-vsb.max-travel),
+                                        0.0,
+                                        1.0,
+                                    );
+                                    root.sheet-scroll-to-frac(-1.0, f);
+                                }
+                            }
+
+                            scroll-event(ev) => {
+                                root.sheet-scroll(-ev.delta-x / 1px, -ev.delta-y / 1px, false);
+                                return accept;
+                            }
+                        }
+                    }
+
+                    // Layer 8b: Signature Two-Layer Track + Green-Tinted Frosted Pill Horizontal Scrollbar
+                    if root.sheet-content-w > cells-vp.width + 1px: sheet-hsb := Rectangle {
+                        x: 10px;
+                        y: parent.height - 28px;
+                        width: Math.max(44px, parent.width - (root.sheet-content-h > cells-vp.height + 1px ? 26px : 20px));
+                        height: 28px;
+                        background: transparent;
+
+                        property <length> max-scroll: Math.max(1px, root.sheet-content-w - parent.width);
+                        property <float> scroll-frac: Math.clamp(root.sheet-scroll-x / max-scroll, 0.0, 1.0);
+                        property <length> raw-thumb-width: self.width * (parent.width / Math.max(1px, root.sheet-content-w));
+                        property <length> thumb-w: Math.clamp(self.raw-thumb-width, 44px, 120px);
+                        property <length> max-travel: Math.max(0px, self.width - thumb-w);
+
+                        property <bool> is-dragging-thumb: false;
+                        property <length> drag-offset: 0px;
+                        property <length> drag-thumb-x: 0px;
+                        property <length> thumb-x: is-dragging-thumb ? drag-thumb-x : (max-travel * scroll-frac);
+                        property <bool> engaged: is-dragging-thumb || hsb-ta.has-hover || hsb-ta.pressed;
+
+                        // Layer 1: Stationary slim 4px soft-green rail
+                        sheet-hsb-rail := Rectangle {
+                            x: 0px;
+                            y: parent.height - 14px;
+                            width: parent.width;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Theme.dark ? #10B98124 : #10B9811A;
+                            border-width: 1px;
+                            border-color: Theme.dark ? #10B9812E : #10B98122;
+                        }
+
+                        // Layer 2: Thick floating frosted pill (44px–120px clamped) with soft-green tint
+                        Rectangle {
+                            width: sheet-hsb.thumb-w;
+                            height: sheet-hsb.engaged ? 16px : 14px;
+                            x: sheet-hsb.thumb-x;
+                            y: sheet-hsb-rail.y + (sheet-hsb-rail.height - self.height) / 2;
+                            border-radius: self.height / 2;
+                            background: Theme.dark
+                                ? (sheet-hsb.engaged ? #064E3BF2 : #064E3BE0)
+                                : (sheet-hsb.engaged ? #ECFDF5 : #ECFDF5F2);
+                            border-width: 1px;
+                            border-color: Theme.dark
+                                ? (sheet-hsb.engaged ? #10B981CC : #10B98188)
+                                : (sheet-hsb.engaged ? #10B981B8 : #10B98170);
+                            drop-shadow-blur: sheet-hsb.engaged ? 12px : 7px;
+                            drop-shadow-color: Theme.dark ? #00000044 : #10B98130;
+                            drop-shadow-offset-y: 2px;
+
+                            animate height { duration: 110ms; easing: ease-out; }
+                            animate y { duration: 110ms; easing: ease-out; }
+
+                            // 3 crisp vertical grip lines centered horizontally inside the pill
+                            HorizontalLayout {
+                                x: (parent.width - 10.5px) / 2;
+                                y: 0px;
+                                width: 10.5px;
+                                height: parent.height;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                spacing: 3px;
+                                alignment: center;
+                                Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                                Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                                Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                            }
+                        }
+
+                        hsb-ta := TouchArea {
+                            x: 0px;
+                            y: parent.height - 24px;
+                            width: parent.width;
+                            height: 24px;
+                            mouse-cursor: sheet-hsb.is-dragging-thumb ? grabbing : pointer;
+
+                            pointer-event(ev) => {
+                                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                    if self.mouse-x >= sheet-hsb.thumb-x - 6px && self.mouse-x <= sheet-hsb.thumb-x + sheet-hsb.thumb-w + 6px {
+                                        sheet-hsb.drag-offset = self.mouse-x - sheet-hsb.thumb-x;
+                                        sheet-hsb.drag-thumb-x = sheet-hsb.thumb-x;
+                                        sheet-hsb.is-dragging-thumb = true;
+                                    } else {
+                                        let f = Math.clamp(
+                                            (self.mouse-x - sheet-hsb.thumb-w * 0.5) / Math.max(1px, sheet-hsb.max-travel),
+                                            0.0,
+                                            1.0,
+                                        );
+                                        root.sheet-scroll-to-frac(f, -1.0);
+                                    }
+                                } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                    sheet-hsb.is-dragging-thumb = false;
+                                }
+                            }
+
+                            moved => {
+                                if sheet-hsb.is-dragging-thumb {
+                                    sheet-hsb.drag-thumb-x = Math.clamp(
+                                        self.mouse-x - sheet-hsb.drag-offset,
+                                        0px,
+                                        sheet-hsb.max-travel,
+                                    );
+                                    let f = Math.clamp(
+                                        sheet-hsb.drag-thumb-x / Math.max(1px, sheet-hsb.max-travel),
+                                        0.0,
+                                        1.0,
+                                    );
+                                    root.sheet-scroll-to-frac(f, -1.0);
+                                }
+                            }
+
+                            scroll-event(ev) => {
+                                root.sheet-scroll(-ev.delta-y / 1px, 0, true);
+                                return accept;
                             }
                         }
                     }
                 }
             }
 
+            // 4. Bottom Sheet-Tab Bar + Live Selection Stats (`Count`, `Sum`, `Average`)
             Rectangle {
                 height: 36px;
                 background: Theme.frost;
-                Rectangle { height: 1px; width: parent.width; background: Theme.line; }
+                Rectangle { y: 0px; height: 1px; width: parent.width; background: Theme.line; }
                 HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px; spacing: 6px; alignment: start;
-                    for st in root.sheet-tabs: DeskChip { label: st.name; selected: st.index == root.active-sheet; clicked => { root.select-sheet(st.index); } }
+                    padding-left: 10px; padding-right: 12px; spacing: 6px;
+                    for st in root.sheet-tabs: VerticalLayout {
+                        alignment: center;
+                        DeskChip { label: st.name; selected: st.index == root.active-sheet; clicked => { root.select-sheet(st.index); } }
+                    }
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+                    if root.sheet-stats-text != "": Text {
+                        text: root.sheet-stats-text;
+                        font-family: Theme.font-mono;
+                        font-size: 11px;
+                        color: Theme.ink-soft;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // ---- Click-outside scrim for Spreadsheet Fill / Text Color Popovers ----
+        if root.doc-kind-id == 3 && (root.open-menu == 10 || root.open-menu == 11): TouchArea {
+            width: parent.width;
+            height: parent.height;
+            clicked => { root.open-menu = 0; }
+        }
+
+        // Floating Fill Color Palette (open-menu == 10, pill shape matching Highlight swatches)
+        if root.doc-kind-id == 3 && root.open-menu == 10: Rectangle {
+            x: Math.clamp(
+                root.fill-anchor-x - self.width / 2,
+                12px,
+                Math.max(12px, parent.width - self.width - 12px),
+            );
+            y: 42px;
+            width: fill-pal.preferred-width;
+            height: 38px;
+            border-radius: 19px;
+            background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+            border-width: 1px;
+            border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+            drop-shadow-blur: 18px; drop-shadow-color: #00000038; drop-shadow-offset-y: 5px;
+            TouchArea { width: 100%; height: 100%; }
+            fill-pal := HorizontalLayout {
+                padding-left: 10px; padding-right: 10px; spacing: 8px; alignment: center;
+                for sw in [
+                    { hex: "none", c: #FFFFFF, clear: true },
+                    { hex: "#FEF08A", c: #FEF08A, clear: false },
+                    { hex: "#BBF7D0", c: #BBF7D0, clear: false },
+                    { hex: "#BFDBFE", c: #BFDBFE, clear: false },
+                    { hex: "#FBCFE8", c: #FBCFE8, clear: false },
+                    { hex: "#DDD6FE", c: #DDD6FE, clear: false },
+                    { hex: "#FED7AA", c: #FED7AA, clear: false },
+                    { hex: "#E2E8F0", c: #E2E8F0, clear: false },
+                ]: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 20px; height: 20px; border-radius: 10px;
+                        background: sw.c;
+                        border-width: 1px; border-color: #17203330;
+                        if sw.clear: Icon { x: 4px; y: 4px; data: Icons.x; icon-size: 12px; tint: #F87171; }
+                        TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-format("fill", sw.hex); } }
+                    }
+                }
+            }
+        }
+
+        // Floating Text Color Palette (open-menu == 11, pill shape matching Highlight swatches)
+        if root.doc-kind-id == 3 && root.open-menu == 11: Rectangle {
+            x: Math.clamp(
+                root.ink-anchor-x - self.width / 2,
+                12px,
+                Math.max(12px, parent.width - self.width - 12px),
+            );
+            y: 42px;
+            width: ink-pal.preferred-width;
+            height: 38px;
+            border-radius: 19px;
+            background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+            border-width: 1px;
+            border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+            drop-shadow-blur: 18px; drop-shadow-color: #00000038; drop-shadow-offset-y: 5px;
+            TouchArea { width: 100%; height: 100%; }
+            ink-pal := HorizontalLayout {
+                padding-left: 10px; padding-right: 10px; spacing: 8px; alignment: center;
+                for sw in [
+                    { hex: "auto", c: #FFFFFF, clear: true },
+                    { hex: "#1E293B", c: #1E293B, clear: false },
+                    { hex: "#BE4B6A", c: #BE4B6A, clear: false },
+                    { hex: "#3B6EC2", c: #3B6EC2, clear: false },
+                    { hex: "#2E7D5B", c: #2E7D5B, clear: false },
+                    { hex: "#6D54B5", c: #6D54B5, clear: false },
+                    { hex: "#B8622A", c: #B8622A, clear: false },
+                    { hex: "#64748B", c: #64748B, clear: false },
+                ]: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 20px; height: 20px; border-radius: 10px;
+                        background: sw.c;
+                        border-width: 1px; border-color: sw.clear ? #17203330 : #FFFFFF40;
+                        if sw.clear: Icon { x: 4px; y: 4px; data: Icons.x; icon-size: 12px; tint: #BE4B6A; }
+                        TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-format("ink", sw.hex); } }
+                    }
                 }
             }
         }

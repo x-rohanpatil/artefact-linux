@@ -90,6 +90,39 @@ pub fn open_document_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> 
     })
 }
 
+/// Open a native single-file picker for merging a Word / rich-text document into the open doc.
+pub fn open_single_word_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            let word_filter = FileFilter::new("Word & Text Documents")
+                .glob("*.docx")
+                .glob("*.doc")
+                .glob("*.odt")
+                .glob("*.rtf")
+                .glob("*.txt")
+                .glob("*.md");
+            let all_filter = FileFilter::new("All Files").glob("*");
+            OpenFileRequest::default()
+                .title("Select Document to Append")
+                .accept_label("Merge")
+                .multiple(false)
+                .filter(word_filter)
+                .filter(all_filter)
+        };
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+        let req = builder.send().await.ok()?;
+        let response = req.response().ok()?;
+        let uri = response.uris().first()?;
+        file_uri_to_path(uri)
+    })
+}
+
 /// Open a native single-file picker for appending a PDF / document during Merge.
 pub fn open_single_pdf_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
     futures_lite::future::block_on(async {

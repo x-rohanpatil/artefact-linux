@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub const APP_NAME: &str = "Artefact";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
@@ -93,7 +95,7 @@ impl PinnedWorkspace {
             id: Uuid::new_v4().to_string(),
             name,
             path,
-            accent_hex: palette[idx].into(),
+            accent_hex: palette.get(idx).copied().unwrap_or("#0A84FF").into(),
         }
     }
 }
@@ -230,7 +232,7 @@ impl Note {
             }
         }
         if !done.is_empty() {
-            done.extend(self.archived.drain(..));
+            done.append(&mut self.archived);
             self.archived = done;
             self.touch();
         }

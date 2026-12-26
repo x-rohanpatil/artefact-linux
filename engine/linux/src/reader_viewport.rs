@@ -302,6 +302,21 @@ impl PageCache {
         self.in_flight.clear();
     }
 
+    pub fn clear_page(&mut self, doc_id: u64, page: u32) {
+        let mut removed = 0usize;
+        self.entries.retain(|&(d, p, _), v| {
+            if d == doc_id && p == page {
+                removed += v.byte_size;
+                false
+            } else {
+                true
+            }
+        });
+        self.total_bytes = self.total_bytes.saturating_sub(removed);
+        self.stale_keys.retain(|&(d, p, _)| !(d == doc_id && p == page));
+        self.in_flight.retain(|&(d, p, _)| !(d == doc_id && p == page));
+    }
+
     pub fn clear_doc(&mut self, doc_id: u64) {
         let mut removed = 0usize;
         self.entries.retain(|&(d, _, _), v| {

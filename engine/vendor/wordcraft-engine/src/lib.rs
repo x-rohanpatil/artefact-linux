@@ -68,7 +68,7 @@ pub const MAX_EQUATION_TYPE_CHARS: usize = 10_000;
 pub const MAX_EQUATION_DELETE_UNITS: usize = 64;
 
 pub use wordcraft_doc as doc;
-pub use wordcraft_geom::Region;
+pub use wordcraft_geom::{Rect, Region};
 pub use wordcraft_layout as layout;
 pub use wordcraft_proof as proof;
 pub use wordcraft_render as render;

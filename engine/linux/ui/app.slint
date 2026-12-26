@@ -5,18 +5,18 @@ import "../../assets/fonts/Inter-Regular.ttf";
 import "../../assets/fonts/Inter-Medium.ttf";
 import "../../assets/fonts/Inter-SemiBold.ttf";
 import "../../assets/fonts/JetBrainsMono-Regular.ttf";
-import "../../assets/fonts/SourceSerif4-Semibold.ttf";
+import "../assets/fonts/outfit.ttf";
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { GlassPanel, CandyPill, IconBtn } from "components.slint";
 import { Sidebar, WorkspaceRow, OpenDocTabRow } from "sidebar.slint";
 import { DashboardView, ToolsView, RecentCardData, NoteCardData } from "dashboard.slint";
-import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow } from "viewer.slint";
+import { ViewerView, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowHeader, GridCellData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow } from "viewer.slint";
 import { NotesView, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow, WorkspacePalette } from "notes.slint";
 import { SettingsView } from "settings.slint";
 
-export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
+export { WorkspaceRow, OpenDocTabRow, RecentCardData, NoteCardData, OutlineRow, CommentRow, AddedTextRow, SearchHitRow, SheetTabRow, GridColHeader, GridRowHeader, GridCellData, PageSliceData, SlideThumbRow, HighlightRect, MarkupOverlayRect, PageManagerItem, FormFieldRow, NoteListItem, TaskListRow, TagRow, TagChipRow, SubTaskRow, TaskRow }
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> label;
@@ -58,7 +58,7 @@ component ShortcutRow inherits HorizontalLayout {
 }
 
 export component MainWindow inherits Window {
-    title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — Artefact") : "Artefact";
+    title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — " + Theme.app-name) : Theme.app-name;
     preferred-width: 1360px;
     preferred-height: 860px;
     min-width: 900px;
@@ -197,18 +197,58 @@ export component MainWindow inherits Window {
     in-out property <string> search-query: "";
     in-out property <string> new-comment-text: "";
     in-out property <string> quick-highlight-text: "";
-    in-out property <string> word-insert-text: "";
     in property <[SheetTabRow]> sheet-tabs;
     in property <int> active-sheet: 0;
     in property <string> active-sheet-name: "";
     in property <int> sheet-row-count: 0;
     in property <int> sheet-col-count: 0;
     in property <[GridColHeader]> grid-cols;
-    in property <[GridRowData]> grid-rows;
+    in property <[GridRowHeader]> grid-rows;
+    in property <[GridCellData]> grid-cells;
     in property <int> selected-row: 0;
     in property <int> selected-col: 0;
     in-out property <string> formula-text: "";
     in property <string> selected-cell-ref: "A1";
+    in-out property <bool> sheet-editing: false;
+    in property <length> sheet-sel-x: 0px;
+    in property <length> sheet-sel-y: 0px;
+    in property <length> sheet-sel-w: 116px;
+    in property <length> sheet-sel-h: 28px;
+    in property <length> sheet-range-x: 0px;
+    in property <length> sheet-range-y: 0px;
+    in property <length> sheet-range-w: 116px;
+    in property <length> sheet-range-h: 28px;
+    in property <bool> sheet-has-range: false;
+    in property <length> sheet-content-w: 1000px;
+    in property <length> sheet-content-h: 2800px;
+    in property <length> sheet-scroll-x: 0px;
+    in property <length> sheet-scroll-y: 0px;
+    in property <bool> sheet-active-bold: false;
+    in property <bool> sheet-active-italic: false;
+    in property <string> sheet-active-align: "l";
+    in property <string> sheet-stats-text: "";
+    in property <int> sheet-find-count: 0;
+    in property <int> sheet-find-active: -1;
+
+    in-out property <bool> modal-backdrop-ready: false;
+    in-out property <image> modal-backdrop-image;
+    in-out property <bool> modal-overlay-suppressed: false;
+    out property <bool> any-modal-open: root.shortcuts-modal-open
+        || root.page-manager-open
+        || root.split-modal-open
+        || root.signature-modal-open
+        || root.forms-modal-open
+        || root.password-modal-open
+        || (root.active-tab == 2 && (root.inspector-kind == 1 || root.inspector-kind == 2));
+    changed any-modal-open => {
+        if self.any-modal-open {
+            root.modal-backdrop-requested();
+        } else {
+            root.modal-backdrop-clear();
+        }
+    }
+    callback modal-backdrop-requested();
+    callback modal-backdrop-clear();
 
     // Notes & Lists 3-pane workspace
     in property <int> notes-view-mode: 0;
@@ -255,7 +295,6 @@ export component MainWindow inherits Window {
     // Settings
     in-out property <bool> reading-night-mode: false;
     in-out property <int> default-zoom-pct: 100;
-    in-out property <string> author-name: "";
 
     // Callbacks
     callback open-file-dialog();
@@ -275,7 +314,6 @@ export component MainWindow inherits Window {
     callback font-toggled(bool);
     callback night-toggled(bool);
     callback zoom-default-changed(int);
-    callback author-changed(string);
 
     callback filter-changed(int);
     callback desk-search-changed(string);
@@ -286,6 +324,8 @@ export component MainWindow inherits Window {
     callback new-sticky();
     callback new-checklist();
     callback open-note(string);
+    callback toggle-pin-note(string);
+    callback remove-note(string);
     callback note-save(string, string, int);
     callback note-toggle-pin();
     callback note-delete();
@@ -372,6 +412,7 @@ export component MainWindow inherits Window {
     callback viewer-thumb-hover-changed(bool);
     callback viewer-rotate-cw();
     callback viewer-rotate-ccw();
+    callback viewer-toggle-orientation();
     callback viewer-duplicate-page();
     callback viewer-insert-blank-page();
     callback viewer-open-page-manager();
@@ -416,11 +457,32 @@ export component MainWindow inherits Window {
     callback viewer-highlight-hit(int, float, float, float, float);
     callback viewer-add-comment(string);
     callback viewer-delete-comment(int, int);
-    callback viewer-word-insert(string);
-    callback viewer-word-bold();
     callback viewer-select-sheet(int);
-    callback viewer-select-cell(int, int);
-    callback viewer-commit-cell(string);
+    callback sheet-viewport-resized(float, float);
+    callback sheet-scroll(float, float, bool);
+    callback sheet-scroll-to-frac(float, float);
+    callback sheet-pointer-down(float, float, bool);
+    callback sheet-pointer-move(float, float);
+    callback sheet-pointer-up();
+    callback sheet-double-click(float, float);
+    callback sheet-col-header-click(int, bool);
+    callback sheet-row-header-click(int, bool);
+    callback sheet-col-resize-begin(int);
+    callback sheet-col-resize-drag(int, float);
+    callback sheet-col-resize-end(int);
+    callback sheet-col-autofit(int);
+    callback sheet-begin-edit(string, bool);
+    callback sheet-commit-edit(string, int, int);
+    callback sheet-cancel-edit();
+    callback sheet-formula-edited();
+    callback sheet-move-selection(int, int, bool);
+    callback sheet-clear-selection();
+    callback sheet-format(string, string);
+    callback sheet-structure(string);
+
+    public function focus-main() {
+        key-scope.focus();
+    }
 
     // Sync Theme global from Rust properties
     changed dark-mode => { Theme.dark = root.dark-mode; }
@@ -435,7 +497,11 @@ export component MainWindow inherits Window {
         Theme.toolbar-labels = root.toolbar-labels;
         Theme.system-font = root.system-font;
         Theme.reader-dark-canvas = root.reader-dark-canvas;
+        Theme.win-w = root.width;
+        Theme.win-h = root.height;
     }
+    changed width => { Theme.win-w = self.width; }
+    changed height => { Theme.win-h = self.height; }
 
     // Keyboard shortcuts scope
     key-scope := FocusScope {
@@ -486,8 +552,18 @@ export component MainWindow inherits Window {
             }
             if ev.modifiers.control {
                 if ev.text == "b" || ev.text == "B" {
-                    root.toggle-sidebar();
+                    if root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3 && !root.sheet-editing {
+                        root.sheet-format("bold", "");
+                    } else {
+                        root.toggle-sidebar();
+                    }
                     return accept;
+                }
+                if ev.text == "i" || ev.text == "I" {
+                    if root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3 && !root.sheet-editing {
+                        root.sheet-format("italic", "");
+                        return accept;
+                    }
                 }
                 if ev.text == "o" || ev.text == "O" {
                     root.open-file-dialog();
@@ -510,7 +586,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 if ev.text == "f" || ev.text == "F" {
-                    if root.doc-open && root.doc-kind-id != 3 {
+                    if root.doc-open {
                         root.active-tab = 1;
                         root.viewer-search-open = true;
                         root.viewer-text-editor-open = false;
@@ -554,7 +630,7 @@ export component MainWindow inherits Window {
                     return accept;
                 }
             }
-            if ev.text == "?" && !root.password-modal-open {
+            if ev.text == "?" && !root.password-modal-open && !(root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3) {
                 root.shortcuts-modal-open = !root.shortcuts-modal-open;
                 return accept;
             }
@@ -587,7 +663,8 @@ export component MainWindow inherits Window {
                     root.shortcuts-modal-open = false;
                     return accept;
                 }
-                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-text-editor-open || root.viewer-right-open || root.has-text-selection || root.reader-tool == 2) {
+                if root.active-tab == 1 && (root.viewer-open-menu != 0 || root.viewer-search-open || root.viewer-text-editor-open || root.viewer-right-open || root.has-text-selection || root.reader-tool == 2 || root.sheet-editing) {
+                    if root.sheet-editing { root.sheet-cancel-edit(); }
                     root.viewer-open-menu = 0;
                     root.viewer-search-open = false;
                     root.viewer-text-editor-open = false;
@@ -602,6 +679,61 @@ export component MainWindow inherits Window {
                 }
                 if root.is-fullscreen {
                     root.exit-fullscreen();
+                    return accept;
+                }
+            }
+            if root.active-tab == 1 && root.doc-open && root.doc-kind-id == 3 && !root.sheet-editing && !root.viewer-search-open && !root.shortcuts-modal-open && !root.password-modal-open {
+                if ev.text == Key.F2 {
+                    root.sheet-begin-edit("", false);
+                    return accept;
+                }
+                if ev.text == Key.Delete || ev.text == Key.Backspace {
+                    root.sheet-clear-selection();
+                    return accept;
+                }
+                if ev.text == Key.DownArrow {
+                    root.sheet-move-selection(1, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.UpArrow {
+                    root.sheet-move-selection(-1, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.RightArrow {
+                    root.sheet-move-selection(0, 1, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.LeftArrow {
+                    root.sheet-move-selection(0, -1, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.Tab {
+                    root.sheet-move-selection(0, ev.modifiers.shift ? -1 : 1, false);
+                    return accept;
+                }
+                if ev.text == Key.Return || ev.text == "\n" {
+                    root.sheet-move-selection(ev.modifiers.shift ? -1 : 1, 0, false);
+                    return accept;
+                }
+                if ev.text == Key.PageDown {
+                    root.sheet-move-selection(20, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.PageUp {
+                    root.sheet-move-selection(-20, 0, ev.modifiers.shift);
+                    return accept;
+                }
+                if ev.text == Key.Home {
+                    root.sheet-move-selection(ev.modifiers.control ? -1000000 : 0, -1000000, false);
+                    return accept;
+                }
+                if ev.text == Key.End {
+                    root.sheet-move-selection(0, 1000000, false);
+                    return accept;
+                }
+                // Printable single character -> type-to-edit (filtered in Rust)
+                if !ev.modifiers.control && !ev.modifiers.alt && !ev.modifiers.meta && ev.text != "" {
+                    root.sheet-begin-edit(ev.text, true);
                     return accept;
                 }
             }
@@ -646,36 +778,21 @@ export component MainWindow inherits Window {
             reject
         }
 
-        // Aurora wallpaper gradient
+        // Aurora wallpaper (bundled image in Glass mode; flat canvas in Clean mode)
         Rectangle {
             width: parent.width;
             height: parent.height;
-            background: @linear-gradient(155deg, Theme.wall-top 0%, Theme.wall-mid 48%, Theme.wall-bot 100%);
+            background: Theme.wall-top;
 
-            // Soft aurora blooms (disabled in Clean mode)
-            if !Theme.clean: Rectangle {
-                x: -120px;
-                y: -140px;
-                width: 620px;
-                height: 620px;
-                border-radius: 310px;
-                background: @radial-gradient(circle, Theme.bloom-a 0%, transparent 72%);
-            }
-            if !Theme.clean: Rectangle {
-                x: parent.width - 420px;
-                y: -80px;
-                width: 640px;
-                height: 640px;
-                border-radius: 320px;
-                background: @radial-gradient(circle, Theme.bloom-b 0%, transparent 72%);
-            }
-            if !Theme.clean: Rectangle {
-                x: parent.width * 0.35;
-                y: parent.height - 340px;
-                width: 580px;
-                height: 580px;
-                border-radius: 290px;
-                background: @radial-gradient(circle, Theme.bloom-c 0%, transparent 72%);
+            if !Theme.clean: Image {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                source: Theme.dark
+                    ? @image-url("../assets/wallpaper/aurora_dark.jpg")
+                    : @image-url("../assets/wallpaper/aurora_light.jpg");
+                image-fit: cover;
             }
 
             // Main app layout: Sidebar + Content View
@@ -721,6 +838,8 @@ export component MainWindow inherits Window {
                         toggle-pin-recent(p) => { root.toggle-pin-recent(p); }
                         remove-recent(p) => { root.remove-recent(p); }
                         open-note(id) => { root.open-note(id); }
+                        toggle-pin-note(id) => { root.toggle-pin-note(id); }
+                        remove-note(id) => { root.remove-note(id); }
                         pin-workspace => { root.pin-workspace-dialog(); }
                         open-tools => { root.active-tab = 3; }
                     }
@@ -787,7 +906,6 @@ export component MainWindow inherits Window {
                         search-hits: root.search-hits;
                         active-hit-idx: root.active-hit-idx;
                         search-query <=> root.search-query;
-                        word-insert-text <=> root.word-insert-text;
                         sheet-tabs: root.sheet-tabs;
                         active-sheet: root.active-sheet;
                         active-sheet-name: root.active-sheet-name;
@@ -795,10 +913,31 @@ export component MainWindow inherits Window {
                         sheet-col-count: root.sheet-col-count;
                         grid-cols: root.grid-cols;
                         grid-rows: root.grid-rows;
+                        grid-cells: root.grid-cells;
                         selected-row: root.selected-row;
                         selected-col: root.selected-col;
                         formula-text <=> root.formula-text;
                         selected-cell-ref: root.selected-cell-ref;
+                        sheet-editing <=> root.sheet-editing;
+                        sheet-sel-x: root.sheet-sel-x;
+                        sheet-sel-y: root.sheet-sel-y;
+                        sheet-sel-w: root.sheet-sel-w;
+                        sheet-sel-h: root.sheet-sel-h;
+                        sheet-range-x: root.sheet-range-x;
+                        sheet-range-y: root.sheet-range-y;
+                        sheet-range-w: root.sheet-range-w;
+                        sheet-range-h: root.sheet-range-h;
+                        sheet-has-range: root.sheet-has-range;
+                        sheet-content-w: root.sheet-content-w;
+                        sheet-content-h: root.sheet-content-h;
+                        sheet-scroll-x: root.sheet-scroll-x;
+                        sheet-scroll-y: root.sheet-scroll-y;
+                        sheet-active-bold: root.sheet-active-bold;
+                        sheet-active-italic: root.sheet-active-italic;
+                        sheet-active-align: root.sheet-active-align;
+                        sheet-stats-text: root.sheet-stats-text;
+                        sheet-find-count: root.sheet-find-count;
+                        sheet-find-active: root.sheet-find-active;
                         back-to-desk => { root.active-tab = 0; }
                         select-open-doc(idx) => { root.select-open-doc(idx); }
                         close-open-doc(idx) => { root.close-open-doc(idx); }
@@ -848,6 +987,7 @@ export component MainWindow inherits Window {
                         thumb-hover-changed(h) => { root.viewer-thumb-hover-changed(h); }
                         rotate-cw => { root.viewer-rotate-cw(); }
                         rotate-ccw => { root.viewer-rotate-ccw(); }
+                        toggle-orientation => { root.viewer-toggle-orientation(); }
                         duplicate-page => { root.viewer-duplicate-page(); }
                         insert-blank-page => { root.viewer-insert-blank-page(); }
                         open-page-manager => { root.viewer-open-page-manager(); }
@@ -862,11 +1002,29 @@ export component MainWindow inherits Window {
                         prev-search-hit => { root.viewer-prev-search-hit(); }
                         next-search-hit => { root.viewer-next-search-hit(); }
                         highlight-active-hit => { root.viewer-highlight-active-hit(); }
-                        word-insert(t) => { root.viewer-word-insert(t); }
-                        word-toggle-bold => { root.viewer-word-bold(); }
                         select-sheet(s) => { root.viewer-select-sheet(s); }
-                        select-cell(r, c) => { root.viewer-select-cell(r, c); }
-                        commit-cell(v) => { root.viewer-commit-cell(v); }
+                        sheet-viewport-resized(vw, vh) => { root.sheet-viewport-resized(vw, vh); }
+                        sheet-scroll(dx, dy, sh) => { root.sheet-scroll(dx, dy, sh); }
+                        sheet-scroll-to-frac(fx, fy) => { root.sheet-scroll-to-frac(fx, fy); }
+                        sheet-pointer-down(x, y, sh) => { root.sheet-pointer-down(x, y, sh); }
+                        sheet-pointer-move(x, y) => { root.sheet-pointer-move(x, y); }
+                        sheet-pointer-up => { root.sheet-pointer-up(); }
+                        sheet-double-click(x, y) => { root.sheet-double-click(x, y); }
+                        sheet-col-header-click(c, sh) => { root.sheet-col-header-click(c, sh); }
+                        sheet-row-header-click(r, sh) => { root.sheet-row-header-click(r, sh); }
+                        sheet-col-resize-begin(c) => { root.sheet-col-resize-begin(c); }
+                        sheet-col-resize-drag(c, dx) => { root.sheet-col-resize-drag(c, dx); }
+                        sheet-col-resize-end(c) => { root.sheet-col-resize-end(c); }
+                        sheet-col-autofit(c) => { root.sheet-col-autofit(c); }
+                        sheet-begin-edit(t, rep) => { root.sheet-begin-edit(t, rep); }
+                        sheet-commit-edit(t, dr, dc) => { root.sheet-commit-edit(t, dr, dc); }
+                        sheet-cancel-edit => { root.sheet-cancel-edit(); }
+                        sheet-formula-edited => { root.sheet-formula-edited(); }
+                        sheet-move-selection(dr, dc, sh) => { root.sheet-move-selection(dr, dc, sh); }
+                        sheet-clear-selection => { root.sheet-clear-selection(); }
+                        sheet-format(k, v) => { root.sheet-format(k, v); }
+                        sheet-structure(a) => { root.sheet-structure(a); }
+                        sheet-focus-main => { key-scope.focus(); }
                     }
 
                     if root.active-tab == 2: NotesView {
@@ -928,7 +1086,6 @@ export component MainWindow inherits Window {
                         system-font <=> root.system-font;
                         reading-night-mode <=> root.reading-night-mode;
                         default-zoom-pct <=> root.default-zoom-pct;
-                        author-name <=> root.author-name;
                         config-path: root.config-path;
                         data-path: root.data-path;
                         engine-version: root.engine-version;
@@ -939,17 +1096,37 @@ export component MainWindow inherits Window {
                         font-toggled(v) => { root.font-toggled(v); }
                         night-toggled(v) => { root.night-toggled(v); }
                         zoom-changed(z) => { root.zoom-default-changed(z); }
-                        author-changed(a) => { root.author-changed(a); }
                         open-shortcuts => { root.shortcuts-modal-open = true; }
                     }
                 }
             }
 
-            // Keyboard Shortcuts Reference Modal (`?` / `Ctrl+/`)
-            if root.shortcuts-modal-open: Rectangle {
+            // Shared blurred window snapshot backdrop (or lighter tinted dim fallback)
+            if root.any-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: Theme.overlay-scrim;
+                background: root.modal-backdrop-ready ? transparent : Theme.overlay-scrim;
+
+                if root.modal-backdrop-ready: Image {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.modal-backdrop-image;
+                    image-fit: fill;
+                }
+                if root.modal-backdrop-ready: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    background: Theme.dark ? #0E152640 : #F5F8FD38;
+                }
+            }
+
+            // Keyboard Shortcuts Reference Modal (`?` / `Ctrl+/`)
+            if root.shortcuts-modal-open && !root.modal-overlay-suppressed: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -958,6 +1135,7 @@ export component MainWindow inherits Window {
                 }
 
                 GlassPanel {
+                    level: 2;
                     width: 620px;
                     height: 490px;
                     x: (parent.width - self.width) / 2;
@@ -1063,6 +1241,42 @@ export component MainWindow inherits Window {
                                     ShortcutRow { label: "Undo / redo"; keys: "Ctrl+Z / Ctrl+Shift+Z"; }
                                     ShortcutRow { label: "New sticky note"; keys: "Ctrl+N"; }
                                 }
+
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "PRESENTATION (PPTX)";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.slide-orange;
+                                    }
+                                    ShortcutRow { label: "Start / exit slideshow"; keys: "F5 / Esc"; }
+                                    ShortcutRow { label: "Next / previous slide"; keys: "→ ← / Space / PgDn"; }
+                                    ShortcutRow { label: "Toggle blackout screen"; keys: "B / ."; }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    Text {
+                                        text: "SPREADSHEET (XLSX / CSV)";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.1px;
+                                        color: Candy.sheet-green;
+                                    }
+                                    ShortcutRow { label: "Move cell / extend range"; keys: "↑ ↓ ← → / Shift+Arrow"; }
+                                    ShortcutRow { label: "Next cell / next row"; keys: "Tab / Enter"; }
+                                    ShortcutRow { label: "Jump 20 rows / row edges"; keys: "PgUp / PgDn / Home / End"; }
+                                    ShortcutRow { label: "Edit cell / clear selection"; keys: "F2 / Del"; }
+                                    ShortcutRow { label: "Bold / italic cell"; keys: "Ctrl+B / Ctrl+I"; }
+                                }
                             }
                         }
                     }
@@ -1070,10 +1284,10 @@ export component MainWindow inherits Window {
             }
 
             // Multi-Page Delete / Page Manager Modal
-            if root.page-manager-open: Rectangle {
+            if root.page-manager-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -1087,7 +1301,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 24px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 36px;
@@ -1244,10 +1458,19 @@ export component MainWindow inherits Window {
                                         background: Theme.dark ? #FFFFFF14 : #FFFFFF;
                                         border-width: 1px;
                                         border-color: Theme.line;
+                                        VerticalLayout {
+                                            padding: 8px;
+                                            spacing: 5px;
+                                            alignment: center;
+                                            property <float> pulse: Theme.clean ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                                            Rectangle { width: 62%; height: 3.5px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.32); opacity: parent.pulse; }
+                                            Rectangle { width: 88%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
+                                            Rectangle { width: 72%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
+                                        }
                                         Text {
                                             text: pg.label;
                                             font-family: Theme.font-mono;
-                                            font-size: 13px;
+                                            font-size: 12px;
                                             font-weight: 600;
                                             color: Theme.ink-soft;
                                             horizontal-alignment: center;
@@ -1412,10 +1635,10 @@ export component MainWindow inherits Window {
             }
 
             // Split PDF Modal
-            if root.split-modal-open: Rectangle {
+            if root.split-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea { width: parent.width; height: parent.height; clicked => { root.split-modal-open = false; } }
 
@@ -1425,7 +1648,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 32px;
@@ -1505,7 +1728,7 @@ export component MainWindow inherits Window {
                                 pill-height: 32px;
                                 label: "Choose Folder & Split";
                                 icon: Icons.split;
-                                tint: Candy.grape;
+                                tint: Theme.primary;
                                 clicked => {
                                     root.split-modal-open = false;
                                     root.viewer-run-split(Math.max(1, root.split-every-pages.to-float()));
@@ -1517,10 +1740,10 @@ export component MainWindow inherits Window {
             }
 
             // Place Signature Modal (Draw / Type / Image)
-            if root.signature-modal-open: Rectangle {
+            if root.signature-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea { width: parent.width; height: parent.height; clicked => { root.signature-modal-open = false; } }
 
@@ -1530,7 +1753,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 32px;
@@ -1649,7 +1872,7 @@ export component MainWindow inherits Window {
                                 border-color: Theme.rim;
                                 Text {
                                     text: root.sig-typed-name != "" ? root.sig-typed-name : "Preview";
-                                    font-family: Theme.font-serif;
+                                    font-family: Theme.font-display;
                                     font-italic: true;
                                     font-size: 28px;
                                     color: root.sig-typed-name != "" ? #172033 : #17203344;
@@ -1677,7 +1900,7 @@ export component MainWindow inherits Window {
                                         pill-height: 32px;
                                         label: "Choose Image & Place";
                                         icon: Icons.folder-open;
-                                        tint: Candy.grape;
+                                        tint: Theme.primary;
                                         clicked => {
                                             root.signature-modal-open = false;
                                             root.sig-pick-image();
@@ -1744,10 +1967,10 @@ export component MainWindow inherits Window {
             }
 
             // Fill Form Fields Modal
-            if root.forms-modal-open: Rectangle {
+            if root.forms-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea { width: parent.width; height: parent.height; clicked => { root.forms-modal-open = false; } }
 
@@ -1757,7 +1980,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 32px;
@@ -1879,7 +2102,7 @@ export component MainWindow inherits Window {
                                 pill-height: 32px;
                                 label: "Apply Form Fields";
                                 icon: Icons.check;
-                                tint: Candy.mint;
+                                tint: Theme.primary;
                                 clicked => { root.form-apply-all(); }
                             }
                         }
@@ -1888,10 +2111,10 @@ export component MainWindow inherits Window {
             }
 
             // Expanded Centered Task Editor Popup
-            if root.active-tab == 2 && root.inspector-kind == 1: Rectangle {
+            if root.active-tab == 2 && root.inspector-kind == 1 && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -1909,7 +2132,7 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 24px;
-                    background: Theme.dark ? #1B2133 : #FFFFFF;
+                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
                     border-width: 1px;
                     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
                     drop-shadow-blur: 36px;
@@ -2071,6 +2294,139 @@ export component MainWindow inherits Window {
                                             wrap: word-wrap;
                                             single-line: false;
                                             edited => { root.active-note-dirty = true; }
+                                        }
+                                    }
+                                }
+
+                                // Checklist / Subtasks
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: "CHECKLIST";
+                                        font-family: Theme.font-sans;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.0px;
+                                        color: Theme.ink-faint;
+                                    }
+
+                                    for sub in root.active-subtasks: Rectangle {
+                                        height: 30px;
+                                        border-radius: 8px;
+                                        background: sub-row-ta.has-hover ? Theme.glass-hover : Theme.input-bg;
+                                        border-width: 1px;
+                                        border-color: Theme.dark ? #FFFFFF14 : #17203314;
+
+                                        sub-row-ta := TouchArea {
+                                            width: 100%;
+                                            height: 100%;
+                                            mouse-cursor: pointer;
+                                            clicked => { root.subtask-toggle(sub.id); }
+
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 6px;
+                                                spacing: 8px;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        width: 16px;
+                                                        height: 16px;
+                                                        border-radius: 5px;
+                                                        background: sub.done ? #2E7D5B : transparent;
+                                                        border-width: sub.done ? 0px : 1.5px;
+                                                        border-color: Theme.dark ? #FFFFFF44 : #17203344;
+                                                        if sub.done: Icon {
+                                                            data: Icons.check;
+                                                            icon-size: 11px;
+                                                            tint: #FFFFFF;
+                                                            x: 2.5px;
+                                                            y: 2.5px;
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: sub.text;
+                                                    font-family: Theme.font-sans;
+                                                    font-size: 12.5px;
+                                                    color: sub.done ? Theme.ink-faint : Theme.ink;
+                                                    vertical-alignment: center;
+                                                    horizontal-stretch: 1;
+                                                    overflow: elide;
+                                                }
+
+                                                if sub-row-ta.has-hover: VerticalLayout {
+                                                    alignment: center;
+                                                    IconBtn {
+                                                        btn-size: 20px;
+                                                        icon: Icons.x;
+                                                        danger: true;
+                                                        icon-tint: self.has-hover ? Candy.tomato : Theme.ink-soft;
+                                                        clicked => { root.subtask-delete(sub.id); }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 30px;
+                                            border-radius: 8px;
+                                            background: Theme.input-bg;
+                                            border-width: sub-in.has-focus ? 1.5px : 1px;
+                                            border-color: sub-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203314);
+                                            clip: true;
+
+                                            TouchArea {
+                                                width: 100%;
+                                                height: 100%;
+                                                mouse-cursor: MouseCursor.text;
+                                                clicked => { sub-in.focus(); }
+                                            }
+                                            if root.new-subtask-text == "": Text {
+                                                x: 10px;
+                                                height: parent.height;
+                                                text: "Add checklist item + Enter";
+                                                font-family: Theme.font-sans;
+                                                font-size: 12px;
+                                                color: Theme.ink-faint;
+                                                vertical-alignment: center;
+                                            }
+                                            sub-in := TextInput {
+                                                x: 10px;
+                                                width: parent.width - 20px;
+                                                height: parent.height;
+                                                text <=> root.new-subtask-text;
+                                                font-family: Theme.font-sans;
+                                                font-size: 12px;
+                                                color: Theme.ink;
+                                                vertical-alignment: center;
+                                                accepted => {
+                                                    if root.new-subtask-text != "" {
+                                                        root.subtask-add(root.new-subtask-text);
+                                                        root.new-subtask-text = "";
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            IconBtn {
+                                                btn-size: 30px;
+                                                icon: Icons.plus;
+                                                icon-tint: Theme.ink-soft;
+                                                clicked => {
+                                                    if root.new-subtask-text != "" {
+                                                        root.subtask-add(root.new-subtask-text);
+                                                        root.new-subtask-text = "";
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2392,9 +2748,27 @@ export component MainWindow inherits Window {
 
                         Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
 
-                        // Footer: Clean single Save button (Complete & Delete live on the card front)
+                        // Footer: Delete (matching Sticky editor) + Save
                         HorizontalLayout {
-                            alignment: end;
+                            spacing: 8px;
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconBtn {
+                                    btn-size: 32px;
+                                    icon: Icons.trash;
+                                    danger: true;
+                                    icon-tint: Candy.tomato;
+                                    clicked => {
+                                        root.popup-adding-list = false;
+                                        root.popup-adding-tag = false;
+                                        root.new-subtask-text = "";
+                                        root.task-delete();
+                                    }
+                                }
+                            }
 
                             VerticalLayout {
                                 alignment: center;
@@ -2402,10 +2776,11 @@ export component MainWindow inherits Window {
                                     pill-height: 32px;
                                     label: "Save";
                                     icon: Icons.save;
-                                    tint: root.active-note-dirty ? Candy.sky : Candy.mint;
+                                    tint: Theme.primary;
                                     clicked => {
                                         root.popup-adding-list = false;
                                         root.popup-adding-tag = false;
+                                        root.new-subtask-text = "";
                                         root.task-save(root.active-note-title, root.active-note-body, root.active-task-list-id, root.active-task-due);
                                     }
                                 }
@@ -2416,10 +2791,10 @@ export component MainWindow inherits Window {
             }
 
             // Expanded Centered Sticky Note Popup Editor (handles all notes uniformly)
-            if root.active-tab == 2 && root.inspector-kind == 2: Rectangle {
+            if root.active-tab == 2 && root.inspector-kind == 2 && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: #0B0E1899;
+                background: transparent;
 
                 TouchArea {
                     width: parent.width;
@@ -2617,7 +2992,7 @@ export component MainWindow inherits Window {
                                     pill-height: 32px;
                                     label: "Save";
                                     icon: Icons.save;
-                                    tint: root.active-note-dirty ? Candy.sky : Candy.mint;
+                                    tint: Theme.primary;
                                     clicked => {
                                         root.note-save(root.active-note-title, root.active-note-body, root.active-note-tone);
                                     }
@@ -2629,12 +3004,13 @@ export component MainWindow inherits Window {
             }
 
             // Password Prompt Modal (for encrypted PDF / Office docs)
-            if root.password-modal-open: Rectangle {
+            if root.password-modal-open && !root.modal-overlay-suppressed: Rectangle {
                 width: parent.width;
                 height: parent.height;
-                background: Theme.overlay-scrim;
+                background: transparent;
 
                 GlassPanel {
+                    level: 2;
                     width: 400px;
                     height: 220px;
                     x: (parent.width - self.width) / 2;

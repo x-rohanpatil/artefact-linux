@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::models::{AppSettings, LibraryData, Note, SubTask, TaskItem, TaskList};
+use crate::models::{AppSettings, LibraryData, Note, SubTask, TaskItem, TaskList, APP_NAME};
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -130,7 +130,7 @@ fn seed_welcome_library() -> LibraryData {
     t3.tags = vec!["Reading".into(), "Ideas".into()];
 
     let welcome = Note::new_text(
-        "Welcome to Artefact",
+        format!("Welcome to {APP_NAME}"),
         "Keep your reading notes, meeting outlines, and quick thoughts together in one local workspace.\n\nShortcuts to remember:\n- Ctrl+O to open a document\n- Ctrl+F to find inside any page\n- Ctrl+S to save your notes or edits\n- Ctrl+M to switch vertical and horizontal reading modes\n- F11 for fullscreen reading",
     );
     let s1 = Note::new_sticky(

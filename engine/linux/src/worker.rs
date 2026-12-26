@@ -1,15 +1,17 @@
 //! Background worker threads so heavy PDF/Office/thumbnail/portal work never blocks Slint's UI thread.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use artefact::{
-    CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, OutlineEntry, RenderedImage,
-    SearchHit, SheetAxes, SheetInfo,
+    CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, OutlineEntry,
+    RenderedImage, SearchHit, SheetInfo,
 };
+use deckcraft_model::Presentation;
 
 use crate::engine_bridge::EngineBridge;
 use crate::portal;
@@ -28,6 +30,7 @@ pub enum WorkerJob {
         request_id: u64,
         epoch: u64,
         kind: DocumentKind,
+        rotation_deg: i32,
     },
     RenderThumbnail {
         path: String,
@@ -36,11 +39,15 @@ pub enum WorkerJob {
     LoadSheet {
         doc_id: u64,
         sheet: u32,
+        row0: u32,
         rows: u32,
+        col0: u32,
         cols: u32,
     },
     Search {
         doc_id: u64,
+        kind: DocumentKind,
+        sheet: u32,
         page_count: u32,
         query: String,
         case_sensitive: bool,
@@ -65,6 +72,10 @@ pub enum WorkerJob {
         base_stem: String,
         current_folder: Option<PathBuf>,
     },
+    PickMergeWord {
+        doc_id: u64,
+        current_folder: Option<PathBuf>,
+    },
     PickSignatureImage {
         doc_id: u64,
         page_1based: u32,
@@ -76,6 +87,7 @@ pub enum WorkerJob {
     },
     PickExtractDestination {
         doc_id: u64,
+        is_word: bool,
         pages_1based: Vec<u32>,
         suggested_name: String,
         preferred_folder: Option<PathBuf>,
@@ -95,6 +107,11 @@ pub enum WorkerJob {
         page: u32,
         scale: f32,
         zoom_bucket: i32,
+        request_id: u64,
+        rotation_deg: i32,
+    },
+    BlurBackdrop {
+        image: RenderedImage,
         request_id: u64,
     },
     Shutdown,
@@ -140,13 +157,19 @@ pub enum WorkerEvent {
         doc_id: u64,
         sheet: u32,
         info: SheetInfo,
-        axes: SheetAxes,
+        col_widths_pt: Vec<f32>,
         cells: Vec<CellView>,
     },
     SearchFinished {
         doc_id: u64,
         query: String,
         hits: Vec<SearchHit>,
+    },
+    SheetSearchFinished {
+        doc_id: u64,
+        sheet: u32,
+        query: String,
+        hits: Vec<CellSpan>,
     },
     DocRefreshed {
         info: DocumentInfo,
@@ -170,6 +193,9 @@ pub enum WorkerEvent {
     MergeCompleted {
         out_path: String,
     },
+    WordMerged {
+        doc_id: u64,
+    },
     SplitCompleted {
         out_dir: String,
     },
@@ -177,11 +203,16 @@ pub enum WorkerEvent {
         out_path: String,
     },
     SignatureAdded,
+    ModalBackdropReady {
+        image: RenderedImage,
+        request_id: u64,
+    },
 }
 
 pub struct WorkerPool {
     tx: Sender<WorkerJob>,
     render_epoch: Arc<AtomicU64>,
+    deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>>,
 }
 
 impl WorkerPool {
@@ -193,12 +224,22 @@ impl WorkerPool {
         let on_event = Arc::new(on_event);
         let render_epoch = Arc::new(AtomicU64::new(0));
         let worker_epoch = render_epoch.clone();
-        thread::Builder::new()
+        let deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let worker_decks = deck_map.clone();
+        if let Err(e) = thread::Builder::new()
             .name("artefact-worker".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
                     match job {
                         WorkerJob::Shutdown => break,
+                        WorkerJob::BlurBackdrop { image, request_id } => {
+                            let blurred = blur_rgba_downsampled(&image, 4, 6);
+                            on_event(WorkerEvent::ModalBackdropReady {
+                                image: blurred,
+                                request_id,
+                            });
+                        }
                         WorkerJob::PickOpenDocument { current_folder } => {
                             let cb = on_event.clone();
                             thread::spawn(move || {
@@ -236,6 +277,27 @@ impl WorkerPool {
                                 let out_s = out.to_string_lossy().into_owned();
                                 match eng.combine_pdfs(&paths, &out_s) {
                                     Ok(_) => cb(WorkerEvent::MergeCompleted { out_path: out_s }),
+                                    Err(e) => cb(WorkerEvent::Error {
+                                        message: format!("Merge failed: {e}"),
+                                    }),
+                                }
+                            });
+                        }
+                        WorkerJob::PickMergeWord {
+                            doc_id,
+                            current_folder,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let Some(append_path) =
+                                    portal::open_single_word_dialog(current_folder)
+                                else {
+                                    return;
+                                };
+                                let path_s = append_path.to_string_lossy().into_owned();
+                                match eng.word_merge_file(doc_id, &path_s) {
+                                    Ok(_) => cb(WorkerEvent::WordMerged { doc_id }),
                                     Err(e) => cb(WorkerEvent::Error {
                                         message: format!("Merge failed: {e}"),
                                     }),
@@ -283,6 +345,7 @@ impl WorkerPool {
                         }
                         WorkerJob::PickExtractDestination {
                             doc_id,
+                            is_word,
                             pages_1based,
                             suggested_name,
                             preferred_folder,
@@ -290,16 +353,22 @@ impl WorkerPool {
                             let cb = on_event.clone();
                             let eng = engine.clone();
                             thread::spawn(move || {
+                                let ext = if is_word { "docx" } else { "pdf" };
                                 let Some(out) = portal::save_file_dialog(
                                     "Extract Selected Pages",
                                     &suggested_name,
                                     preferred_folder,
-                                    Some("pdf"),
+                                    Some(ext),
                                 ) else {
                                     return;
                                 };
                                 let out_s = out.to_string_lossy().into_owned();
-                                match eng.extract_pages(doc_id, &pages_1based, &out_s) {
+                                let res = if is_word {
+                                    eng.word_extract_pages(doc_id, &pages_1based, &out_s)
+                                } else {
+                                    eng.extract_pages(doc_id, &pages_1based, &out_s)
+                                };
+                                match res {
                                     Ok(_) => cb(WorkerEvent::ExtractCompleted { out_path: out_s }),
                                     Err(e) => cb(WorkerEvent::Error {
                                         message: format!("Extract failed: {e}"),
@@ -326,6 +395,7 @@ impl WorkerPool {
                         } => {
                             let cb = on_event.clone();
                             let eng = engine.clone();
+                            let decks = worker_decks.clone();
                             thread::spawn(move || {
                                 if let Some(path) = portal::save_file_dialog(
                                     &title,
@@ -335,8 +405,8 @@ impl WorkerPool {
                                 ) {
                                     let p = path.to_string_lossy().into_owned();
                                     match export_format {
-                                        Some(fmt) => run_export(&eng, doc_id, kind, &fmt, &p, &cb),
-                                        None => run_save(&eng, doc_id, kind, &p, true, &cb),
+                                        Some(fmt) => run_export(&eng, &decks, doc_id, kind, &fmt, &p, &cb),
+                                        None => run_save(&eng, &decks, doc_id, kind, &p, true, &cb),
                                     }
                                 }
                             });
@@ -382,13 +452,63 @@ impl WorkerPool {
                             request_id,
                             epoch,
                             kind,
+                            rotation_deg,
                         } => {
                             // Drop stale off-screen/superseded render requests immediately
                             if epoch < worker_epoch.load(Ordering::Relaxed) {
                                 continue;
                             }
+                            let deck_pres = if kind == DocumentKind::Slides {
+                                worker_decks.lock().ok().and_then(|m| m.get(&doc_id).cloned())
+                            } else {
+                                None
+                            };
+                            if let Some(pres) = deck_pres {
+                                match crate::deck_session::render_slide_rotated(&pres, page, scale, rotation_deg) {
+                                    Ok(image) => {
+                                        let slide_notes = pres
+                                            .slides
+                                            .get(page as usize)
+                                            .map(|s| s.notes.text().trim().to_string())
+                                            .unwrap_or_default();
+                                        let page_text = pres
+                                            .slides
+                                            .get(page as usize)
+                                            .map(|s| {
+                                                s.shapes
+                                                    .iter()
+                                                    .filter_map(|sh| sh.text.as_ref())
+                                                    .map(|tb| tb.text())
+                                                    .collect::<Vec<_>>()
+                                                    .join("\n")
+                                            })
+                                            .unwrap_or_default();
+                                        on_event(WorkerEvent::PageRendered {
+                                            doc_id,
+                                            page,
+                                            zoom_bucket,
+                                            request_id,
+                                            image,
+                                            page_text,
+                                            slide_notes,
+                                        });
+                                    }
+                                    Err(error) => on_event(WorkerEvent::PageRenderFailed {
+                                        doc_id,
+                                        page,
+                                        zoom_bucket,
+                                        error,
+                                    }),
+                                }
+                                continue;
+                            }
                             match engine.render_page(doc_id, page, scale) {
-                                Ok(image) => {
+                                Ok(raw_image) => {
+                                    let image = if rotation_deg != 0 {
+                                        crate::render_util::rotate_rendered_image(raw_image, rotation_deg)
+                                    } else {
+                                        raw_image
+                                    };
                                     let page_text =
                                         engine.page_text(doc_id, page).unwrap_or_default();
                                     let slide_notes = if kind == DocumentKind::Slides {
@@ -415,14 +535,43 @@ impl WorkerPool {
                             }
                         }
                         WorkerJob::RenderThumbnail { path, max_side } => {
-                            if let Ok(image) = engine.thumbnail(&path, max_side) {
+                            let lower = path.to_ascii_lowercase();
+                            let image = if lower.ends_with(".pptx")
+                                || lower.ends_with(".pptm")
+                                || lower.ends_with(".ppsx")
+                            {
+                                crate::deck_session::DeckSession::open(&path, None)
+                                    .and_then(|ds| {
+                                        let pres = ds.pres();
+                                        let (sw, sh) = (
+                                            pres.slide_size.width as f32,
+                                            pres.slide_size.height as f32,
+                                        );
+                                        let scale = (max_side as f32 / sw.max(sh).max(1.0))
+                                            .clamp(0.15, 2.0);
+                                        crate::deck_session::render_slide_rotated(&pres, 0, scale, 0)
+                                    })
+                                    .ok()
+                                    .or_else(|| engine.thumbnail(&path, max_side).ok())
+                            } else if lower.ends_with(".md")
+                                || lower.ends_with(".markdown")
+                                || lower.ends_with(".txt")
+                            {
+                                crate::render_util::render_text_thumbnail(&path, max_side)
+                                    .or_else(|| engine.thumbnail(&path, max_side).ok())
+                            } else {
+                                engine.thumbnail(&path, max_side).ok()
+                            };
+                            if let Some(image) = image {
                                 on_event(WorkerEvent::ThumbnailReady { path, image });
                             }
                         }
                         WorkerJob::LoadSheet {
                             doc_id,
                             sheet,
+                            row0,
                             rows,
+                            col0,
                             cols,
                         } => {
                             let Ok(all_sheets) = engine.sheets(doc_id) else {
@@ -431,46 +580,57 @@ impl WorkerPool {
                             let Some(info) = all_sheets.get(sheet as usize).cloned() else {
                                 continue;
                             };
-                            // Load full sheet rows (virtualized in Slint ListView) instead of truncating at 60/80 rows
-                            let r = if rows == 0 {
-                                info.rows.max(40).min(5000)
-                            } else {
-                                rows.max(info.rows.min(5000)).max(1)
-                            };
-                            let c = if cols == 0 {
-                                info.cols.max(12).min(52)
-                            } else {
-                                cols.max(info.cols.min(52)).max(1)
-                            };
-                            let axes = engine.sheet_axes(doc_id, sheet, r, c).unwrap_or(SheetAxes {
-                                col_widths: vec![72.0; c as usize],
-                                row_heights: vec![20.0; r as usize],
-                            });
+                            // Fetch column widths across used columns (fast, capped at 512 cols)
+                            // and ONLY the visible cell viewport slice so 10,000+ row files render instantly.
+                            let total_cols = info.cols.clamp(26, 512);
+                            let total_rows = info.rows.max(100);
+                            let vis_rows = rows.clamp(40, 80).min(total_rows);
+                            let vis_cols = cols.clamp(16, 48).min(total_cols);
+                            let safe_r0 = row0.min(total_rows.saturating_sub(vis_rows));
+                            let safe_c0 = col0.min(total_cols.saturating_sub(vis_cols));
+                            let col_widths_pt = engine
+                                .sheet_axes_range(doc_id, sheet, 0, 1, 0, total_cols)
+                                .map(|a| a.col_widths)
+                                .unwrap_or_else(|_| vec![48.0; total_cols as usize]);
                             let cells = engine
-                                .sheet_cells(doc_id, sheet, r, c)
+                                .sheet_cells_range(doc_id, sheet, safe_r0, vis_rows, safe_c0, vis_cols)
                                 .unwrap_or_default();
                             on_event(WorkerEvent::SheetLoaded {
                                 doc_id,
                                 sheet,
                                 info,
-                                axes,
+                                col_widths_pt,
                                 cells,
                             });
                         }
                         WorkerJob::Search {
                             doc_id,
+                            kind,
+                            sheet,
                             page_count,
                             query,
                             case_sensitive,
                         } => {
-                            let hits = engine
-                                .find_all(doc_id, page_count, &query, case_sensitive, false)
-                                .unwrap_or_default();
-                            on_event(WorkerEvent::SearchFinished {
-                                doc_id,
-                                query,
-                                hits,
-                            });
+                            if kind == DocumentKind::Sheets {
+                                let hits = engine
+                                    .sheet_find(doc_id, sheet, &query, case_sensitive, 500)
+                                    .unwrap_or_default();
+                                on_event(WorkerEvent::SheetSearchFinished {
+                                    doc_id,
+                                    sheet,
+                                    query,
+                                    hits,
+                                });
+                            } else {
+                                let hits = engine
+                                    .find_all(doc_id, page_count, &query, case_sensitive, false)
+                                    .unwrap_or_default();
+                                on_event(WorkerEvent::SearchFinished {
+                                    doc_id,
+                                    query,
+                                    hits,
+                                });
+                            }
                         }
                         WorkerJob::RunSave {
                             doc_id,
@@ -478,7 +638,7 @@ impl WorkerPool {
                             path,
                             save_as,
                         } => {
-                            run_save(&engine, doc_id, kind, &path, save_as, &on_event);
+                            run_save(&engine, &worker_decks, doc_id, kind, &path, save_as, &on_event);
                         }
                         WorkerJob::RunExport {
                             doc_id,
@@ -486,7 +646,7 @@ impl WorkerPool {
                             format,
                             out_path,
                         } => {
-                            run_export(&engine, doc_id, kind, &format, &out_path, &on_event);
+                            run_export(&engine, &worker_decks, doc_id, kind, &format, &out_path, &on_event);
                         }
                         WorkerJob::RefreshDocState {
                             doc_id,
@@ -494,6 +654,7 @@ impl WorkerPool {
                             scale,
                             zoom_bucket,
                             request_id,
+                            rotation_deg,
                         } => {
                             if let Ok(info) = engine.document(doc_id) {
                                 let outline = engine.outline(doc_id).unwrap_or_default();
@@ -505,7 +666,12 @@ impl WorkerPool {
                                     comments,
                                 });
                                 if kind != DocumentKind::Sheets {
-                                    if let Ok(image) = engine.render_page(doc_id, page, scale) {
+                                    if let Ok(raw_image) = engine.render_page(doc_id, page, scale) {
+                                        let image = if rotation_deg != 0 {
+                                            crate::render_util::rotate_rendered_image(raw_image, rotation_deg)
+                                        } else {
+                                            raw_image
+                                        };
                                         let page_text =
                                             engine.page_text(doc_id, page).unwrap_or_default();
                                         let slide_notes = if kind == DocumentKind::Slides {
@@ -529,13 +695,32 @@ impl WorkerPool {
                     }
                 }
             })
-            .expect("spawn artefact-worker");
+        {
+            log::error!("Failed to spawn artefact-worker thread: {e}");
+        }
 
-        Self { tx, render_epoch }
+        Self { tx, render_epoch, deck_map }
+    }
+
+    pub fn set_deck_pres(&self, doc_id: u64, pres: Option<Arc<Presentation>>) {
+        if let Ok(mut map) = self.deck_map.lock() {
+            match pres {
+                Some(p) => {
+                    map.insert(doc_id, p);
+                }
+                None => {
+                    map.remove(&doc_id);
+                }
+            }
+        }
     }
 
     pub fn bump_render_epoch(&self) -> u64 {
         self.render_epoch.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn current_render_epoch(&self) -> u64 {
+        self.render_epoch.load(Ordering::Relaxed)
     }
 
     pub fn send(&self, job: WorkerJob) {
@@ -558,6 +743,7 @@ fn format_fs_error(path: &str, err: &str) -> String {
 
 fn run_save(
     engine: &Arc<EngineBridge>,
+    decks: &Arc<Mutex<HashMap<u64, Arc<Presentation>>>>,
     doc_id: u64,
     kind: DocumentKind,
     path: &str,
@@ -569,7 +755,18 @@ fn run_save(
             .save_pdf(doc_id, if save_as { Some(path) } else { None })
             .map(|_| ()),
         DocumentKind::Word | DocumentKind::Sheets => engine.save_office(doc_id, path),
-        DocumentKind::Slides => engine.export_office(doc_id, "pptx", path),
+        DocumentKind::Slides => {
+            let deck_pres = decks.lock().ok().and_then(|m| m.get(&doc_id).cloned());
+            if let Some(pres) = deck_pres {
+                deckcraft_pptx::export(&pres)
+                    .map_err(|e| MobileError::Command(e.to_string()))
+                    .and_then(|bytes| {
+                        std::fs::write(path, bytes).map_err(|e| MobileError::Command(e.to_string()))
+                    })
+            } else {
+                engine.export_office(doc_id, "pptx", path)
+            }
+        }
     };
     match res {
         Ok(()) => on_event(WorkerEvent::Saved {
@@ -585,6 +782,7 @@ fn run_save(
 
 fn run_export(
     engine: &Arc<EngineBridge>,
+    decks: &Arc<Mutex<HashMap<u64, Arc<Presentation>>>>,
     doc_id: u64,
     kind: DocumentKind,
     format: &str,
@@ -614,6 +812,19 @@ fn run_export(
             "txt" => engine.export_pdf_text(doc_id, None).and_then(write_text_file),
             _ => engine.save_pdf(doc_id, Some(out_path)).map(|_| ()),
         },
+        DocumentKind::Slides if format == "pdf" => {
+            let deck_pres = decks.lock().ok().and_then(|m| m.get(&doc_id).cloned());
+            if let Some(pres) = deck_pres {
+                deckcraft_pdf::export(&pres, &deckcraft_pdf::PdfOptions::default())
+                    .map_err(|e| MobileError::Command(e.to_string()))
+                    .and_then(|bytes| {
+                        std::fs::write(out_path, bytes)
+                            .map_err(|e| MobileError::Command(e.to_string()))
+                    })
+            } else {
+                engine.export_office(doc_id, format, out_path)
+            }
+        }
         _ => engine.export_office(doc_id, format, out_path),
     };
     match res {
@@ -632,4 +843,95 @@ fn file_name(path: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string())
+}
+
+/// Downsamples `src` by `factor` and runs a 3-pass separable box blur (smooth Gaussian
+/// approximation) on the worker thread so modal backdrops stay fast and silky.
+pub(crate) fn blur_rgba_downsampled(src: &RenderedImage, factor: usize, radius: usize) -> RenderedImage {
+    let f = factor.max(1);
+    let sw = src.width as usize;
+    let sh = src.height as usize;
+    let dw = (sw / f).max(1);
+    let dh = (sh / f).max(1);
+    let expected = sw.checked_mul(sh).and_then(|px| px.checked_mul(4));
+    let out_len = dw.checked_mul(dh).and_then(|px| px.checked_mul(4));
+    let (Some(expected), Some(out_len)) = (expected, out_len) else {
+        return RenderedImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 0],
+        };
+    };
+    if sw == 0 || sh == 0 || src.rgba.len() < expected {
+        return RenderedImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 0],
+        };
+    }
+
+    let mut cur = vec![0u8; out_len];
+    for y in 0..dh {
+        let sy = (y * f).min(sh - 1);
+        for x in 0..dw {
+            let sx = (x * f).min(sw - 1);
+            let si = (sy * sw + sx) * 4;
+            let di = (y * dw + x) * 4;
+            cur[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
+        }
+    }
+
+    let mut tmp = vec![0u8; out_len];
+    let r = radius.max(1).min(dw.max(dh));
+    for _ in 0..3 {
+        // Horizontal pass
+        for y in 0..dh {
+            let row = y * dw;
+            for x in 0..dw {
+                let x0 = x.saturating_sub(r);
+                let x1 = (x + r).min(dw - 1);
+                let mut acc = [0u32; 4];
+                let count = (x1 - x0 + 1) as u32;
+                for xx in x0..=x1 {
+                    let i = (row + xx) * 4;
+                    acc[0] += u32::from(cur[i]);
+                    acc[1] += u32::from(cur[i + 1]);
+                    acc[2] += u32::from(cur[i + 2]);
+                    acc[3] += u32::from(cur[i + 3]);
+                }
+                let oi = (row + x) * 4;
+                tmp[oi] = (acc[0] / count) as u8;
+                tmp[oi + 1] = (acc[1] / count) as u8;
+                tmp[oi + 2] = (acc[2] / count) as u8;
+                tmp[oi + 3] = 255;
+            }
+        }
+        // Vertical pass
+        for x in 0..dw {
+            for y in 0..dh {
+                let y0 = y.saturating_sub(r);
+                let y1 = (y + r).min(dh - 1);
+                let mut acc = [0u32; 4];
+                let count = (y1 - y0 + 1) as u32;
+                for yy in y0..=y1 {
+                    let i = (yy * dw + x) * 4;
+                    acc[0] += u32::from(tmp[i]);
+                    acc[1] += u32::from(tmp[i + 1]);
+                    acc[2] += u32::from(tmp[i + 2]);
+                    acc[3] += u32::from(tmp[i + 3]);
+                }
+                let oi = (y * dw + x) * 4;
+                cur[oi] = (acc[0] / count) as u8;
+                cur[oi + 1] = (acc[1] / count) as u8;
+                cur[oi + 2] = (acc[2] / count) as u8;
+                cur[oi + 3] = 255;
+            }
+        }
+    }
+
+    RenderedImage {
+        width: dw as u32,
+        height: dh as u32,
+        rgba: cur,
+    }
 }

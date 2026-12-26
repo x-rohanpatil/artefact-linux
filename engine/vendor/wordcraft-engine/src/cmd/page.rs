@@ -21,9 +21,24 @@ pub fn specs() -> Vec<CommandSpec> {
                 Some("portrait") => false,
                 _ => !sect(s).landscape,
             };
-            with_sect(s, |x| x.set_landscape(land))
+            if p::str(v, "apply") == Some("document") {
+                for block in &mut s.doc.body {
+                    if matches!(&**block, Block::Para(p) if p.section.is_some()) {
+                        let p = std::sync::Arc::make_mut(block);
+                        if let Block::Para(para) = p
+                            && let Some(sec) = para.section.as_mut()
+                        {
+                            sec.set_landscape(land);
+                        }
+                    }
+                }
+                s.doc.last_section.set_landscape(land);
+                Ok(serde_json::to_value(sect(s)).unwrap_or(Value::Null))
+            } else {
+                with_sect(s, |x| x.set_landscape(land))
+            }
         })
-        .params(r#"{"value": "portrait|landscape"}"#),
+        .params(r#"{"value"?: "portrait|landscape", "apply"?: "section|document"}"#),
         CommandSpec::new("layout.size", "Size", "Layout › Page Setup", size).params(r#"{"name"?: "Letter|Legal|A4|…", "width"?: pt, "height"?: pt} (each side clamped to 7.2–1584 pt, 0.1–22 in; the section keeps its orientation)"#),
         CommandSpec::new("layout.columns", "Columns", "Layout › Page Setup", columns)
             .params(
@@ -94,7 +109,200 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(serde_json::to_value(sect(s)).unwrap_or(Value::Null))
         })
         .pure(),
+        CommandSpec::new("page.duplicate", "Duplicate Page", "Layout › Pages", page_duplicate)
+            .params(r#"{"page": n} (0-based page index)"#),
+        CommandSpec::new("page.delete", "Delete Pages", "Layout › Pages", page_delete)
+            .params(r#"{"pages": [n, ...]} (0-based page indices; keeps at least 1 page)"#),
+        CommandSpec::new("page.move", "Move Page", "Layout › Pages", page_move)
+            .params(r#"{"from": n, "to": n} (0-based page indices)"#),
+        CommandSpec::new("page.merge", "Merge Document", "Layout › Pages", page_merge)
+            .params(r#"{"path": string} (appends another .docx/.odt/.rtf after a page break)"#),
     ]
+}
+
+fn page_block_range(s: &mut Session, page_idx: usize) -> Result<(usize, usize, usize), CmdError> {
+    let layout = s.layout();
+    let total_pages = layout.pages.len();
+    let body_len = s.doc.body.len();
+    let page = layout
+        .pages
+        .get(page_idx)
+        .ok_or_else(|| CmdError::Params(format!("page {} is out of range ({total_pages} pages)", page_idx + 1)))?;
+    let start = page.first_block.min(body_len);
+    let end = layout
+        .pages
+        .get(page_idx + 1)
+        .map_or(body_len, |next| next.first_block.min(body_len));
+    let safe_end = end.max(start);
+    Ok((start, safe_end, total_pages))
+}
+
+fn page_break_block() -> std::sync::Arc<Block> {
+    std::sync::Arc::new(Block::Para(wordcraft_doc::Paragraph::with_text(
+        "\u{000C}",
+        wordcraft_doc::CharProps::default(),
+    )))
+}
+
+fn block_ends_with_page_break(block: &Block) -> bool {
+    match block {
+        Block::Para(p) => p.text.ends_with('\u{000C}') || p.section.is_some(),
+        Block::Table(_) => false,
+    }
+}
+
+fn block_starts_with_page_break(block: &Block) -> bool {
+    match block {
+        Block::Para(p) => p.text.starts_with('\u{000C}'),
+        Block::Table(_) => false,
+    }
+}
+
+fn page_duplicate(s: &mut Session, v: &Value) -> CmdResult {
+    let page_idx = p::u64(v, "page").ok_or_else(|| CmdError::Params("`page` is required".into()))? as usize;
+    let (start, end, _) = page_block_range(s, page_idx)?;
+    if start >= end {
+        return Err(CmdError::Failed("cannot duplicate a page with no separate blocks".into()));
+    }
+    let mut cloned: Vec<std::sync::Arc<Block>> = s.doc.body.get(start..end).unwrap_or(&[]).to_vec();
+    let need_leading_break = s
+        .doc
+        .body
+        .get(end.saturating_sub(1))
+        .is_some_and(|b| !block_ends_with_page_break(b))
+        && cloned.first().is_some_and(|b| !block_starts_with_page_break(b));
+    let insert_at = end.min(s.doc.body.len());
+    if need_leading_break {
+        cloned.insert(0, page_break_block());
+    }
+    let need_trailing_break = insert_at < s.doc.body.len()
+        && cloned.last().is_some_and(|b| !block_ends_with_page_break(b))
+        && s.doc.body.get(insert_at).is_some_and(|b| !block_starts_with_page_break(b));
+    if need_trailing_break {
+        cloned.push(page_break_block());
+    }
+    let added = cloned.len();
+    let _ = s.doc.body.splice(insert_at..insert_at, cloned);
+    s.sel = Selection::caret(s.doc.clamp(&Pos::body(insert_at, 0)));
+    let mut out = sel_result(s)?;
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("insertedBlocks".into(), json!(added));
+    }
+    Ok(out)
+}
+
+fn page_delete(s: &mut Session, v: &Value) -> CmdResult {
+    let arr = v
+        .get("pages")
+        .and_then(|x| x.as_array())
+        .ok_or_else(|| CmdError::Params("`pages` array is required".into()))?;
+    let total_pages = s.layout().pages.len();
+    let mut indices: Vec<usize> = arr.iter().filter_map(|x| x.as_u64().map(|n| n as usize)).collect();
+    indices.sort_unstable();
+    indices.dedup();
+    if indices.is_empty() {
+        return Err(CmdError::Params("no pages specified".into()));
+    }
+    if indices.len() >= total_pages {
+        return Err(CmdError::Failed("cannot delete every page of the document".into()));
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for idx in indices {
+        let (start, end, _) = page_block_range(s, idx)?;
+        if start < end {
+            ranges.push((start, end));
+        }
+    }
+    if ranges.is_empty() {
+        return Err(CmdError::Failed("selected pages share a flowing block and cannot be deleted independently".into()));
+    }
+    // Merge overlapping/adjacent ranges and remove from back to front so indices stay valid.
+    ranges.sort_unstable_by_key(|r| r.0);
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in ranges {
+        if let Some(last) = merged.last_mut()
+            && a <= last.1
+        {
+            last.1 = last.1.max(b);
+            continue;
+        }
+        merged.push((a, b));
+    }
+    for (a, b) in merged.into_iter().rev() {
+        let a = a.min(s.doc.body.len());
+        let b = b.min(s.doc.body.len());
+        if a < b {
+            let _ = s.doc.body.drain(a..b);
+        }
+    }
+    if s.doc.body.is_empty() {
+        s.doc.body.push(std::sync::Arc::new(Block::Para(wordcraft_doc::Paragraph::new())));
+    }
+    s.sel = Selection::caret(s.doc.clamp(&Pos::body(0, 0)));
+    sel_result(s)
+}
+
+fn page_move(s: &mut Session, v: &Value) -> CmdResult {
+    let from = p::u64(v, "from").ok_or_else(|| CmdError::Params("`from` is required".into()))? as usize;
+    let to = p::u64(v, "to").ok_or_else(|| CmdError::Params("`to` is required".into()))? as usize;
+    if from == to {
+        return sel_result(s);
+    }
+    let (from_start, from_end, total_pages) = page_block_range(s, from)?;
+    if to >= total_pages {
+        return Err(CmdError::Params(format!("destination page {} is out of range ({total_pages} pages)", to + 1)));
+    }
+    if from_start >= from_end {
+        return Err(CmdError::Failed("page shares a flowing block and cannot be moved independently".into()));
+    }
+    let (to_start, to_end, _) = page_block_range(s, to)?;
+    let slice: Vec<std::sync::Arc<Block>> = s.doc.body.drain(from_start..from_end).collect();
+    let moved_len = slice.len();
+    let insert_at = if from < to {
+        to_end.saturating_sub(moved_len).min(s.doc.body.len())
+    } else {
+        to_start.min(s.doc.body.len())
+    };
+    let mut to_insert = slice;
+    if insert_at > 0
+        && s.doc.body.get(insert_at - 1).is_some_and(|b| !block_ends_with_page_break(b))
+        && to_insert.first().is_some_and(|b| !block_starts_with_page_break(b))
+    {
+        to_insert.insert(0, page_break_block());
+    }
+    if insert_at < s.doc.body.len()
+        && to_insert.last().is_some_and(|b| !block_ends_with_page_break(b))
+        && s.doc.body.get(insert_at).is_some_and(|b| !block_starts_with_page_break(b))
+    {
+        to_insert.push(page_break_block());
+    }
+    let _ = s.doc.body.splice(insert_at..insert_at, to_insert);
+    s.sel = Selection::caret(s.doc.clamp(&Pos::body(insert_at, 0)));
+    sel_result(s)
+}
+
+fn page_merge(s: &mut Session, v: &Value) -> CmdResult {
+    let path_str = p::req_str(v, "path")?;
+    let path = std::path::Path::new(path_str);
+    let bytes = std::fs::read(path).map_err(|e| CmdError::Failed(format!("could not read {path_str}: {e}")))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.docx".into());
+    let (other, _) = crate::io::open_bytes_in(&name, &bytes, None, &s.system_region).map_err(CmdError::Failed)?;
+    let added = other.body.len();
+    if added == 0 {
+        return Ok(json!({ "addedBlocks": 0 }));
+    }
+    if s.doc.body.last().is_some_and(|b| !block_ends_with_page_break(b))
+        && other.body.first().is_some_and(|b| !block_starts_with_page_break(b))
+    {
+        s.doc.body.push(page_break_block());
+    }
+    let insert_at = s.doc.body.len();
+    for (k, v) in other.media {
+        s.doc.media.entry(k).or_insert(v);
+    }
+    s.doc.body.extend(other.body);
+    s.sel = Selection::caret(s.doc.clamp(&Pos::body(insert_at, 0)));
+    Ok(json!({ "addedBlocks": added }))
 }
 
 /// Line Numbers: on with a restart mode (`value`), or off (`none`). `start`, `countBy` and

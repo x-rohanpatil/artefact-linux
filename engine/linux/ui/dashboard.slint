@@ -2,7 +2,8 @@
 
 import { Theme, Candy } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { GlassPanel, DeskChip, KindBadge, SearchBox, IconBtn } from "components.slint";
+import { GlassPanel, DeskChip, KindBadge, SearchBox, IconBtn, PageHeader } from "components.slint";
+import { WorkspacePalette } from "notes.slint";
 
 export struct RecentCardData {
     path: string,
@@ -22,6 +23,8 @@ export struct NoteCardData {
     summary: string,
     date-label: string,
     is-list: bool,
+    is-sticky: bool,
+    tone: int,
     pinned: bool,
 }
 
@@ -58,7 +61,7 @@ component ToolBentoTile inherits Rectangle {
 
         Text {
             text: root.title;
-            font-family: Theme.clean ? Theme.font-sans : Theme.font-serif;
+            font-family: Theme.font-display;
             font-size: Theme.clean ? 18px : 24px;
             font-weight: Theme.clean ? 700 : 600;
             color: root.text-color;
@@ -85,153 +88,216 @@ component RecentDocCard inherits Rectangle {
     callback toggle-pin(string);
     callback remove(string);
 
-    height: 188px;
+    height: 258px;
     border-radius: Theme.radius-card;
     background: @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
     border-width: 1px;
-    border-color: touch.has-hover ? Candy.sky.with-alpha(0.55) : Theme.rim;
+    border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? Candy.sky.with-alpha(0.55) : Theme.rim;
     animate border-color { duration: 140ms; }
     clip: true;
 
-    HorizontalLayout {
-        padding: 14px;
-        spacing: 14px;
+    touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.open(doc.path); }
+    }
 
-        // Thumbnail preview on white paper
-        Rectangle {
-            width: 112px;
-            height: 160px;
-            border-radius: 12px;
-            background: #FFFFFF;
-            border-width: 1px;
-            border-color: #1720331A;
-            clip: true;
+    VerticalLayout {
+        spacing: 0px;
 
-            if doc.has-thumb: Image {
-                width: parent.width;
-                height: parent.height;
-                source: doc.thumb;
-                image-fit: cover;
-            }
+        // Airy softly-tinted preview well around a compact centered portrait thumbnail
+        VerticalLayout {
+            padding-top: 10px;
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 0px;
 
-            if !doc.has-thumb: VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
-                alignment: center;
-                Rectangle { width: 52px; height: 6px; border-radius: 3px; background: #17203326; }
-                Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
-                Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
-                Rectangle { width: 64px; height: 4px; border-radius: 2px; background: #17203314; }
-                Rectangle { width: 40px; height: 4px; border-radius: 2px; background: #17203314; }
-            }
+            Rectangle {
+                height: 175px;
+                border-radius: 12px;
+                background: Theme.dark ? #FFFFFF0F : #1720330A;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF14 : #17203310;
+                clip: true;
 
-            KindBadge {
-                kind: doc.kind;
-                x: parent.width - self.width - 6px;
-                y: parent.height - self.height - 6px;
+                // Centered portrait page thumbnail with subtle shadow
+                Rectangle {
+                    width: 115px;
+                    height: 142px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    background: #FFFFFF;
+                    border-width: 1px;
+                    border-color: #1720331A;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-color: Theme.dark ? #00000055 : #17203322;
+                    drop-shadow-offset-y: 4px;
+                    clip: true;
+
+                    if doc.has-thumb: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: doc.thumb;
+                        image-fit: contain;
+                    }
+
+                    if !doc.has-thumb: VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        alignment: center;
+                        property <float> pulse: Theme.clean ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                        Rectangle { width: 52px; height: 5px; border-radius: 2.5px; background: #17203326; opacity: parent.pulse; }
+                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
+                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
+                        Rectangle { width: 66px; height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
+                        Rectangle { width: 42px; height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
+                    }
+                }
+
+                // Compact pill badge anchored bottom-left of the preview well
+                Rectangle {
+                    x: 10px;
+                    y: parent.height - self.height - 10px;
+                    width: badge-row.preferred-width;
+                    height: badge-row.preferred-height;
+                    border-radius: Theme.radius-pill;
+                    background: (doc.kind == "PDF") ? Candy.tomato
+                        : (doc.kind == "DOCX" || doc.kind == "DOC" || doc.kind == "ODT" || doc.kind == "RTF") ? Candy.word-blue
+                        : (doc.kind == "XLSX" || doc.kind == "XLSB" || doc.kind == "XLS" || doc.kind == "ODS" || doc.kind == "CSV" || doc.kind == "TSV") ? Candy.sheet-green
+                        : (doc.kind == "PPTX" || doc.kind == "PPT") ? Candy.slide-orange
+                        : (doc.kind == "MD" || doc.kind == "TXT") ? Candy.grape
+                        : Candy.mint;
+
+                    badge-row := HorizontalLayout {
+                        padding-top: 3px;
+                        padding-bottom: 3px;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        alignment: center;
+
+                        Text {
+                            text: doc.kind;
+                            font-family: Theme.font-sans;
+                            font-size: 9.5px;
+                            font-weight: 700;
+                            letter-spacing: 0.4px;
+                            color: #FFFFFF;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
             }
         }
 
-        // Metadata
+        // Airy footer metadata section
         VerticalLayout {
-            horizontal-stretch: 1;
+            padding-top: 12px;
+            padding-right: 14px;
+            padding-bottom: 14px;
+            padding-left: 14px;
             spacing: 6px;
 
             HorizontalLayout {
                 spacing: 4px;
+
                 Text {
                     text: doc.name;
                     font-family: Theme.font-sans;
-                    font-size: 14.5px;
+                    font-size: 13.5px;
                     font-weight: 700;
                     color: Theme.paper-ink;
-                    wrap: word-wrap;
+                    overflow: elide;
+                    vertical-alignment: center;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                 }
-            }
 
-            Text {
-                text: doc.when-label + (doc.size-label != "" ? " · " + doc.size-label : "");
-                font-family: Theme.font-sans;
-                font-size: 12px;
-                color: Theme.ink-soft;
-            }
-
-            if doc.pages-label != "": Text {
-                text: doc.pages-label;
-                font-family: Theme.font-sans;
-                font-size: 12px;
-                color: Theme.paper-accent;
-                font-weight: 600;
-            }
-
-            Rectangle { vertical-stretch: 1; }
-
-            HorizontalLayout {
-                spacing: 4px;
-                alignment: end;
-
-                IconBtn {
-                    btn-size: 28px;
+                pin-btn := IconBtn {
+                    btn-size: 24px;
                     icon: Icons.pin;
                     active: doc.pinned;
                     icon-tint: doc.pinned ? Candy.sky : Theme.ink-soft;
                     clicked => { root.toggle-pin(doc.path); }
                 }
 
-                IconBtn {
-                    btn-size: 28px;
+                del-btn := IconBtn {
+                    btn-size: 24px;
                     icon: Icons.trash;
-                    icon-tint: Theme.ink-soft;
+                    danger: true;
+                    icon-tint: self.has-hover ? Candy.tomato : Theme.ink-soft;
                     clicked => { root.remove(doc.path); }
                 }
             }
-        }
-    }
 
-    touch := TouchArea {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: parent.height - 40px;
-        mouse-cursor: pointer;
-        clicked => { root.open(doc.path); }
+            Text {
+                text: doc.when-label
+                    + (doc.size-label != "" ? " · " + doc.size-label : "")
+                    + (doc.pages-label != "" ? " · " + doc.pages-label : "");
+                font-family: Theme.font-sans;
+                font-size: 11.5px;
+                color: Theme.ink-soft;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
     }
 }
 
 component NotePreviewCard inherits Rectangle {
     in property <NoteCardData> note;
     callback open(string);
+    callback toggle-pin(string);
+    callback remove(string);
 
-    height: 156px;
+    property <color> card-top: note.is-list ? Theme.sage-top : (note.is-sticky ? WorkspacePalette.tone-top(note.tone) : Theme.paper-top);
+    property <color> card-bot: note.is-list ? Theme.sage-bot : (note.is-sticky ? WorkspacePalette.tone-bot(note.tone) : Theme.paper-bot);
+    property <color> card-ink: note.is-list ? Theme.sage-ink : (note.is-sticky ? WorkspacePalette.tone-ink(note.tone) : Theme.paper-ink);
+    property <color> card-accent: note.is-list ? Theme.sage-accent : (note.is-sticky ? card-ink : Theme.paper-accent);
+
+    height: 184px;
     border-radius: Theme.radius-card;
-    background: note.is-list
-        ? @linear-gradient(180deg, Theme.sage-top 0%, Theme.sage-bot 100%)
-        : @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
+    background: @linear-gradient(180deg, root.card-top 0%, root.card-bot 100%);
     border-width: 1px;
-    border-color: touch.has-hover ? Candy.sky.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99);
+    border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? Theme.primary.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99);
     animate border-color { duration: 140ms; }
     clip: true;
 
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.open(note.id); }
+    }
+
     VerticalLayout {
-        padding: 18px;
+        padding: 16px;
         spacing: 8px;
 
         HorizontalLayout {
             spacing: 6px;
             Text {
-                text: note.title != "" ? note.title : (note.is-list ? "Untitled List" : "Untitled Note");
+                text: note.title != "" ? note.title : (note.is-list ? "Untitled List" : (note.is-sticky ? "Sticky Note" : "Untitled Note"));
                 font-family: Theme.font-sans;
-                font-size: 16px;
+                font-size: 15.5px;
                 font-weight: 700;
-                color: note.is-list ? Theme.sage-accent : Theme.paper-accent;
+                color: root.card-accent;
                 horizontal-stretch: 1;
+                min-width: 0px;
                 overflow: elide;
             }
             if note.is-list: Icon {
                 data: Icons.checklist;
                 icon-size: 15px;
-                tint: Theme.sage-accent;
+                tint: root.card-accent;
+            }
+            if !note.is-list && note.is-sticky: Icon {
+                data: Icons.sticky;
+                icon-size: 14px;
+                tint: root.card-ink.with-alpha(0.65);
             }
         }
 
@@ -239,24 +305,42 @@ component NotePreviewCard inherits Rectangle {
             text: note.summary;
             font-family: Theme.font-sans;
             font-size: 12.5px;
-            color: (note.is-list ? Theme.sage-ink : Theme.paper-ink).with-alpha(0.82);
+            color: root.card-ink.with-alpha(0.82);
             wrap: word-wrap;
             vertical-stretch: 1;
             overflow: elide;
         }
 
-        Text {
-            text: note.date-label;
-            font-family: Theme.font-sans;
-            font-size: 11px;
-            color: (note.is-list ? Theme.sage-ink : Theme.paper-ink).with-alpha(0.60);
-            horizontal-alignment: right;
-        }
-    }
+        HorizontalLayout {
+            spacing: 4px;
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.open(note.id); }
+            Text {
+                text: note.date-label;
+                font-family: Theme.font-sans;
+                font-size: 11px;
+                color: root.card-ink.with-alpha(0.60);
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+
+            pin-btn := IconBtn {
+                btn-size: 26px;
+                icon: Icons.pin;
+                active: note.pinned;
+                icon-tint: note.pinned ? (note.is-sticky && note.tone == 5 ? #FFFFFF : Theme.primary) : root.card-ink.with-alpha(0.65);
+                clicked => { root.toggle-pin(note.id); }
+            }
+
+            del-btn := IconBtn {
+                btn-size: 26px;
+                icon: Icons.trash;
+                danger: true;
+                icon-tint: self.has-hover ? Candy.tomato : root.card-ink.with-alpha(0.65);
+                clicked => { root.remove(note.id); }
+            }
+        }
     }
 }
 
@@ -275,6 +359,8 @@ export component DashboardView inherits Flickable {
     callback toggle-pin-recent(string);
     callback remove-recent(string);
     callback open-note(string);
+    callback toggle-pin-note(string);
+    callback remove-note(string);
     callback pin-workspace();
     callback open-tools();
 
@@ -292,27 +378,13 @@ export component DashboardView inherits Flickable {
         VerticalLayout {
             spacing: 10px;
 
-            VerticalLayout {
-                spacing: 4px;
-
-                Text {
-                    text: root.filter-index == 0 ? "Desk"
-                        : root.filter-index == 1 ? "PDFs"
-                        : root.filter-index == 2 ? "Office"
-                        : root.filter-index == 3 ? "Notes"
-                        : "Checklists";
-                    font-family: Theme.clean ? Theme.font-sans : (root.filter-index == 1 ? Theme.font-serif : Theme.font-sans);
-                    font-size: 40px;
-                    font-weight: 700;
-                    color: Theme.hero;
-                }
-
-                Text {
-                    text: "Your local documents, notes, and checklists";
-                    font-family: Theme.font-sans;
-                    font-size: 13.5px;
-                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
-                }
+            PageHeader {
+                title: root.filter-index == 0 ? "Desk"
+                    : root.filter-index == 1 ? "PDFs"
+                    : root.filter-index == 2 ? "Office"
+                    : root.filter-index == 3 ? "Notes"
+                    : "Checklists";
+                subtitle: "Your local documents, notes, and checklists";
             }
 
             HorizontalLayout {
@@ -391,25 +463,23 @@ export component DashboardView inherits Flickable {
             }
 
             if root.recents.length > 0: VerticalLayout {
-                spacing: 12px;
-                for i in Math.ceil(root.recents.length / 2.0): HorizontalLayout {
-                    spacing: 12px;
-                    if i * 2 < root.recents.length: RecentDocCard {
+                spacing: 16px;
+                for i in Math.ceil(root.recents.length / 4.0): HorizontalLayout {
+                    spacing: 16px;
+                    for c in 4: Rectangle {
                         horizontal-stretch: 1;
-                        doc: root.recents[i * 2];
-                        open(p) => { root.open-recent(p); }
-                        toggle-pin(p) => { root.toggle-pin-recent(p); }
-                        remove(p) => { root.remove-recent(p); }
-                    }
-                    if i * 2 + 1 < root.recents.length: RecentDocCard {
-                        horizontal-stretch: 1;
-                        doc: root.recents[i * 2 + 1];
-                        open(p) => { root.open-recent(p); }
-                        toggle-pin(p) => { root.toggle-pin-recent(p); }
-                        remove(p) => { root.remove-recent(p); }
-                    }
-                    if i * 2 + 1 >= root.recents.length: Rectangle {
-                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 258px;
+                        background: transparent;
+                        property <int> idx: i * 4 + c;
+                        if idx < root.recents.length: RecentDocCard {
+                            width: parent.width;
+                            height: parent.height;
+                            doc: root.recents[idx];
+                            open(p) => { root.open-recent(p); }
+                            toggle-pin(p) => { root.toggle-pin-recent(p); }
+                            remove(p) => { root.remove-recent(p); }
+                        }
                     }
                 }
             }
@@ -438,26 +508,24 @@ export component DashboardView inherits Flickable {
             }
 
             if root.notes.length > 0: VerticalLayout {
-                spacing: 12px;
-                for i in Math.ceil(root.notes.length / 3.0): HorizontalLayout {
-                    spacing: 12px;
-                    if i * 3 < root.notes.length: NotePreviewCard {
+                spacing: 16px;
+                for i in Math.ceil(root.notes.length / 4.0): HorizontalLayout {
+                    spacing: 16px;
+                    for c in 4: Rectangle {
                         horizontal-stretch: 1;
-                        note: root.notes[i * 3];
-                        open(id) => { root.open-note(id); }
+                        min-width: 0px;
+                        height: 184px;
+                        background: transparent;
+                        property <int> idx: i * 4 + c;
+                        if idx < root.notes.length: NotePreviewCard {
+                            width: parent.width;
+                            height: parent.height;
+                            note: root.notes[idx];
+                            open(id) => { root.open-note(id); }
+                            toggle-pin(id) => { root.toggle-pin-note(id); }
+                            remove(id) => { root.remove-note(id); }
+                        }
                     }
-                    if i * 3 + 1 < root.notes.length: NotePreviewCard {
-                        horizontal-stretch: 1;
-                        note: root.notes[i * 3 + 1];
-                        open(id) => { root.open-note(id); }
-                    }
-                    if i * 3 + 2 < root.notes.length: NotePreviewCard {
-                        horizontal-stretch: 1;
-                        note: root.notes[i * 3 + 2];
-                        open(id) => { root.open-note(id); }
-                    }
-                    if i * 3 + 1 >= root.notes.length: Rectangle { horizontal-stretch: 1; }
-                    if i * 3 + 2 >= root.notes.length: Rectangle { horizontal-stretch: 1; }
                 }
             }
         }
@@ -477,24 +545,15 @@ export component ToolsView inherits Flickable {
 
     content := VerticalLayout {
         width: root.width;
-        padding: 32px;
-        spacing: 22px;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 24px;
+        padding-bottom: 32px;
+        spacing: 18px;
 
-        VerticalLayout {
-            spacing: 4px;
-            Text {
-                text: "Tools";
-                font-family: Theme.clean ? Theme.font-sans : Theme.font-serif;
-                font-size: 40px;
-                font-weight: 700;
-                color: Theme.hero;
-            }
-            Text {
-                text: "Edit, annotate, organize, and manage your PDFs, Office files, notes, and checklists.";
-                font-family: Theme.font-sans;
-                font-size: 13.5px;
-                color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FFB8 : #172033B0);
-            }
+        PageHeader {
+            title: "Tools";
+            subtitle: "Edit, annotate, organize, and manage your PDFs, Office files, notes, and checklists.";
         }
 
         // Row 1
