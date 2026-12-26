@@ -1506,6 +1506,44 @@ fn search_hit_rows(hits: &[SearchHit]) -> Vec<SearchHitRow> {
         .collect()
 }
 
+fn install_crash_hook(data_dir: &std::path::Path) {
+    let crash_path = data_dir.join("crash.log");
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let ts = chrono::Local::now().to_rfc3339();
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("unnamed");
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_string()
+        };
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let bt = std::backtrace::Backtrace::force_capture();
+        let entry = format!(
+            "\n=== CRASH {ts} (thread: {thread_name}) ===\nMessage: {payload}\nLocation: {location}\nBacktrace:\n{bt}\n"
+        );
+        if let Some(parent) = crash_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&crash_path)
+        {
+            let _ = f.write_all(entry.as_bytes());
+        }
+        let _ = writeln!(std::io::stderr(), "Artefact panicked at {location}: {payload} (logged to {})", crash_path.display());
+        prev(info);
+    }));
+}
+
 fn activate_doc_tab(
     ui: &MainWindow,
     state: &mut AppState,
@@ -1516,35 +1554,38 @@ fn activate_doc_tab(
     if idx >= state.open_docs.len() {
         return;
     }
+    let Some(tab) = state.open_docs.get(idx) else {
+        return;
+    };
+    let tab_info = tab.info.clone();
+    let tab_path = tab.path.clone();
+    let tab_pages = tab.pages.clone();
+    let tab_outline = tab.outline.clone();
+    let tab_comments = tab.comments.clone();
+    let tab_sheets = tab.sheets.clone();
+    let tab_active_sheet = tab.active_sheet;
+    let tab_sel_row = tab.selected_row;
+    let tab_sel_col = tab.selected_col;
+    let tab_sheet_view = tab.sheet_view.clone();
+    let tab_page = tab.current_page;
+    let tab_zoom_pct = tab.zoom_pct;
+    let tab_zoom_f = tab.zoom_f;
+    let tab_sx = tab.scroll_x;
+    let tab_sy = tab.scroll_y;
+    let tab_vm = tab.view_mode;
+    let tab_sq = tab.search_query.clone();
+    let tab_hits = tab.search_hits.clone();
+    let tab_active_hit = tab.active_hit_idx;
+    let tab_text = tab.last_page_text.clone();
+    let tab_notes = tab.last_slide_notes.clone();
+    let tab_word_rots = tab.word_page_rotations.clone();
+    let tab_deck = tab.deck_session.clone();
+
     state.settle_render_timer.stop();
     state.scroll_active = false;
     state.scroll_timer.stop();
     state.active_doc_idx = Some(idx);
     state.last_visible_key = None;
-
-    let tab_info = state.open_docs[idx].info.clone();
-    let tab_path = state.open_docs[idx].path.clone();
-    let tab_pages = state.open_docs[idx].pages.clone();
-    let tab_outline = state.open_docs[idx].outline.clone();
-    let tab_comments = state.open_docs[idx].comments.clone();
-    let tab_sheets = state.open_docs[idx].sheets.clone();
-    let tab_active_sheet = state.open_docs[idx].active_sheet;
-    let tab_sel_row = state.open_docs[idx].selected_row;
-    let tab_sel_col = state.open_docs[idx].selected_col;
-    let tab_sheet_view = state.open_docs[idx].sheet_view.clone();
-    let tab_page = state.open_docs[idx].current_page;
-    let tab_zoom_pct = state.open_docs[idx].zoom_pct;
-    let tab_zoom_f = state.open_docs[idx].zoom_f;
-    let tab_sx = state.open_docs[idx].scroll_x;
-    let tab_sy = state.open_docs[idx].scroll_y;
-    let tab_vm = state.open_docs[idx].view_mode;
-    let tab_sq = state.open_docs[idx].search_query.clone();
-    let tab_hits = state.open_docs[idx].search_hits.clone();
-    let tab_active_hit = state.open_docs[idx].active_hit_idx;
-    let tab_text = state.open_docs[idx].last_page_text.clone();
-    let tab_notes = state.open_docs[idx].last_slide_notes.clone();
-    let tab_word_rots = state.open_docs[idx].word_page_rotations.clone();
-    let tab_deck = state.open_docs[idx].deck_session.clone();
 
     state.active_doc = Some(tab_info.clone());
     state.active_doc_path = Some(tab_path);
@@ -1758,7 +1799,9 @@ fn sync_present_slide(
     let vw = state.last_viewport_w.max(1280.0);
     let vh = state.last_viewport_h.max(720.0);
     for t in targets {
-        let p = &state.doc_pages[t as usize];
+        let Some(p) = state.doc_pages.get(t as usize) else {
+            continue;
+        };
         let fit_scale = (vw / p.width.max(1.0)).min(vh / p.height.max(1.0));
         let scale = (fit_scale * 1.35).clamp(1.0, 4.0);
         let bucket = 200;
@@ -3165,6 +3208,7 @@ fn main() -> Result<(), slint::PlatformError> {
     artefact::init_logging();
 
     let paths = AppPaths::resolve();
+    install_crash_hook(&paths.data_dir);
     let settings = paths.load_settings();
     let library = paths.load_library();
     let engine = Arc::new(EngineBridge::new());
@@ -3879,7 +3923,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             s.library.task_lists.retain(|l| l.id != lid.as_str());
-            let fallback = s.library.task_lists[0].id.clone();
+            let Some(fallback) = s.library.task_lists.first().map(|l| l.id.clone()) else {
+                return;
+            };
             for t in &mut s.library.tasks {
                 if t.list_id == lid.as_str() {
                     t.list_id = fallback.clone();
@@ -5922,9 +5968,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 let total = s.doc_pages.len();
                 let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
                 pages.sort_unstable();
-                if pages.is_empty() || total <= 1 { return; }
-                let first = pages[0] as usize;
-                let last = *pages.last().unwrap() as usize;
+                let (Some(&first_p), Some(&last_p)) = (pages.first(), pages.last()) else {
+                    return;
+                };
+                if total <= 1 { return; }
+                let first = first_p as usize;
+                let last = last_p as usize;
                 let k = pages.len();
                 let insert_pos = if delta < 0 {
                     if first <= 1 { return; }
@@ -5959,9 +6008,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut rots = st.borrow().word_page_rotations.clone();
                 let mut move_err = None;
                 // Pass 1: move pages shifting right, from right to left so targets stay valid.
-                for i in (0..selected_0.len()).rev() {
-                    let target = insert_pos + i;
-                    let Some(cur) = order.iter().position(|&x| x == selected_0[i]) else { continue };
+                for (i, &sel_page) in selected_0.iter().enumerate().rev() {
+                    let target = (insert_pos + i).min(order.len().saturating_sub(1));
+                    let Some(cur) = order.iter().position(|&x| x == sel_page) else { continue };
                     if cur < target {
                         if let Err(e) = eng.word_move_page(doc_id, cur as u32, target as u32) {
                             move_err = Some(e);
@@ -5974,9 +6023,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 // Pass 2: move pages shifting left, from left to right.
                 if move_err.is_none() {
-                    for i in 0..selected_0.len() {
-                        let target = insert_pos + i;
-                        let Some(cur) = order.iter().position(|&x| x == selected_0[i]) else { continue };
+                    for (i, &sel_page) in selected_0.iter().enumerate() {
+                        let target = (insert_pos + i).min(order.len().saturating_sub(1));
+                        let Some(cur) = order.iter().position(|&x| x == sel_page) else { continue };
                         if cur > target {
                             if let Err(e) = eng.word_move_page(doc_id, cur as u32, target as u32) {
                                 move_err = Some(e);
@@ -7741,11 +7790,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let mut s = st.borrow_mut();
             let c = col as usize;
-            if c >= s.sheet_view.col_widths_px.len() {
+            let Some(slot) = s.sheet_view.col_widths_px.get_mut(c) else {
                 return;
-            }
-            let next_w = (s.sheet_view.col_widths_px[c] + dx).clamp(SHEET_MIN_COL_W, SHEET_MAX_COL_W);
-            s.sheet_view.col_widths_px[c] = next_w;
+            };
+            let next_w = (*slot + dx).clamp(SHEET_MIN_COL_W, SHEET_MAX_COL_W);
+            *slot = next_w;
             s.sheet_view.rebuild_offsets();
             sheet_sync_viewport(&u, &mut s, &eng, false);
         });

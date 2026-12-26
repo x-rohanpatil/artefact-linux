@@ -95,7 +95,7 @@ impl PinnedWorkspace {
             id: Uuid::new_v4().to_string(),
             name,
             path,
-            accent_hex: palette[idx].into(),
+            accent_hex: palette.get(idx).copied().unwrap_or("#0A84FF").into(),
         }
     }
 }

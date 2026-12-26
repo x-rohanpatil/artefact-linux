@@ -227,7 +227,7 @@ impl WorkerPool {
         let deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let worker_decks = deck_map.clone();
-        thread::Builder::new()
+        if let Err(e) = thread::Builder::new()
             .name("artefact-worker".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
@@ -695,7 +695,9 @@ impl WorkerPool {
                     }
                 }
             })
-            .expect("spawn artefact-worker");
+        {
+            log::error!("Failed to spawn artefact-worker thread: {e}");
+        }
 
         Self { tx, render_epoch, deck_map }
     }

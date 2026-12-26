@@ -155,7 +155,10 @@ impl DeckSession {
         let rot = self.rotation_of(idx);
         let pres = Arc::make_mut(&mut self.pres);
         let new_id = SlideId(pres.alloc_id().ok_or_else(|| "Presentation id limit reached".to_string())?);
-        let mut cloned = (*pres.slides[idx]).clone();
+        let Some(src_slide) = pres.slides.get(idx) else {
+            return Err("Slide index out of range".into());
+        };
+        let mut cloned = (**src_slide).clone();
         cloned.id = new_id;
         let insert_at = idx + 1;
         pres.slides.insert(insert_at, Arc::new(cloned));
@@ -253,7 +256,9 @@ impl DeckSession {
         let mut remaining_rots = Vec::with_capacity(total - sel.len());
         let mut moving_rots = Vec::with_capacity(sel.len());
         for i in 0..total {
-            let sl = pres.slides[i].clone();
+            let Some(sl) = pres.slides.get(i).cloned() else {
+                continue;
+            };
             let rt = self.rotations.get(i).copied().unwrap_or(0);
             if sel.binary_search(&i).is_ok() {
                 moving_slides.push(sl);
@@ -293,7 +298,9 @@ impl DeckSession {
             self.rotations.resize(total, 0);
         }
         for i in valid {
-            self.rotations[i] = (self.rotations[i] + delta_deg).rem_euclid(360);
+            if let Some(rot) = self.rotations.get_mut(i) {
+                *rot = (*rot + delta_deg).rem_euclid(360);
+            }
         }
     }
 
@@ -334,7 +341,10 @@ impl DeckSession {
         let needle = normalize_ws(sel_text);
         self.push_undo();
         let pres = Arc::make_mut(&mut self.pres);
-        let slide = Arc::make_mut(&mut pres.slides[slide_idx]);
+        let Some(slide_arc) = pres.slides.get_mut(slide_idx) else {
+            return Err("Slide index out of range".into());
+        };
+        let slide = Arc::make_mut(slide_arc);
         let mut touched = 0usize;
 
         for shape in &mut slide.shapes {
