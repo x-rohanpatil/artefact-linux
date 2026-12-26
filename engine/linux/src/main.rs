@@ -3344,7 +3344,6 @@ fn handle_worker_event(
                 password: None,
             });
         }
-        WorkerEvent::ModalBackdropReady { .. } => {}
         WorkerEvent::SignatureAdded => {
             show_toast(&ui, &mut st, "Signature placed", false);
             if let Some(d) = st.active_doc.as_ref() {
@@ -3421,6 +3420,34 @@ fn handle_worker_event(
             ui.set_tool_running(true);
             ui.set_tool_progress_text(message.into());
             ui.set_tool_progress_frac(fraction);
+        }
+        WorkerEvent::ToolFailed { kind: _, error } => {
+            ui.set_tool_running(false);
+            ui.set_tool_progress_text("".into());
+            ui.set_tool_progress_frac(0.0);
+            if !error.is_empty() {
+                show_toast(&ui, &mut st, format!("Tool failed: {error}"), true);
+            }
+        }
+        WorkerEvent::ToolUnlockError {
+            needs_owner_password,
+            message,
+        } => {
+            ui.set_tool_running(false);
+            ui.set_tool_progress_text("".into());
+            ui.set_tool_progress_frac(0.0);
+            if needs_owner_password {
+                ui.set_tool_needs_owner_pw(true);
+            }
+            ui.set_tool_inline_error(message.into());
+        }
+        WorkerEvent::ToolCancelled => {
+            ui.set_tool_running(false);
+            ui.set_tool_progress_text("".into());
+            ui.set_tool_progress_frac(0.0);
+        }
+        WorkerEvent::Error { message } => {
+            show_toast(&ui, &mut st, message, true);
         }
         WorkerEvent::Toast { message, error } => {
             show_toast(&ui, &mut st, message, error);
