@@ -205,6 +205,126 @@ impl EngineBridge {
         )
     }
 
+    pub fn split_pdf_file(&self, path: &str, every: u32, out_dir: &str) -> Result<String, MobileError> {
+        let info = self.open(path, None)?;
+        let res = self.split_pdf(info.id, every, out_dir);
+        let _ = self.close(info.id, true);
+        res
+    }
+
+    pub fn images_to_pdf(
+        &self,
+        paths: &[String],
+        dpi: Option<f64>,
+        out_path: &str,
+    ) -> Result<String, MobileError> {
+        if paths.is_empty() {
+            return Err(MobileError::Command("Select at least one image".into()));
+        }
+        let mut args = json!({ "from": "images", "paths": paths });
+        if let (Some(d), Some(obj)) = (dpi, args.as_object_mut()) {
+            obj.insert("dpi".into(), json!(d.clamp(1.0, 1200.0)));
+        }
+        let raw = self.execute("doc_create", args)?;
+        let doc = extract_doc_id(&raw)?;
+        let res = self.save_pdf(doc, Some(out_path));
+        let _ = self.close(doc, true);
+        res
+    }
+
+    pub fn office_to_pdf(&self, path: &str, out_path: &str) -> Result<String, MobileError> {
+        let raw = self.execute("doc_create", json!({ "from": "office", "path": path }))?;
+        let doc = extract_doc_id(&raw)?;
+        let res = self.save_pdf(doc, Some(out_path));
+        let _ = self.close(doc, true);
+        res
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn protect_pdf(
+        &self,
+        in_path: &str,
+        out_path: &str,
+        open_password: Option<&str>,
+        permissions_password: Option<&str>,
+        printing: &str,
+        allow_copy: bool,
+    ) -> Result<String, MobileError> {
+        let open_pw = open_password.map(str::trim).filter(|s| !s.is_empty());
+        let perm_pw = permissions_password.map(str::trim).filter(|s| !s.is_empty());
+        if open_pw.is_none() && perm_pw.is_none() {
+            return Err(MobileError::Command(
+                "Enter an open password or a permissions password".into(),
+            ));
+        }
+        let info = self.open(in_path, None)?;
+        let mut args = json!({ "doc": info.id });
+        if let Some(obj) = args.as_object_mut() {
+            if let Some(pw) = open_pw {
+                obj.insert("open_password".into(), json!(pw));
+            }
+            if let Some(pw) = perm_pw {
+                obj.insert("permissions_password".into(), json!(pw));
+                obj.insert("printing".into(), json!(printing));
+                obj.insert("copy".into(), json!(allow_copy));
+            }
+        }
+        let res = self
+            .execute("doc_protect", args)
+            .and_then(|_| self.save_pdf(info.id, Some(out_path)));
+        let _ = self.close(info.id, true);
+        res
+    }
+
+    pub fn unlock_pdf(
+        &self,
+        in_path: &str,
+        password: Option<&str>,
+        out_path: &str,
+    ) -> Result<String, MobileError> {
+        let pw = password.filter(|s| !s.is_empty());
+        let info = self.open(in_path, pw)?;
+        let res = self
+            .execute("doc_unprotect", json!({ "doc": info.id }))
+            .and_then(|_| self.save_pdf(info.id, Some(out_path)));
+        let _ = self.close(info.id, true);
+        res
+    }
+
+    /// Rotate and/or extract pages from a PDF file.
+    /// `mode`: 0 = Rotate all/selected and save full PDF, 1 = Extract selected pages, 2 = Rotate & Extract.
+    pub fn rotate_extract_pdf(
+        &self,
+        in_path: &str,
+        page_spec: &str,
+        degrees: i32,
+        mode: i32,
+        out_path: &str,
+    ) -> Result<String, MobileError> {
+        let info = self.open(in_path, None)?;
+        let total = info.pages.len() as u32;
+        let res = parse_page_range(page_spec, total).and_then(|pages| {
+            let deg = degrees.rem_euclid(360);
+            match mode {
+                1 => self.extract_pages(info.id, &pages, out_path),
+                2 => {
+                    if deg != 0 {
+                        self.rotate_pages(info.id, &pages, deg)?;
+                    }
+                    self.extract_pages(info.id, &pages, out_path)
+                }
+                _ => {
+                    if deg != 0 {
+                        self.rotate_pages(info.id, &pages, deg)?;
+                    }
+                    self.save_pdf(info.id, Some(out_path))
+                }
+            }
+        });
+        let _ = self.close(info.id, true);
+        res
+    }
+
     pub fn delete_pages(&self, doc: u64, pages_1based: &[u32]) -> Result<String, MobileError> {
         self.execute("page_delete", json!({ "doc": doc, "pages": pages_1based }))
     }
@@ -853,6 +973,65 @@ impl EngineBridge {
         self.session.release_memory();
         self.photo.release();
     }
+}
+
+pub fn extract_doc_id(raw: &str) -> Result<u64, MobileError> {
+    let val: Value = serde_json::from_str(raw)
+        .map_err(|e| MobileError::Command(format!("invalid engine response: {e}")))?;
+    val.get("doc")
+        .or_else(|| val.get("id"))
+        .and_then(Value::as_u64)
+        .ok_or_else(|| MobileError::Command("engine did not return a document id".into()))
+}
+
+/// Parse a 1-based page range string such as `""`, `"all"`, `"1,3-5"` safely without panicking.
+pub fn parse_page_range(spec: &str, max_page: u32) -> Result<Vec<u32>, MobileError> {
+    if max_page == 0 {
+        return Err(MobileError::Command("Document has no pages".into()));
+    }
+    let trimmed = spec.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") {
+        return Ok((1..=max_page).collect());
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for part in trimmed.split(',') {
+        let tok = part.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        if let Some((a, b)) = tok.split_once('-') {
+            let start = a
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| MobileError::Command(format!("Invalid page range: {tok}")))?;
+            let end = b
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| MobileError::Command(format!("Invalid page range: {tok}")))?;
+            if start == 0 || end == 0 || start > end || end > max_page {
+                return Err(MobileError::Command(format!(
+                    "Page range {tok} is out of bounds (1-{max_page})"
+                )));
+            }
+            for p in start..=end {
+                out.insert(p);
+            }
+        } else {
+            let p = tok
+                .parse::<u32>()
+                .map_err(|_| MobileError::Command(format!("Invalid page number: {tok}")))?;
+            if p == 0 || p > max_page {
+                return Err(MobileError::Command(format!(
+                    "Page {p} is out of bounds (1-{max_page})"
+                )));
+            }
+            out.insert(p);
+        }
+    }
+    if out.is_empty() {
+        return Err(MobileError::Command("No pages specified".into()));
+    }
+    Ok(out.into_iter().collect())
 }
 
 pub struct AddedTextItem {

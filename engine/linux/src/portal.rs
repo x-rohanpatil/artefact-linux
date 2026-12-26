@@ -157,18 +157,11 @@ pub fn open_single_pdf_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf
     })
 }
 
-/// Open a native multi-file picker for merging PDFs / documents.
+/// Open a native multi-file picker for merging PDFs.
 pub fn open_multiple_pdfs_dialog(current_folder: Option<PathBuf>) -> Vec<PathBuf> {
     futures_lite::future::block_on(async {
         let make_req = || {
-            let pdf_filter = FileFilter::new("PDF & Office Documents")
-                .glob("*.pdf")
-                .glob("*.docx")
-                .glob("*.pptx")
-                .glob("*.xlsx")
-                .glob("*.png")
-                .glob("*.jpg")
-                .glob("*.jpeg");
+            let pdf_filter = FileFilter::new("PDF Documents (*.pdf)").glob("*.pdf");
             let all_filter = FileFilter::new("All Files").glob("*");
             OpenFileRequest::default()
                 .title("Select PDFs to Merge")
@@ -191,6 +184,74 @@ pub fn open_multiple_pdfs_dialog(current_folder: Option<PathBuf>) -> Vec<PathBuf
             return Vec::new();
         };
         response.uris().iter().filter_map(file_uri_to_path).collect()
+    })
+}
+
+/// Open a native multi-file picker for Images to PDF (PNG, JPEG, TIFF, GIF, BMP).
+pub fn open_multiple_images_dialog(current_folder: Option<PathBuf>) -> Vec<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            let img_filter = FileFilter::new("Images (PNG, JPEG, TIFF, GIF, BMP)")
+                .glob("*.png")
+                .glob("*.jpg")
+                .glob("*.jpeg")
+                .glob("*.tif")
+                .glob("*.tiff")
+                .glob("*.gif")
+                .glob("*.bmp");
+            let all_filter = FileFilter::new("All Files").glob("*");
+            OpenFileRequest::default()
+                .title("Select Images for PDF")
+                .accept_label("Select")
+                .multiple(true)
+                .filter(img_filter)
+                .filter(all_filter)
+        };
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+        let Ok(req) = builder.send().await else {
+            return Vec::new();
+        };
+        let Ok(response) = req.response() else {
+            return Vec::new();
+        };
+        response.uris().iter().filter_map(file_uri_to_path).collect()
+    })
+}
+
+/// Open a native single-file picker for convertible Office documents (.docx, .xlsx, .pptx, .rtf).
+pub fn open_office_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
+    futures_lite::future::block_on(async {
+        let make_req = || {
+            let office_filter = FileFilter::new("Office Documents (.docx, .xlsx, .pptx, .rtf)")
+                .glob("*.docx")
+                .glob("*.xlsx")
+                .glob("*.pptx")
+                .glob("*.rtf");
+            let all_filter = FileFilter::new("All Files").glob("*");
+            OpenFileRequest::default()
+                .title("Select Office Document")
+                .accept_label("Select")
+                .multiple(false)
+                .filter(office_filter)
+                .filter(all_filter)
+        };
+        let builder = match current_folder.filter(|p| p.is_dir()) {
+            Some(folder) => {
+                let canon = std::fs::canonicalize(&folder).unwrap_or(folder);
+                make_req().current_folder(canon).unwrap_or_else(|_| make_req())
+            }
+            None => make_req(),
+        };
+        let req = builder.send().await.ok()?;
+        let response = req.response().ok()?;
+        let uri = response.uris().first()?;
+        file_uri_to_path(uri)
     })
 }
 

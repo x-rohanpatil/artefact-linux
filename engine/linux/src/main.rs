@@ -3357,6 +3357,11 @@ fn handle_worker_event(
                 Err(e) => show_toast(&ui, &mut st, format!("Import failed: {e}"), true),
             }
         }
+        WorkerEvent::ToolFilesPicked { .. }
+        | WorkerEvent::ToolProgress { .. }
+        | WorkerEvent::ToolFinished { .. }
+        | WorkerEvent::ToolFailed { .. }
+        | WorkerEvent::ToolCancelled => {}
         WorkerEvent::Error { message } => {
             show_toast(&ui, &mut st, message, true);
         }

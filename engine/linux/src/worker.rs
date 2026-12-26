@@ -16,6 +16,59 @@ use deckcraft_model::Presentation;
 use crate::engine_bridge::EngineBridge;
 use crate::portal;
 
+#[derive(Debug, Clone)]
+pub enum ToolKind {
+    MergePdfs,
+    SplitPdf,
+    ImagesToPdf,
+    OfficeToPdf,
+    ProtectPdf,
+    UnlockPdf,
+    RotateExtractPdf,
+}
+
+impl ToolKind {
+    pub fn from_id(id: i32) -> Option<Self> {
+        match id {
+            1 => Some(Self::MergePdfs),
+            2 => Some(Self::SplitPdf),
+            3 => Some(Self::ImagesToPdf),
+            4 => Some(Self::OfficeToPdf),
+            5 => Some(Self::ProtectPdf),
+            6 => Some(Self::UnlockPdf),
+            7 => Some(Self::RotateExtractPdf),
+            _ => None,
+        }
+    }
+
+    pub fn id(&self) -> i32 {
+        match self {
+            Self::MergePdfs => 1,
+            Self::SplitPdf => 2,
+            Self::ImagesToPdf => 3,
+            Self::OfficeToPdf => 4,
+            Self::ProtectPdf => 5,
+            Self::UnlockPdf => 6,
+            Self::RotateExtractPdf => 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolRunOptions {
+    pub kind: ToolKind,
+    pub paths: Vec<String>,
+    pub split_every: u32,
+    pub image_dpi: Option<f64>,
+    pub open_password: String,
+    pub permissions_password: String,
+    pub printing: String,
+    pub allow_copy: bool,
+    pub page_spec: String,
+    pub rotate_deg: i32,
+    pub rotate_extract_mode: i32,
+}
+
 #[derive(Debug)]
 pub enum WorkerJob {
     OpenFile {
@@ -120,6 +173,16 @@ pub enum WorkerJob {
     PickImportSettings {
         current_folder: Option<PathBuf>,
     },
+    ToolPickFiles {
+        kind: ToolKind,
+        append: bool,
+        current_folder: Option<PathBuf>,
+    },
+    ToolRunWithSaveDialog {
+        opts: ToolRunOptions,
+        suggested_name: String,
+        current_folder: Option<PathBuf>,
+    },
     Shutdown,
 }
 
@@ -215,6 +278,27 @@ pub enum WorkerEvent {
     },
     SettingsExportPicked(PathBuf),
     SettingsImportPicked(PathBuf),
+    ToolFilesPicked {
+        kind: ToolKind,
+        append: bool,
+        paths: Vec<String>,
+    },
+    ToolProgress {
+        kind: ToolKind,
+        message: String,
+        fraction: f32,
+    },
+    ToolFinished {
+        kind: ToolKind,
+        message: String,
+        result_path: String,
+        is_dir: bool,
+    },
+    ToolFailed {
+        kind: ToolKind,
+        error: String,
+    },
+    ToolCancelled,
 }
 
 pub struct WorkerPool {
@@ -266,6 +350,95 @@ impl WorkerPool {
                             thread::spawn(move || {
                                 if let Some(path) = portal::open_json_dialog(current_folder) {
                                     cb(WorkerEvent::SettingsImportPicked(path));
+                                }
+                            });
+                        }
+                        WorkerJob::ToolPickFiles {
+                            kind,
+                            append,
+                            current_folder,
+                        } => {
+                            let cb = on_event.clone();
+                            thread::spawn(move || {
+                                let picked: Vec<PathBuf> = match kind {
+                                    ToolKind::MergePdfs => {
+                                        portal::open_multiple_pdfs_dialog(current_folder)
+                                    }
+                                    ToolKind::ImagesToPdf => {
+                                        portal::open_multiple_images_dialog(current_folder)
+                                    }
+                                    ToolKind::OfficeToPdf => {
+                                        portal::open_office_dialog(current_folder)
+                                            .into_iter()
+                                            .collect()
+                                    }
+                                    ToolKind::SplitPdf
+                                    | ToolKind::ProtectPdf
+                                    | ToolKind::UnlockPdf
+                                    | ToolKind::RotateExtractPdf => {
+                                        portal::open_single_pdf_dialog(current_folder)
+                                            .into_iter()
+                                            .collect()
+                                    }
+                                };
+                                let paths: Vec<String> = picked
+                                    .into_iter()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .collect();
+                                if !paths.is_empty() {
+                                    cb(WorkerEvent::ToolFilesPicked {
+                                        kind,
+                                        append,
+                                        paths,
+                                    });
+                                }
+                            });
+                        }
+                        WorkerJob::ToolRunWithSaveDialog {
+                            opts,
+                            suggested_name,
+                            current_folder,
+                        } => {
+                            let cb = on_event.clone();
+                            let eng = engine.clone();
+                            thread::spawn(move || {
+                                let is_dir = matches!(opts.kind, ToolKind::SplitPdf);
+                                let dest = if is_dir {
+                                    portal::open_folder_dialog_titled(
+                                        "Choose Output Folder for Split PDF",
+                                        "Save Here",
+                                    )
+                                } else {
+                                    portal::save_file_dialog(
+                                        "Save Output PDF",
+                                        &suggested_name,
+                                        current_folder,
+                                        Some("pdf"),
+                                    )
+                                };
+                                let Some(dest_path) = dest else {
+                                    cb(WorkerEvent::ToolCancelled);
+                                    return;
+                                };
+                                let dest_str = dest_path.to_string_lossy().into_owned();
+                                let kind = opts.kind.clone();
+                                cb(WorkerEvent::ToolProgress {
+                                    kind: kind.clone(),
+                                    message: "Running tool…".into(),
+                                    fraction: 0.35,
+                                });
+                                let res = run_tool_job(&eng, &opts, &dest_str);
+                                match res {
+                                    Ok(msg) => cb(WorkerEvent::ToolFinished {
+                                        kind,
+                                        message: msg,
+                                        result_path: dest_str,
+                                        is_dir,
+                                    }),
+                                    Err(e) => cb(WorkerEvent::ToolFailed {
+                                        kind,
+                                        error: e.to_string(),
+                                    }),
                                 }
                             });
                         }
@@ -864,6 +1037,69 @@ fn run_export(
         Err(e) => on_event(WorkerEvent::Error {
             message: format!("Export failed: {}", format_fs_error(out_path, &e.to_string())),
         }),
+    }
+}
+
+pub fn run_tool_job(
+    engine: &EngineBridge,
+    opts: &ToolRunOptions,
+    dest_path: &str,
+) -> Result<String, MobileError> {
+    let first = opts
+        .paths
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| MobileError::Command("Select an input file first".into()))?;
+    match opts.kind {
+        ToolKind::MergePdfs => {
+            if opts.paths.len() < 2 {
+                return Err(MobileError::Command("Select at least two PDFs to merge".into()));
+            }
+            engine.combine_pdfs(&opts.paths, dest_path)?;
+            Ok(format!("Merged {} PDFs", opts.paths.len()))
+        }
+        ToolKind::SplitPdf => {
+            engine.split_pdf_file(first, opts.split_every.max(1), dest_path)?;
+            Ok(format!("Split PDF saved to {}", file_name(dest_path)))
+        }
+        ToolKind::ImagesToPdf => {
+            engine.images_to_pdf(&opts.paths, opts.image_dpi, dest_path)?;
+            Ok(format!("Created PDF from {} image(s)", opts.paths.len()))
+        }
+        ToolKind::OfficeToPdf => {
+            engine.office_to_pdf(first, dest_path)?;
+            Ok(format!("Exported {} to PDF", file_name(first)))
+        }
+        ToolKind::ProtectPdf => {
+            engine.protect_pdf(
+                first,
+                dest_path,
+                Some(opts.open_password.as_str()),
+                Some(opts.permissions_password.as_str()),
+                &opts.printing,
+                opts.allow_copy,
+            )?;
+            Ok(format!("Protected {}", file_name(dest_path)))
+        }
+        ToolKind::UnlockPdf => {
+            engine.unlock_pdf(first, Some(opts.open_password.as_str()), dest_path)?;
+            Ok(format!("Unlocked {}", file_name(dest_path)))
+        }
+        ToolKind::RotateExtractPdf => {
+            engine.rotate_extract_pdf(
+                first,
+                &opts.page_spec,
+                opts.rotate_deg,
+                opts.rotate_extract_mode,
+                dest_path,
+            )?;
+            let verb = match opts.rotate_extract_mode {
+                1 => "Extracted pages to",
+                2 => "Rotated & extracted to",
+                _ => "Rotated pages to",
+            };
+            Ok(format!("{verb} {}", file_name(dest_path)))
+        }
     }
 }
 
