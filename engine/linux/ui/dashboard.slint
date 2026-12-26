@@ -330,7 +330,7 @@ component NotePreviewCard inherits Rectangle {
                 btn-size: 26px;
                 icon: Icons.pin;
                 active: note.pinned;
-                icon-tint: note.pinned ? (note.is-sticky && note.tone == 5 ? #FFFFFF : Theme.primary) : root.card-ink.with-alpha(0.65);
+                icon-tint: note.pinned ? Theme.primary : root.card-ink.with-alpha(0.65);
                 clicked => { root.toggle-pin(note.id); }
             }
 
