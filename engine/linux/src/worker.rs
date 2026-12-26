@@ -61,9 +61,7 @@ pub struct ToolRunOptions {
     pub split_every: u32,
     pub image_dpi: Option<f64>,
     pub open_password: String,
-    pub permissions_password: String,
-    pub printing: String,
-    pub allow_copy: bool,
+    pub owner_password: String,
     pub page_spec: String,
     pub rotate_deg: i32,
     pub rotate_extract_mode: i32,
@@ -298,6 +296,10 @@ pub enum WorkerEvent {
         kind: ToolKind,
         error: String,
     },
+    ToolUnlockError {
+        needs_owner_password: bool,
+        message: String,
+    },
     ToolCancelled,
 }
 
@@ -403,6 +405,38 @@ impl WorkerPool {
                             let eng = engine.clone();
                             thread::spawn(move || {
                                 let is_dir = matches!(opts.kind, ToolKind::SplitPdf);
+                                let kind = opts.kind.clone();
+                                // Verify Unlock credentials before prompting for an output path so
+                                // wrong / missing owner passwords show inline errors without toasts.
+                                if matches!(kind, ToolKind::UnlockPdf) {
+                                    let Some(first) = opts.paths.first().map(String::as_str) else {
+                                        cb(WorkerEvent::ToolUnlockError {
+                                            needs_owner_password: false,
+                                            message: "Choose a PDF file first.".into(),
+                                        });
+                                        return;
+                                    };
+                                    cb(WorkerEvent::ToolProgress {
+                                        kind: kind.clone(),
+                                        message: "Checking password…".into(),
+                                        fraction: 0.25,
+                                    });
+                                    if let Err(err) = eng.probe_unlock(
+                                        first,
+                                        Some(opts.open_password.as_str()),
+                                        Some(opts.owner_password.as_str()),
+                                    ) {
+                                        cb(WorkerEvent::ToolUnlockError {
+                                            needs_owner_password: matches!(
+                                                err,
+                                                crate::engine_bridge::UnlockError::NeedsOwnerPassword
+                                                    | crate::engine_bridge::UnlockError::WrongOwnerPassword
+                                            ),
+                                            message: err.to_string(),
+                                        });
+                                        return;
+                                    }
+                                }
                                 let dest = if is_dir {
                                     portal::open_folder_dialog_titled(
                                         "Choose Output Folder for Split PDF",
@@ -421,12 +455,39 @@ impl WorkerPool {
                                     return;
                                 };
                                 let dest_str = dest_path.to_string_lossy().into_owned();
-                                let kind = opts.kind.clone();
                                 cb(WorkerEvent::ToolProgress {
                                     kind: kind.clone(),
                                     message: "Running tool…".into(),
-                                    fraction: 0.35,
+                                    fraction: 0.55,
                                 });
+                                if matches!(kind, ToolKind::UnlockPdf) {
+                                    let Some(first) = opts.paths.first().map(String::as_str) else {
+                                        cb(WorkerEvent::ToolCancelled);
+                                        return;
+                                    };
+                                    match eng.unlock_pdf(
+                                        first,
+                                        Some(opts.open_password.as_str()),
+                                        Some(opts.owner_password.as_str()),
+                                        &dest_str,
+                                    ) {
+                                        Ok(_) => cb(WorkerEvent::ToolFinished {
+                                            kind,
+                                            message: format!("Unlocked {}", file_name(&dest_str)),
+                                            result_path: dest_str,
+                                            is_dir: false,
+                                        }),
+                                        Err(err) => cb(WorkerEvent::ToolUnlockError {
+                                            needs_owner_password: matches!(
+                                                err,
+                                                crate::engine_bridge::UnlockError::NeedsOwnerPassword
+                                                    | crate::engine_bridge::UnlockError::WrongOwnerPassword
+                                            ),
+                                            message: err.to_string(),
+                                        }),
+                                    }
+                                    return;
+                                }
                                 let res = run_tool_job(&eng, &opts, &dest_str);
                                 match res {
                                     Ok(msg) => cb(WorkerEvent::ToolFinished {
@@ -1071,18 +1132,18 @@ pub fn run_tool_job(
             Ok(format!("Exported {} to PDF", file_name(first)))
         }
         ToolKind::ProtectPdf => {
-            engine.protect_pdf(
-                first,
-                dest_path,
-                Some(opts.open_password.as_str()),
-                Some(opts.permissions_password.as_str()),
-                &opts.printing,
-                opts.allow_copy,
-            )?;
+            engine.protect_pdf(first, dest_path, &opts.open_password)?;
             Ok(format!("Protected {}", file_name(dest_path)))
         }
         ToolKind::UnlockPdf => {
-            engine.unlock_pdf(first, Some(opts.open_password.as_str()), dest_path)?;
+            engine
+                .unlock_pdf(
+                    first,
+                    Some(opts.open_password.as_str()),
+                    Some(opts.owner_password.as_str()),
+                    dest_path,
+                )
+                .map_err(|e| MobileError::Command(e.to_string()))?;
             Ok(format!("Unlocked {}", file_name(dest_path)))
         }
         ToolKind::RotateExtractPdf => {

@@ -17,6 +17,39 @@ pub struct EngineBridge {
     pub photo: Arc<PhotoEditor>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlockError {
+    NeedsPassword,
+    WrongPassword,
+    NeedsOwnerPassword,
+    WrongOwnerPassword,
+    Other(String),
+}
+
+impl std::fmt::Display for UnlockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NeedsPassword => write!(f, "Enter the password to unlock this PDF."),
+            Self::WrongPassword => write!(f, "Incorrect password. Please try again."),
+            Self::NeedsOwnerPassword => {
+                write!(f, "This file has extra restrictions. Enter its owner password too.")
+            }
+            Self::WrongOwnerPassword => {
+                write!(f, "That owner password is incorrect. Please try again.")
+            }
+            Self::Other(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+fn is_owner_password_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("owner password")
+        || lower.contains("permissions password")
+        || lower.contains("security settings")
+        || lower.contains("don't allow")
+}
+
 impl EngineBridge {
     pub fn new() -> Self {
         let session = MobileSession::new();
@@ -240,35 +273,23 @@ impl EngineBridge {
         res
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Encrypt a PDF with a single open password using AES-256.
     pub fn protect_pdf(
         &self,
         in_path: &str,
         out_path: &str,
-        open_password: Option<&str>,
-        permissions_password: Option<&str>,
-        printing: &str,
-        allow_copy: bool,
+        password: &str,
     ) -> Result<String, MobileError> {
-        let open_pw = open_password.map(str::trim).filter(|s| !s.is_empty());
-        let perm_pw = permissions_password.map(str::trim).filter(|s| !s.is_empty());
-        if open_pw.is_none() && perm_pw.is_none() {
-            return Err(MobileError::Command(
-                "Enter an open password or a permissions password".into(),
-            ));
+        let pw = password.trim();
+        if pw.is_empty() {
+            return Err(MobileError::Command("Enter a password to lock this PDF.".into()));
         }
         let info = self.open(in_path, None)?;
-        let mut args = json!({ "doc": info.id });
-        if let Some(obj) = args.as_object_mut() {
-            if let Some(pw) = open_pw {
-                obj.insert("open_password".into(), json!(pw));
-            }
-            if let Some(pw) = perm_pw {
-                obj.insert("permissions_password".into(), json!(pw));
-                obj.insert("printing".into(), json!(printing));
-                obj.insert("copy".into(), json!(allow_copy));
-            }
-        }
+        let args = json!({
+            "doc": info.id,
+            "open_password": pw,
+            "compatibility": "aes-256",
+        });
         let res = self
             .execute("doc_protect", args)
             .and_then(|_| self.save_pdf(info.id, Some(out_path)));
@@ -276,19 +297,93 @@ impl EngineBridge {
         res
     }
 
+    /// Test whether the supplied password (and optional owner password) can unlock `in_path`
+    /// without prompting for a save destination first.
+    pub fn probe_unlock(
+        &self,
+        in_path: &str,
+        password: Option<&str>,
+        owner_password: Option<&str>,
+    ) -> Result<(), UnlockError> {
+        let open_pw = password.filter(|s| !s.is_empty());
+        let owner_pw = owner_password.filter(|s| !s.is_empty());
+        let attempt = owner_pw.or(open_pw);
+        let info = match self.open(in_path, attempt) {
+            Ok(i) => i,
+            Err(MobileError::NeedsPassword) => {
+                return Err(if owner_pw.is_some() {
+                    UnlockError::WrongOwnerPassword
+                } else {
+                    UnlockError::NeedsPassword
+                });
+            }
+            Err(MobileError::WrongPassword) => {
+                return Err(if owner_pw.is_some() {
+                    UnlockError::WrongOwnerPassword
+                } else {
+                    UnlockError::WrongPassword
+                });
+            }
+            Err(e) => return Err(UnlockError::Other(e.to_string())),
+        };
+        let res = self.execute("doc_unprotect", json!({ "doc": info.id }));
+        let _ = self.close(info.id, true);
+        match res {
+            Ok(_) => Ok(()),
+            Err(e) if is_owner_password_error(&e.to_string()) => {
+                Err(if owner_pw.is_some() {
+                    UnlockError::WrongOwnerPassword
+                } else {
+                    UnlockError::NeedsOwnerPassword
+                })
+            }
+            Err(e) => Err(UnlockError::Other(e.to_string())),
+        }
+    }
+
     pub fn unlock_pdf(
         &self,
         in_path: &str,
         password: Option<&str>,
+        owner_password: Option<&str>,
         out_path: &str,
-    ) -> Result<String, MobileError> {
-        let pw = password.filter(|s| !s.is_empty());
-        let info = self.open(in_path, pw)?;
+    ) -> Result<String, UnlockError> {
+        let open_pw = password.filter(|s| !s.is_empty());
+        let owner_pw = owner_password.filter(|s| !s.is_empty());
+        let attempt = owner_pw.or(open_pw);
+        let info = match self.open(in_path, attempt) {
+            Ok(i) => i,
+            Err(MobileError::NeedsPassword) => {
+                return Err(if owner_pw.is_some() {
+                    UnlockError::WrongOwnerPassword
+                } else {
+                    UnlockError::NeedsPassword
+                });
+            }
+            Err(MobileError::WrongPassword) => {
+                return Err(if owner_pw.is_some() {
+                    UnlockError::WrongOwnerPassword
+                } else {
+                    UnlockError::WrongPassword
+                });
+            }
+            Err(e) => return Err(UnlockError::Other(e.to_string())),
+        };
         let res = self
             .execute("doc_unprotect", json!({ "doc": info.id }))
             .and_then(|_| self.save_pdf(info.id, Some(out_path)));
         let _ = self.close(info.id, true);
-        res
+        match res {
+            Ok(s) => Ok(s),
+            Err(e) if is_owner_password_error(&e.to_string()) => {
+                Err(if owner_pw.is_some() {
+                    UnlockError::WrongOwnerPassword
+                } else {
+                    UnlockError::NeedsOwnerPassword
+                })
+            }
+            Err(e) => Err(UnlockError::Other(e.to_string())),
+        }
     }
 
     /// Rotate and/or extract pages from a PDF file.

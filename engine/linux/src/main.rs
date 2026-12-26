@@ -3448,6 +3448,17 @@ fn handle_worker_event(
                 show_toast(&ui, &mut st, format!("Tool failed: {error}"), true);
             }
         }
+        WorkerEvent::ToolUnlockError {
+            needs_owner_password: _,
+            message,
+        } => {
+            ui.set_tool_running(false);
+            ui.set_tool_progress_text("".into());
+            ui.set_tool_progress_frac(0.0);
+            if !message.is_empty() {
+                show_toast(&ui, &mut st, message, true);
+            }
+        }
         WorkerEvent::ToolCancelled => {
             ui.set_tool_running(false);
             ui.set_tool_progress_text("".into());
@@ -4123,9 +4134,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if matches!(kind, worker::ToolKind::ProtectPdf)
                 && u.get_tool_open_password().trim().is_empty()
-                && u.get_tool_perm_password().trim().is_empty()
             {
-                show_toast(&u, &mut st.borrow_mut(), "Enter an open or permissions password", true);
+                show_toast(&u, &mut st.borrow_mut(), "Enter a password to lock this PDF", true);
                 return;
             }
             let (_, _, suggested) = tool_meta(kind_id);
@@ -4139,9 +4149,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 split_every: u.get_tool_split_every().max(1) as u32,
                 image_dpi: (dpi_val > 0).then_some(f64::from(dpi_val)),
                 open_password: u.get_tool_open_password().to_string(),
-                permissions_password: u.get_tool_perm_password().to_string(),
-                printing: u.get_tool_printing_mode().to_string(),
-                allow_copy: u.get_tool_allow_copy(),
+                owner_password: String::new(),
                 page_spec: u.get_tool_page_spec().to_string(),
                 rotate_deg: u.get_tool_rotate_deg(),
                 rotate_extract_mode: u.get_tool_rotate_mode(),
@@ -9906,9 +9914,7 @@ mod tests {
             split_every: 1,
             image_dpi: Some(72.0),
             open_password: String::new(),
-            permissions_password: String::new(),
-            printing: "high".into(),
-            allow_copy: false,
+            owner_password: String::new(),
             page_spec: "all".into(),
             rotate_deg: 90,
             rotate_extract_mode: 0,
@@ -9978,13 +9984,11 @@ mod tests {
         assert!(!d_info.pages.is_empty());
         let _ = engine.close(d_info.id, true);
 
-        // 5. Protect PDF
+        // 5. Protect PDF (single open password, AES-256)
         let protected = tmp.join("protected.pdf");
         let protected_str = protected.to_string_lossy().into_owned();
         let mut prot_opts = base_opts(worker::ToolKind::ProtectPdf, vec![sample_pdf_str]);
         prot_opts.open_password = "open-pw".into();
-        prot_opts.permissions_password = "owner-pw".into();
-        prot_opts.printing = "low".into();
         worker::run_tool_job(&engine, &prot_opts, &protected_str).expect("protect pdf");
         assert!(engine.open(&protected_str, None).is_err(), "protected pdf must require password");
         let p_info = engine
@@ -9992,11 +9996,11 @@ mod tests {
             .expect("open protected pdf with password");
         let _ = engine.close(p_info.id, true);
 
-        // 6. Unlock PDF
+        // 6. Unlock PDF (single open password)
         let unlocked = tmp.join("unlocked.pdf");
         let unlocked_str = unlocked.to_string_lossy().into_owned();
         let mut unlock_opts = base_opts(worker::ToolKind::UnlockPdf, vec![protected_str]);
-        unlock_opts.open_password = "owner-pw".into();
+        unlock_opts.open_password = "open-pw".into();
         worker::run_tool_job(&engine, &unlock_opts, &unlocked_str).expect("unlock pdf");
         let u_info = engine.open(&unlocked_str, None).expect("open unlocked pdf without password");
         let _ = engine.close(u_info.id, true);
