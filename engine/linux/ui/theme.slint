@@ -162,6 +162,22 @@ export global Theme {
     out property <color> orchid-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #271C2E : #D8AEE7);
     out property <color> orchid-ink: clean ? ink : (dark ? #EAD9F0 : #3B1E3F);
 
+    // Typography scale (all scaled by ui-scale so Interface Size applies uniformly)
+    out property <length> text-micro: 9.5px * ui-scale;
+    out property <length> text-2xs: 10px * ui-scale;
+    out property <length> text-xs: 11px * ui-scale;
+    out property <length> text-sm: 11.5px * ui-scale;
+    out property <length> text-md: 12px * ui-scale;
+    out property <length> text-body: 12.5px * ui-scale;
+    out property <length> text-base: 13px * ui-scale;
+    out property <length> text-lg: 13.5px * ui-scale;
+    out property <length> text-xl: 14.5px * ui-scale;
+    out property <length> text-2xl: 15.5px * ui-scale;
+    out property <length> text-title: 18px * ui-scale;
+    out property <length> text-heading: 20px * ui-scale;
+    out property <length> text-display: 24px * ui-scale;
+    out property <length> text-hero: 40px * ui-scale;
+
     // Spacing & radii
     out property <length> radius-sm: 8px;
     out property <length> radius-md: 14px;

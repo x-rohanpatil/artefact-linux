@@ -178,7 +178,7 @@ component DropdownRow inherits Rectangle {
             Text {
                 text: root.label;
                 font-family: Theme.font-sans;
-                font-size: 12.2px;
+                font-size: Theme.text-md;
                 font-weight: root.active ? 600 : 500;
                 color: root.danger ? Candy.tomato : Theme.ink;
                 vertical-alignment: center;
@@ -190,7 +190,7 @@ component DropdownRow inherits Rectangle {
             if root.badge != "": Text {
                 text: root.badge;
                 font-family: Theme.font-mono;
-                font-size: 10px;
+                font-size: Theme.text-2xs;
                 color: Theme.ink-faint;
                 vertical-alignment: center;
             }
@@ -237,7 +237,7 @@ component ToolbarDropBtn inherits Rectangle {
             if root.label != "": Text {
                 text: root.label;
                 font-family: Theme.font-sans;
-                font-size: 12.2px;
+                font-size: Theme.text-md;
                 font-weight: 500;
                 color: Theme.ink;
                 vertical-alignment: center;
@@ -514,7 +514,7 @@ export component ViewerView inherits VerticalLayout {
                 Text {
                     text: root.doc-name + (root.doc-dirty ? " •" : "");
                     font-family: Theme.font-sans;
-                    font-size: 13.5px;
+                    font-size: Theme.text-lg;
                     font-weight: 600;
                     color: Theme.ink;
                     vertical-alignment: center;
@@ -769,7 +769,7 @@ export component ViewerView inherits VerticalLayout {
                             Text {
                                 text: dt.name + (dt.dirty ? " •" : "");
                                 font-family: Theme.font-sans;
-                                font-size: 11.8px;
+                                font-size: Theme.text-sm;
                                 font-weight: dt.active ? 600 : 500;
                                 color: dt.active ? Theme.ink : Theme.ink-soft;
                                 vertical-alignment: center;
@@ -837,7 +837,7 @@ export component ViewerView inherits VerticalLayout {
                         Text {
                             text: "SLIDES (" + root.page-count + ")";
                             font-family: Theme.font-sans;
-                            font-size: 9.5px;
+                            font-size: Theme.text-micro;
                             font-weight: 700;
                             letter-spacing: 0.9px;
                             color: Theme.ink-faint;
@@ -903,7 +903,7 @@ export component ViewerView inherits VerticalLayout {
                                     Text {
                                         text: st.label;
                                         font-family: Theme.font-mono;
-                                        font-size: 11px;
+                                        font-size: Theme.text-xs;
                                         color: Theme.ink-faint;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -916,7 +916,7 @@ export component ViewerView inherits VerticalLayout {
                                     height: 16px;
                                     text: "Slide " + st.label;
                                     font-family: Theme.font-sans;
-                                    font-size: 10px;
+                                    font-size: Theme.text-2xs;
                                     font-weight: st.index == root.current-page ? 700 : 500;
                                     color: st.index == root.current-page ? Candy.slide-orange : Theme.ink-soft;
                                     horizontal-alignment: center;
@@ -1027,7 +1027,7 @@ export component ViewerView inherits VerticalLayout {
                     if !p.has-image: Text {
                         text: root.rendering ? ("Rendering page " + p.label + "...") : ("Page " + p.label);
                         font-family: Theme.font-sans;
-                        font-size: 13px;
+                        font-size: Theme.text-base;
                         color: Theme.reader-placeholder-ink;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -1037,7 +1037,7 @@ export component ViewerView inherits VerticalLayout {
                 if root.visible-pages.length == 0 && root.page-count == 0: Text {
                     text: root.rendering ? "Opening document..." : "No pages";
                     font-family: Theme.font-sans;
-                    font-size: 14px;
+                    font-size: Theme.text-xl;
                     color: Theme.reader-placeholder-ink;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -1353,7 +1353,7 @@ export component ViewerView inherits VerticalLayout {
                                 if !root.thumb-preview-has-image: Text {
                                     text: (root.thumb-preview-page + 1);
                                     font-family: Theme.font-mono;
-                                    font-size: 13px;
+                                    font-size: Theme.text-base;
                                     font-weight: 700;
                                     color: Theme.ink-faint;
                                     horizontal-alignment: center;
@@ -1371,7 +1371,7 @@ export component ViewerView inherits VerticalLayout {
                                 Text {
                                     text: (root.thumb-preview-page + 1) + " / " + root.page-count;
                                     font-family: Theme.font-sans;
-                                    font-size: 14px;
+                                    font-size: Theme.text-xl;
                                     font-weight: 700;
                                     color: Theme.ink;
                                     overflow: elide;
@@ -1382,7 +1382,7 @@ export component ViewerView inherits VerticalLayout {
                                         ? root.thumb-preview-title
                                         : ((root.doc-kind-id == 2 ? "Slide " : "Page ") + (root.thumb-preview-page + 1));
                                     font-family: Theme.font-sans;
-                                    font-size: 11px;
+                                    font-size: Theme.text-xs;
                                     font-weight: 500;
                                     color: Theme.ink-soft;
                                     overflow: elide;
@@ -1555,7 +1555,7 @@ export component ViewerView inherits VerticalLayout {
                         Text {
                             text: root.doc-name + (root.doc-dirty ? " •" : "");
                             font-family: Theme.font-sans;
-                            font-size: 13px;
+                            font-size: Theme.text-base;
                             font-weight: 600;
                             color: Theme.ink;
                             height: parent.height;
@@ -1773,7 +1773,7 @@ export component ViewerView inherits VerticalLayout {
                         Text {
                             text: root.page-count > 0 ? ((root.current-page + 1) + " / " + root.page-count) : "0 / 0";
                             font-family: Theme.font-mono;
-                            font-size: 11.2px;
+                            font-size: Theme.text-sm;
                             color: Theme.ink;
                             height: parent.height;
                             vertical-alignment: center;
@@ -1805,7 +1805,7 @@ export component ViewerView inherits VerticalLayout {
                                 Text {
                                     text: root.zoom-pct + "%";
                                     font-family: Theme.font-mono;
-                                    font-size: 10.8px;
+                                    font-size: Theme.text-xs;
                                     color: Theme.ink;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -1970,7 +1970,7 @@ export component ViewerView inherits VerticalLayout {
                         Text {
                             text: sz;
                             font-family: Theme.font-sans;
-                            font-size: 11px;
+                            font-size: Theme.text-xs;
                             font-weight: 700;
                             color: root.ink-width-idx == idx ? Theme.pill-active-ink : Theme.ink-soft;
                             horizontal-alignment: center;
@@ -2016,13 +2016,13 @@ export component ViewerView inherits VerticalLayout {
                         if root.search-query == "": Text {
                             x: 4px; width: parent.width - 8px; height: parent.height;
                             text: "Find in document...";
-                            font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink-faint;
+                            font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink-faint;
                             vertical-alignment: center; overflow: elide;
                         }
                         float-find-in := TextInput {
                             x: 4px; width: parent.width - 8px; height: parent.height;
                             text <=> root.search-query;
-                            font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink;
+                            font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink;
                             vertical-alignment: center;
                             init => { self.focus(); }
                             edited => { if root.search-query == "" { root.run-search(""); } }
@@ -2038,7 +2038,7 @@ export component ViewerView inherits VerticalLayout {
 
                     Text {
                         text: root.search-hits.length > 0 ? ((root.active-hit-idx + 1) + "/" + root.search-hits.length) : (root.search-query != "" ? "0" : "");
-                        font-family: Theme.font-mono; font-size: 11px; color: Theme.ink-faint;
+                        font-family: Theme.font-mono; font-size: Theme.text-xs; color: Theme.ink-faint;
                         vertical-alignment: center; min-width: 28px; horizontal-alignment: right;
                     }
                     VerticalLayout { alignment: center; IconBtn { btn-size: 26px; icon: Icons.chevron-left; disabled: root.search-hits.length == 0; icon-tint: Theme.ink-soft; clicked => { root.prev-search-hit(); } } }
@@ -2083,7 +2083,7 @@ export component ViewerView inherits VerticalLayout {
                             Text {
                                 text: root.pdf-text-edit-index > 0 ? "EDIT TEXT" : "INSERT TEXT";
                                 font-family: Theme.font-sans;
-                                font-size: 10px;
+                                font-size: Theme.text-2xs;
                                 font-weight: 700;
                                 letter-spacing: 1.0px;
                                 color: Theme.ink-faint;
@@ -2093,7 +2093,7 @@ export component ViewerView inherits VerticalLayout {
                             if root.pdf-text-place-label != "": Text {
                                 text: root.pdf-text-place-label;
                                 font-family: Theme.font-mono;
-                                font-size: 10px;
+                                font-size: Theme.text-2xs;
                                 color: Candy.sky;
                                 vertical-alignment: center;
                             }
@@ -2120,12 +2120,12 @@ export component ViewerView inherits VerticalLayout {
                             if root.pdf-text-input == "": Text {
                                 x: 9px; y: 7px; width: parent.width - 18px;
                                 text: "Type text (or click page to position)...";
-                                font-family: Theme.font-sans; font-size: 11.8px; color: Theme.ink-faint;
+                                font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-faint;
                             }
                             ptxt-in := TextInput {
                                 x: 9px; y: 7px; width: parent.width - 18px; height: parent.height - 14px;
                                 text <=> root.pdf-text-input;
-                                font-family: Theme.font-sans; font-size: 12px; color: Theme.ink;
+                                font-family: Theme.font-sans; font-size: Theme.text-md; color: Theme.ink;
                                 wrap: word-wrap; single-line: false;
                             }
                         }
@@ -2142,7 +2142,7 @@ export component ViewerView inherits VerticalLayout {
                                 HorizontalLayout {
                                     padding-left: 4px; padding-right: 4px; spacing: 4px; alignment: center;
                                     IconBtn { btn-size: 20px; icon: Icons.chevron-left; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-size = Math.max(8, root.pdf-text-size - 1); } }
-                                    Text { text: root.pdf-text-size + "pt"; font-family: Theme.font-mono; font-size: 11px; color: Theme.ink; min-width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                                    Text { text: root.pdf-text-size + "pt"; font-family: Theme.font-mono; font-size: Theme.text-xs; color: Theme.ink; min-width: 34px; horizontal-alignment: center; vertical-alignment: center; }
                                     IconBtn { btn-size: 20px; icon: Icons.chevron-right; icon-tint: Theme.ink-soft; clicked => { root.pdf-text-size = Math.min(72, root.pdf-text-size + 1); } }
                                 }
                             }
@@ -2193,7 +2193,7 @@ export component ViewerView inherits VerticalLayout {
                             Rectangle { height: 1px; background: Theme.line; }
                             Text {
                                 text: "ON THIS PAGE (" + root.added-text-items.length + ")";
-                                font-family: Theme.font-sans; font-size: 9.5px; font-weight: 700; letter-spacing: 0.9px; color: Theme.ink-faint;
+                                font-family: Theme.font-sans; font-size: Theme.text-micro; font-weight: 700; letter-spacing: 0.9px; color: Theme.ink-faint;
                             }
                             for it in root.added-text-items: Rectangle {
                                 height: 30px;
@@ -2209,7 +2209,7 @@ export component ViewerView inherits VerticalLayout {
                                         padding-left: 8px; padding-right: 4px; spacing: 4px;
                                         Text {
                                             text: it.text;
-                                            font-family: Theme.font-sans; font-size: 11.5px; color: Theme.ink;
+                                            font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink;
                                             vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px;
                                         }
                                         VerticalLayout {
@@ -2252,7 +2252,7 @@ export component ViewerView inherits VerticalLayout {
                             Text {
                                 text: "SPEAKER NOTES · SLIDE " + (root.current-page + 1);
                                 font-family: Theme.font-sans;
-                                font-size: 9.5px;
+                                font-size: Theme.text-micro;
                                 font-weight: 700;
                                 letter-spacing: 0.9px;
                                 color: Theme.ink-faint;
@@ -2278,7 +2278,7 @@ export component ViewerView inherits VerticalLayout {
                                 width: parent.width;
                                 text: root.slide-notes != "" ? root.slide-notes : "No speaker notes for this slide.";
                                 font-family: Theme.font-sans;
-                                font-size: 12.2px;
+                                font-size: Theme.text-md;
                                 color: root.slide-notes != "" ? Theme.ink : Theme.ink-faint;
                                 wrap: word-wrap;
                             }
@@ -2318,7 +2318,7 @@ export component ViewerView inherits VerticalLayout {
                             background: root.sheet-active-bold ? Candy.sheet-green.with-alpha(0.22) : (b-ta.has-hover ? Theme.glass-hover : transparent);
                             border-width: root.sheet-active-bold ? 1px : 0px;
                             border-color: Candy.sheet-green.with-alpha(0.5);
-                            Text { text: "B"; font-family: Theme.font-sans; font-size: 13px; font-weight: 800; color: root.sheet-active-bold ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "B"; font-family: Theme.font-sans; font-size: Theme.text-base; font-weight: 800; color: root.sheet-active-bold ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
                             b-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-format("bold", ""); } }
                         }
                     }
@@ -2329,7 +2329,7 @@ export component ViewerView inherits VerticalLayout {
                             background: root.sheet-active-italic ? Candy.sheet-green.with-alpha(0.22) : (i-ta.has-hover ? Theme.glass-hover : transparent);
                             border-width: root.sheet-active-italic ? 1px : 0px;
                             border-color: Candy.sheet-green.with-alpha(0.5);
-                            Text { text: "I"; font-family: Theme.font-sans; font-italic: true; font-size: 14px; font-weight: 600; color: root.sheet-active-italic ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: "I"; font-family: Theme.font-sans; font-italic: true; font-size: Theme.text-xl; font-weight: 600; color: root.sheet-active-italic ? Candy.sheet-green : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
                             i-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-format("italic", ""); } }
                         }
                     }
@@ -2365,7 +2365,7 @@ export component ViewerView inherits VerticalLayout {
                         ink-btn := Rectangle {
                             width: 30px; height: 26px; border-radius: 6px;
                             background: root.open-menu == 11 ? Theme.glass-hover : (ink-ta.has-hover ? Theme.glass-hover : transparent);
-                            Text { x: 0px; y: 1px; width: parent.width; height: 18px; text: "A"; font-family: Theme.font-sans; font-size: 13px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { x: 0px; y: 1px; width: parent.width; height: 18px; text: "A"; font-family: Theme.font-sans; font-size: Theme.text-base; font-weight: 700; color: Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
                             Rectangle { x: 7px; y: 20px; width: 16px; height: 3px; border-radius: 1.5px; background: #BE4B6A; }
                             ink-ta := TouchArea {
                                 width: 100%; height: 100%; mouse-cursor: pointer;
@@ -2387,7 +2387,7 @@ export component ViewerView inherits VerticalLayout {
                             background: ins-r-ta.has-hover ? Theme.glass-hover : transparent;
                             ins-r-row := HorizontalLayout {
                                 x: 6px; spacing: 3px;
-                                Text { text: "+Row"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                                Text { text: "+Row"; font-family: Theme.font-sans; font-size: Theme.text-xs; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
                             }
                             ins-r-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("insert_row"); } }
                         }
@@ -2399,7 +2399,7 @@ export component ViewerView inherits VerticalLayout {
                             background: del-r-ta.has-hover ? Candy.tomato.with-alpha(0.12) : transparent;
                             del-r-row := HorizontalLayout {
                                 x: 6px; spacing: 3px;
-                                Text { text: "−Row"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: del-r-ta.has-hover ? Candy.tomato : Theme.ink-soft; vertical-alignment: center; }
+                                Text { text: "−Row"; font-family: Theme.font-sans; font-size: Theme.text-xs; font-weight: 600; color: del-r-ta.has-hover ? Candy.tomato : Theme.ink-soft; vertical-alignment: center; }
                             }
                             del-r-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("delete_row"); } }
                         }
@@ -2411,7 +2411,7 @@ export component ViewerView inherits VerticalLayout {
                             background: ins-c-ta.has-hover ? Theme.glass-hover : transparent;
                             ins-c-row := HorizontalLayout {
                                 x: 6px; spacing: 3px;
-                                Text { text: "+Col"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                                Text { text: "+Col"; font-family: Theme.font-sans; font-size: Theme.text-xs; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
                             }
                             ins-c-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("insert_col"); } }
                         }
@@ -2423,7 +2423,7 @@ export component ViewerView inherits VerticalLayout {
                             background: del-c-ta.has-hover ? Candy.tomato.with-alpha(0.12) : transparent;
                             del-c-row := HorizontalLayout {
                                 x: 6px; spacing: 3px;
-                                Text { text: "−Col"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: del-c-ta.has-hover ? Candy.tomato : Theme.ink-soft; vertical-alignment: center; }
+                                Text { text: "−Col"; font-family: Theme.font-sans; font-size: Theme.text-xs; font-weight: 600; color: del-c-ta.has-hover ? Candy.tomato : Theme.ink-soft; vertical-alignment: center; }
                             }
                             del-c-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("delete_col"); } }
                         }
@@ -2440,7 +2440,7 @@ export component ViewerView inherits VerticalLayout {
                             sa-row := HorizontalLayout {
                                 x: 6px; spacing: 4px;
                                 VerticalLayout { alignment: center; Icon { data: Icons.sort-asc; icon-size: 13px; tint: Theme.ink-soft; } }
-                                Text { text: "A→Z"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                                Text { text: "A→Z"; font-family: Theme.font-sans; font-size: Theme.text-xs; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
                             }
                             sa-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("sort_asc"); } }
                         }
@@ -2453,7 +2453,7 @@ export component ViewerView inherits VerticalLayout {
                             sd-row := HorizontalLayout {
                                 x: 6px; spacing: 4px;
                                 VerticalLayout { alignment: center; Icon { data: Icons.sort-desc; icon-size: 13px; tint: Theme.ink-soft; } }
-                                Text { text: "Z→A"; font-family: Theme.font-sans; font-size: 11px; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
+                                Text { text: "Z→A"; font-family: Theme.font-sans; font-size: Theme.text-xs; font-weight: 600; color: Theme.ink-soft; vertical-alignment: center; }
                             }
                             sd-ta := TouchArea { width: 100%; height: 100%; mouse-cursor: pointer; clicked => { root.open-menu = 0; root.sheet-structure("sort_desc"); } }
                         }
@@ -2496,13 +2496,13 @@ export component ViewerView inherits VerticalLayout {
                             background: Candy.sheet-green.with-alpha(0.14);
                             Text {
                                 text: root.selected-cell-ref;
-                                font-family: Theme.font-mono; font-size: 11.5px; font-weight: 700;
+                                font-family: Theme.font-mono; font-size: Theme.text-sm; font-weight: 700;
                                 color: Candy.sheet-green; horizontal-alignment: center; vertical-alignment: center;
                             }
                         }
                     }
 
-                    Text { text: "fx"; font-family: Theme.font-sans; font-italic: true; font-size: 15px; color: Theme.ink-soft; vertical-alignment: center; }
+                    Text { text: "fx"; font-family: Theme.font-sans; font-italic: true; font-size: Theme.text-2xl; color: Theme.ink-soft; vertical-alignment: center; }
 
                     VerticalLayout {
                         alignment: center;
@@ -2537,7 +2537,7 @@ export component ViewerView inherits VerticalLayout {
                                 formula-in := TextInput {
                                     x: 8px; width: parent.width - 16px; height: parent.height;
                                     text <=> root.formula-text;
-                                    font-family: Theme.font-mono; font-size: 12px; color: Theme.ink;
+                                    font-family: Theme.font-mono; font-size: Theme.text-md; color: Theme.ink;
                                     vertical-alignment: center;
                                     edited => { root.sheet-formula-edited(); }
                                 }
@@ -2610,7 +2610,7 @@ export component ViewerView inherits VerticalLayout {
                         Text {
                             x: 4px; width: Math.max(0px, parent.width - 8px); height: parent.height;
                             text: col.label;
-                            font-family: Theme.font-sans; font-size: 11px; font-weight: 700;
+                            font-family: Theme.font-sans; font-size: Theme.text-xs; font-weight: 700;
                             color: col.is-selected ? Candy.sheet-green : Theme.ink-soft;
                             horizontal-alignment: center; vertical-alignment: center;
                             overflow: elide;
@@ -2669,7 +2669,7 @@ export component ViewerView inherits VerticalLayout {
                         Rectangle { x: parent.width - 1px; y: 0px; width: 1px; height: parent.height; background: Theme.line; }
                         Text {
                             text: grow.label;
-                            font-family: Theme.font-mono; font-size: 10.5px;
+                            font-family: Theme.font-mono; font-size: Theme.text-xs;
                             color: grow.is-selected ? Candy.sheet-green : Theme.ink-soft;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
@@ -2835,7 +2835,7 @@ export component ViewerView inherits VerticalLayout {
                             visible: false;
                             text: root.formula-text;
                             font-family: Theme.font-sans;
-                            font-size: 12.5px;
+                            font-size: Theme.text-body;
                         }
 
                         FocusScope {
@@ -2866,7 +2866,7 @@ export component ViewerView inherits VerticalLayout {
                                 height: parent.height;
                                 text <=> root.formula-text;
                                 font-family: Theme.font-sans;
-                                font-size: 12.5px;
+                                font-size: Theme.text-body;
                                 color: Theme.ink;
                                 vertical-alignment: center;
                                 init => {
@@ -2909,13 +2909,13 @@ export component ViewerView inherits VerticalLayout {
                                 if root.search-query == "": Text {
                                     x: 4px; width: parent.width - 8px; height: parent.height;
                                     text: "Find in sheet...";
-                                    font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink-faint;
+                                    font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink-faint;
                                     vertical-alignment: center; overflow: elide;
                                 }
                                 sheet-find-in := TextInput {
                                     x: 4px; width: parent.width - 8px; height: parent.height;
                                     text <=> root.search-query;
-                                    font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink;
+                                    font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink;
                                     vertical-alignment: center;
                                     init => { self.focus(); }
                                     edited => { if root.search-query == "" { root.run-search(""); } }
@@ -2931,7 +2931,7 @@ export component ViewerView inherits VerticalLayout {
 
                             Text {
                                 text: root.sheet-find-count > 0 ? ((root.sheet-find-active + 1) + "/" + root.sheet-find-count) : (root.search-query != "" ? "0" : "");
-                                font-family: Theme.font-mono; font-size: 11px; color: Theme.ink-faint;
+                                font-family: Theme.font-mono; font-size: Theme.text-xs; color: Theme.ink-faint;
                                 vertical-alignment: center; min-width: 30px; horizontal-alignment: right;
                             }
                             VerticalLayout { alignment: center; IconBtn { btn-size: 24px; icon: Icons.chevron-left; disabled: root.sheet-find-count == 0; icon-tint: Theme.ink-soft; clicked => { root.prev-search-hit(); } } }
@@ -3201,7 +3201,7 @@ export component ViewerView inherits VerticalLayout {
                     if root.sheet-stats-text != "": Text {
                         text: root.sheet-stats-text;
                         font-family: Theme.font-mono;
-                        font-size: 11px;
+                        font-size: Theme.text-xs;
                         color: Theme.ink-soft;
                         vertical-alignment: center;
                     }
@@ -3324,7 +3324,7 @@ export component ViewerView inherits VerticalLayout {
                     Text {
                         text: "DOCUMENT PROPERTIES";
                         font-family: Theme.font-sans;
-                        font-size: 10px;
+                        font-size: Theme.text-2xs;
                         font-weight: 700;
                         letter-spacing: 1.0px;
                         color: Theme.ink-faint;
@@ -3338,15 +3338,15 @@ export component ViewerView inherits VerticalLayout {
 
                 VerticalLayout {
                     spacing: 5px;
-                    Text { text: root.doc-name; font-family: Theme.font-sans; font-size: 12.8px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
-                    if root.doc-author != "": Text { text: "Author: " + root.doc-author; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; wrap: word-wrap; }
-                    if root.doc-kind-id != 3: Text { text: "Format: " + root.doc-kind + (root.doc-version != "" ? (" · PDF " + root.doc-version) : ""); font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
-                    if root.doc-kind-id != 3: Text { text: "Pages: " + root.page-count; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
-                    if root.doc-kind-id != 3 && root.doc-page-size != "": Text { text: "Page Size: " + root.doc-page-size; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
-                    if root.doc-kind-id == 3: Text { text: "Format: " + root.doc-kind + " · " + root.sheet-tabs.length + " sheet(s)"; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
-                    if root.doc-kind-id == 3: Text { text: "Dimensions: " + root.sheet-row-count + " rows × " + root.sheet-col-count + " cols"; font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
-                    if root.doc-size != "": Text { text: "Size: " + root.doc-size + (root.doc-encrypted ? " · Protected" : ""); font-family: Theme.font-sans; font-size: 11.6px; color: Theme.ink-soft; }
-                    if root.doc-path != "": Text { text: "Path: " + root.doc-path; font-family: Theme.font-mono; font-size: 10.2px; color: Theme.ink-faint; wrap: word-wrap; }
+                    Text { text: root.doc-name; font-family: Theme.font-sans; font-size: Theme.text-base; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                    if root.doc-author != "": Text { text: "Author: " + root.doc-author; font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-soft; wrap: word-wrap; }
+                    if root.doc-kind-id != 3: Text { text: "Format: " + root.doc-kind + (root.doc-version != "" ? (" · PDF " + root.doc-version) : ""); font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-soft; }
+                    if root.doc-kind-id != 3: Text { text: "Pages: " + root.page-count; font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-soft; }
+                    if root.doc-kind-id != 3 && root.doc-page-size != "": Text { text: "Page Size: " + root.doc-page-size; font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-soft; }
+                    if root.doc-kind-id == 3: Text { text: "Format: " + root.doc-kind + " · " + root.sheet-tabs.length + " sheet(s)"; font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-soft; }
+                    if root.doc-kind-id == 3: Text { text: "Dimensions: " + root.sheet-row-count + " rows × " + root.sheet-col-count + " cols"; font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-soft; }
+                    if root.doc-size != "": Text { text: "Size: " + root.doc-size + (root.doc-encrypted ? " · Protected" : ""); font-family: Theme.font-sans; font-size: Theme.text-sm; color: Theme.ink-soft; }
+                    if root.doc-path != "": Text { text: "Path: " + root.doc-path; font-family: Theme.font-mono; font-size: Theme.text-2xs; color: Theme.ink-faint; wrap: word-wrap; }
                 }
             }
         }

@@ -14,7 +14,7 @@ export component PageHeader inherits VerticalLayout {
     Text {
         text: root.title;
         font-family: Theme.font-display;
-        font-size: 40px;
+        font-size: Theme.text-hero;
         font-weight: 700;
         color: Theme.hero;
     }
@@ -22,7 +22,7 @@ export component PageHeader inherits VerticalLayout {
     if root.subtitle != "": Text {
         text: root.subtitle;
         font-family: Theme.font-sans;
-        font-size: 13.5px;
+        font-size: Theme.text-lg;
         color: Theme.ink-soft;
     }
 }
@@ -201,7 +201,7 @@ export component CandyPill inherits Rectangle {
         if label != "": Text {
             text: root.label;
             font-family: Theme.font-sans;
-            font-size: 13px;
+            font-size: Theme.text-base;
             font-weight: 600;
             color: disabled ? Theme.ink-faint : (filled ? (tint == Candy.lemon ? #172033 : #FFFFFF) : Theme.ink);
             vertical-alignment: center;
@@ -235,7 +235,7 @@ export component DeskChip inherits Rectangle {
         Text {
             text: root.label;
             font-family: Theme.font-sans;
-            font-size: 12.5px;
+            font-size: Theme.text-body;
             font-weight: selected ? 600 : 500;
             color: selected ? Theme.pill-active-ink : Theme.ink;
             vertical-alignment: center;
@@ -268,7 +268,7 @@ export component KindBadge inherits Rectangle {
         Text {
             text: root.kind;
             font-family: Theme.font-sans;
-            font-size: 9.5px;
+            font-size: Theme.text-micro;
             font-weight: 700;
             letter-spacing: 0.4px;
             color: #FFFFFF;
@@ -338,7 +338,7 @@ export component SearchBox inherits Rectangle {
         height: parent.height;
         text: root.placeholder;
         font-family: Theme.font-sans;
-        font-size: 13px;
+        font-size: Theme.text-base;
         color: Theme.ink-faint;
         vertical-alignment: center;
         overflow: elide;
@@ -367,7 +367,7 @@ export component SearchBox inherits Rectangle {
             height: 100%;
             text <=> root.text;
             font-family: Theme.font-sans;
-            font-size: 13px;
+            font-size: Theme.text-base;
             color: Theme.ink;
             vertical-alignment: center;
             edited => { root.edited(self.text); }

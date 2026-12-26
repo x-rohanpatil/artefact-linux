@@ -65,7 +65,7 @@ component OpenDocItem inherits Rectangle {
             if !collapsed: Text {
                 text: root.doc.name + (root.doc.dirty ? " •" : "");
                 font-family: Theme.font-sans;
-                font-size: 12.8px;
+                font-size: Theme.text-base;
                 font-weight: root.doc.active ? 600 : 500;
                 color: root.doc.active ? Theme.ink : Theme.ink-soft;
                 vertical-alignment: center;
@@ -140,7 +140,7 @@ component NavItem inherits Rectangle {
         if !collapsed: Text {
             text: root.label;
             font-family: Theme.font-sans;
-            font-size: 13.5px;
+            font-size: Theme.text-lg;
             font-weight: root.active ? 600 : 500;
             color: root.active ? Theme.ink : Theme.ink-soft;
             vertical-alignment: center;
@@ -188,7 +188,7 @@ component WorkspaceItem inherits Rectangle {
             Text {
                 text: root.ws.name;
                 font-family: Theme.font-sans;
-                font-size: 13px;
+                font-size: Theme.text-base;
                 font-weight: 500;
                 color: Theme.ink-soft;
                 vertical-alignment: center;
@@ -311,7 +311,7 @@ export component Sidebar inherits Rectangle {
                 Text {
                     text: Theme.app-name;
                     font-family: Theme.font-sans;
-                    font-size: 14.5px;
+                    font-size: Theme.text-xl;
                     font-weight: 600;
                     letter-spacing: -0.1px;
                     color: Theme.ink;
@@ -352,7 +352,7 @@ export component Sidebar inherits Rectangle {
                 if !collapsed: Text {
                     text: "Open File";
                     font-family: Theme.font-sans;
-                    font-size: 13px;
+                    font-size: Theme.text-base;
                     font-weight: 600;
                     color: #FFFFFF;
                     vertical-alignment: center;
@@ -417,7 +417,7 @@ export component Sidebar inherits Rectangle {
                     if !collapsed: Text {
                         text: "OPEN (" + root.open-docs.length + ")";
                         font-family: Theme.font-sans;
-                        font-size: 10px;
+                        font-size: Theme.text-2xs;
                         font-weight: 700;
                         letter-spacing: 1.1px;
                         color: Theme.ink-faint;
@@ -442,7 +442,7 @@ export component Sidebar inherits Rectangle {
                     Text {
                         text: "QUICK CREATE";
                         font-family: Theme.font-sans;
-                        font-size: 10px;
+                        font-size: Theme.text-2xs;
                         font-weight: 700;
                         letter-spacing: 1.1px;
                         color: Theme.ink-faint;
@@ -478,7 +478,7 @@ export component Sidebar inherits Rectangle {
                         Text {
                             text: "WORKSPACES";
                             font-family: Theme.font-sans;
-                            font-size: 10px;
+                            font-size: Theme.text-2xs;
                             font-weight: 700;
                             letter-spacing: 1.1px;
                             color: Theme.ink-faint;

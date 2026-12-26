@@ -27,7 +27,7 @@ component ShortcutRow inherits HorizontalLayout {
     Text {
         text: root.label;
         font-family: Theme.font-sans;
-        font-size: 12.5px;
+        font-size: Theme.text-body;
         color: Theme.ink;
         vertical-alignment: center;
         horizontal-stretch: 1;
@@ -48,7 +48,7 @@ component ShortcutRow inherits HorizontalLayout {
             Text {
                 text: root.keys;
                 font-family: Theme.font-mono;
-                font-size: 11px;
+                font-size: Theme.text-xs;
                 font-weight: 600;
                 color: Theme.ink-soft;
                 vertical-alignment: center;
@@ -1259,7 +1259,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: "Keyboard Shortcuts";
                                 font-family: Theme.font-sans;
-                                font-size: 18px;
+                                font-size: Theme.text-title;
                                 font-weight: 700;
                                 color: Theme.ink;
                                 vertical-alignment: center;
@@ -1288,7 +1288,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "NAVIGATION";
                                         font-family: Theme.font-sans;
-                                        font-size: 10px;
+                                        font-size: Theme.text-2xs;
                                         font-weight: 700;
                                         letter-spacing: 1.1px;
                                         color: Candy.sky;
@@ -1306,7 +1306,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "ZOOM & VIEW";
                                         font-family: Theme.font-sans;
-                                        font-size: 10px;
+                                        font-size: Theme.text-2xs;
                                         font-weight: 700;
                                         letter-spacing: 1.1px;
                                         color: Candy.grape;
@@ -1326,7 +1326,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "DOCUMENT & EDITING";
                                         font-family: Theme.font-sans;
-                                        font-size: 10px;
+                                        font-size: Theme.text-2xs;
                                         font-weight: 700;
                                         letter-spacing: 1.1px;
                                         color: Candy.mint;
@@ -1344,7 +1344,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "PRESENTATION (PPTX)";
                                         font-family: Theme.font-sans;
-                                        font-size: 10px;
+                                        font-size: Theme.text-2xs;
                                         font-weight: 700;
                                         letter-spacing: 1.1px;
                                         color: Candy.slide-orange;
@@ -1361,7 +1361,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "SPREADSHEET (XLSX / CSV)";
                                         font-family: Theme.font-sans;
-                                        font-size: 10px;
+                                        font-size: Theme.text-2xs;
                                         font-weight: 700;
                                         letter-spacing: 1.1px;
                                         color: Candy.sheet-green;
@@ -1422,14 +1422,14 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: "Organize Pages";
                                     font-family: Theme.font-sans;
-                                    font-size: 18px;
+                                    font-size: Theme.text-title;
                                     font-weight: 700;
                                     color: Theme.ink;
                                 }
                                 Text {
                                     text: "Drag pages to reorder · Click to select · " + root.page-manager-selected-count + " of " + root.page-count + " selected";
                                     font-family: Theme.font-sans;
-                                    font-size: 12px;
+                                    font-size: Theme.text-md;
                                     color: Theme.ink-soft;
                                 }
                             }
@@ -1565,7 +1565,7 @@ export component MainWindow inherits Window {
                                         Text {
                                             text: pg.label;
                                             font-family: Theme.font-mono;
-                                            font-size: 12px;
+                                            font-size: Theme.text-md;
                                             font-weight: 600;
                                             color: Theme.ink-soft;
                                             horizontal-alignment: center;
@@ -1599,7 +1599,7 @@ export component MainWindow inherits Window {
                                         height: 20px;
                                         text: "Page " + pg.label;
                                         font-family: Theme.font-sans;
-                                        font-size: 11.5px;
+                                        font-size: Theme.text-sm;
                                         font-weight: pg.selected ? 700 : 500;
                                         color: pg.selected ? Candy.tomato : Theme.ink-soft;
                                         horizontal-alignment: center;
@@ -1757,14 +1757,14 @@ export component MainWindow inherits Window {
                         spacing: 14px;
 
                         HorizontalLayout {
-                            Text { text: "Split PDF"; font-family: Theme.font-sans; font-size: 18px; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: "Split PDF"; font-family: Theme.font-sans; font-size: Theme.text-title; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
                             IconBtn { btn-size: 28px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.split-modal-open = false; } }
                         }
 
                         Text {
                             text: "Split this " + root.page-count + "-page document into separate files every N pages:";
                             font-family: Theme.font-sans;
-                            font-size: 12.5px;
+                            font-size: Theme.text-body;
                             color: Theme.ink-soft;
                             wrap: word-wrap;
                         }
@@ -1786,7 +1786,7 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: preset.label;
                                     font-family: Theme.font-sans;
-                                    font-size: 11.5px;
+                                    font-size: Theme.text-sm;
                                     font-weight: root.split-every-pages == preset.v ? 700 : 500;
                                     color: root.split-every-pages == preset.v ? Theme.pill-active-ink : Theme.ink-soft;
                                     horizontal-alignment: center;
@@ -1809,7 +1809,7 @@ export component MainWindow inherits Window {
                                 height: parent.height;
                                 text <=> root.split-every-pages;
                                 font-family: Theme.font-mono;
-                                font-size: 12.5px;
+                                font-size: Theme.text-body;
                                 color: Theme.ink;
                                 vertical-alignment: center;
                             }
@@ -1862,7 +1862,7 @@ export component MainWindow inherits Window {
                         spacing: 12px;
 
                         HorizontalLayout {
-                            Text { text: "Place Signature"; font-family: Theme.font-sans; font-size: 18px; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: "Place Signature"; font-family: Theme.font-sans; font-size: Theme.text-title; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
                             IconBtn { btn-size: 28px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.signature-modal-open = false; } }
                         }
 
@@ -1883,7 +1883,7 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: m.label;
                                     font-family: Theme.font-sans;
-                                    font-size: 12px;
+                                    font-size: Theme.text-md;
                                     font-weight: root.sig-mode == m.id ? 700 : 500;
                                     color: root.sig-mode == m.id ? Theme.pill-active-ink : Theme.ink-soft;
                                     horizontal-alignment: center;
@@ -1905,7 +1905,7 @@ export component MainWindow inherits Window {
                             if root.sig-path-preview == "": Text {
                                 text: "Sign here with your mouse or trackpad";
                                 font-family: Theme.font-sans;
-                                font-size: 12.5px;
+                                font-size: Theme.text-body;
                                 color: #17203355;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -1956,8 +1956,8 @@ export component MainWindow inherits Window {
                                 border-width: 1px;
                                 border-color: Theme.rim;
                                 TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { sgt-in.focus(); } }
-                                if root.sig-typed-name == "": Text { x: 12px; height: parent.height; text: "Type your full name..."; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-faint; vertical-alignment: center; }
-                                sgt-in := TextInput { x: 12px; width: parent.width - 24px; height: parent.height; text <=> root.sig-typed-name; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink; vertical-alignment: center; }
+                                if root.sig-typed-name == "": Text { x: 12px; height: parent.height; text: "Type your full name..."; font-family: Theme.font-sans; font-size: Theme.text-base; color: Theme.ink-faint; vertical-alignment: center; }
+                                sgt-in := TextInput { x: 12px; width: parent.width - 24px; height: parent.height; text <=> root.sig-typed-name; font-family: Theme.font-sans; font-size: Theme.text-base; color: Theme.ink; vertical-alignment: center; }
                             }
                             Rectangle {
                                 vertical-stretch: 1;
@@ -1988,7 +1988,7 @@ export component MainWindow inherits Window {
                                 alignment: center;
                                 spacing: 10px;
                                 HorizontalLayout { alignment: center; Icon { data: Icons.signature; icon-size: 32px; tint: Theme.ink-soft; } }
-                                Text { text: "Import a PNG, JPEG, or PDF signature"; font-family: Theme.font-sans; font-size: 13px; color: Theme.ink-soft; horizontal-alignment: center; }
+                                Text { text: "Import a PNG, JPEG, or PDF signature"; font-family: Theme.font-sans; font-size: Theme.text-base; color: Theme.ink-soft; horizontal-alignment: center; }
                                 HorizontalLayout {
                                     alignment: center;
                                     CandyPill {
@@ -2008,7 +2008,7 @@ export component MainWindow inherits Window {
                         // Placement selector
                         HorizontalLayout {
                             spacing: 5px;
-                            Text { text: "PLACE:"; font-family: Theme.font-sans; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; color: Theme.ink-faint; vertical-alignment: center; }
+                            Text { text: "PLACE:"; font-family: Theme.font-sans; font-size: Theme.text-2xs; font-weight: 700; letter-spacing: 0.9px; color: Theme.ink-faint; vertical-alignment: center; }
                             for pl in [
                                 { label: "Bottom Left", id: 0 },
                                 { label: "Bottom Center", id: 1 },
@@ -2024,7 +2024,7 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: pl.label;
                                     font-family: Theme.font-sans;
-                                    font-size: 10px;
+                                    font-size: Theme.text-2xs;
                                     font-weight: root.sig-placement == pl.id ? 700 : 500;
                                     color: root.sig-placement == pl.id ? Theme.pill-active-ink : Theme.ink-soft;
                                     horizontal-alignment: center;
@@ -2089,7 +2089,7 @@ export component MainWindow inherits Window {
                         spacing: 12px;
 
                         HorizontalLayout {
-                            Text { text: "Fill Form Fields"; font-family: Theme.font-sans; font-size: 18px; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                            Text { text: "Fill Form Fields"; font-family: Theme.font-sans; font-size: Theme.text-title; font-weight: 700; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
                             IconBtn { btn-size: 28px; icon: Icons.x; icon-tint: Theme.ink-soft; clicked => { root.forms-modal-open = false; } }
                         }
 
@@ -2101,8 +2101,8 @@ export component MainWindow inherits Window {
                                 alignment: center;
                                 spacing: 8px;
                                 HorizontalLayout { alignment: center; Icon { data: Icons.form-input; icon-size: 28px; tint: Theme.ink-faint; } }
-                                Text { text: "No interactive form fields"; font-family: Theme.font-sans; font-size: 14px; font-weight: 600; color: Theme.ink-soft; horizontal-alignment: center; }
-                                Text { text: "This PDF has no fillable text boxes or checkboxes."; font-family: Theme.font-sans; font-size: 12px; color: Theme.ink-faint; horizontal-alignment: center; }
+                                Text { text: "No interactive form fields"; font-family: Theme.font-sans; font-size: Theme.text-xl; font-weight: 600; color: Theme.ink-soft; horizontal-alignment: center; }
+                                Text { text: "This PDF has no fillable text boxes or checkboxes."; font-family: Theme.font-sans; font-size: Theme.text-md; color: Theme.ink-faint; horizontal-alignment: center; }
                             }
                         }
 
@@ -2133,8 +2133,8 @@ export component MainWindow inherits Window {
 
                                             HorizontalLayout {
                                                 spacing: 6px;
-                                                Text { text: ff.name; font-family: Theme.font-sans; font-size: 12px; font-weight: 600; color: Theme.ink; horizontal-stretch: 1; overflow: elide; }
-                                                Text { text: ff.kind + " · p." + (ff.page + 1); font-family: Theme.font-mono; font-size: 10px; color: Theme.ink-faint; vertical-alignment: center; }
+                                                Text { text: ff.name; font-family: Theme.font-sans; font-size: Theme.text-md; font-weight: 600; color: Theme.ink; horizontal-stretch: 1; overflow: elide; }
+                                                Text { text: ff.kind + " · p." + (ff.page + 1); font-family: Theme.font-mono; font-size: Theme.text-2xs; color: Theme.ink-faint; vertical-alignment: center; }
                                             }
 
                                             if ff.kind != "checkbox" && ff.kind != "signature": Rectangle {
@@ -2150,7 +2150,7 @@ export component MainWindow inherits Window {
                                                     text: ff.value;
                                                     enabled: !ff.read-only;
                                                     font-family: Theme.font-sans;
-                                                    font-size: 12px;
+                                                    font-size: Theme.text-md;
                                                     color: Theme.ink;
                                                     vertical-alignment: center;
                                                     edited => { root.form-field-set-text(fidx, self.text); }
@@ -2269,7 +2269,7 @@ export component MainWindow inherits Window {
                                     height: parent.height;
                                     text: "Task title...";
                                     font-family: Theme.font-sans;
-                                    font-size: 20px;
+                                    font-size: Theme.text-heading;
                                     font-weight: 700;
                                     color: Theme.ink-faint;
                                     vertical-alignment: center;
@@ -2286,7 +2286,7 @@ export component MainWindow inherits Window {
                                         height: 100%;
                                         text <=> root.active-note-title;
                                         font-family: Theme.font-sans;
-                                        font-size: 20px;
+                                        font-size: Theme.text-heading;
                                         font-weight: 700;
                                         color: Theme.ink;
                                         vertical-alignment: center;
@@ -2347,7 +2347,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "NOTES";
                                         font-family: Theme.font-sans;
-                                        font-size: 10px;
+                                        font-size: Theme.text-2xs;
                                         font-weight: 700;
                                         letter-spacing: 1.0px;
                                         color: Theme.ink-faint;
@@ -2373,7 +2373,7 @@ export component MainWindow inherits Window {
                                             width: parent.width - 24px;
                                             text: "Add notes or details...";
                                             font-family: Theme.font-sans;
-                                            font-size: 13px;
+                                            font-size: Theme.text-base;
                                             color: Theme.ink-faint;
                                         }
 
@@ -2384,7 +2384,7 @@ export component MainWindow inherits Window {
                                             height: parent.height - 20px;
                                             text <=> root.active-note-body;
                                             font-family: Theme.font-sans;
-                                            font-size: 13px;
+                                            font-size: Theme.text-base;
                                             color: Theme.ink;
                                             wrap: word-wrap;
                                             single-line: false;
@@ -2399,7 +2399,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "CHECKLIST";
                                         font-family: Theme.font-sans;
-                                        font-size: 10px;
+                                        font-size: Theme.text-2xs;
                                         font-weight: 700;
                                         letter-spacing: 1.0px;
                                         color: Theme.ink-faint;
@@ -2445,7 +2445,7 @@ export component MainWindow inherits Window {
                                                 Text {
                                                     text: sub.text;
                                                     font-family: Theme.font-sans;
-                                                    font-size: 12.5px;
+                                                    font-size: Theme.text-body;
                                                     color: sub.done ? Theme.ink-faint : Theme.ink;
                                                     vertical-alignment: center;
                                                     horizontal-stretch: 1;
@@ -2488,7 +2488,7 @@ export component MainWindow inherits Window {
                                                 height: parent.height;
                                                 text: "Add checklist item + Enter";
                                                 font-family: Theme.font-sans;
-                                                font-size: 12px;
+                                                font-size: Theme.text-md;
                                                 color: Theme.ink-faint;
                                                 vertical-alignment: center;
                                             }
@@ -2498,7 +2498,7 @@ export component MainWindow inherits Window {
                                                 height: parent.height;
                                                 text <=> root.new-subtask-text;
                                                 font-family: Theme.font-sans;
-                                                font-size: 12px;
+                                                font-size: Theme.text-md;
                                                 color: Theme.ink;
                                                 vertical-alignment: center;
                                                 accepted => {
@@ -2538,7 +2538,7 @@ export component MainWindow inherits Window {
                                             Text {
                                                 text: "LIST";
                                                 font-family: Theme.font-sans;
-                                                font-size: 10px;
+                                                font-size: Theme.text-2xs;
                                                 font-weight: 700;
                                                 letter-spacing: 1.0px;
                                                 color: Theme.ink-faint;
@@ -2572,7 +2572,7 @@ export component MainWindow inherits Window {
                                                 height: parent.height;
                                                 text <=> root.popup-new-list-name;
                                                 font-family: Theme.font-sans;
-                                                font-size: 11.5px;
+                                                font-size: Theme.text-sm;
                                                 color: Theme.ink;
                                                 vertical-alignment: center;
                                                 init => { self.focus(); }
@@ -2589,7 +2589,7 @@ export component MainWindow inherits Window {
                                                 height: parent.height;
                                                 text: "New list + Enter";
                                                 font-family: Theme.font-sans;
-                                                font-size: 11px;
+                                                font-size: Theme.text-xs;
                                                 color: Theme.ink-faint;
                                                 vertical-alignment: center;
                                             }
@@ -2630,7 +2630,7 @@ export component MainWindow inherits Window {
                                                         Text {
                                                             text: root.task-lists[idx].name;
                                                             font-family: Theme.font-sans;
-                                                            font-size: 11.5px;
+                                                            font-size: Theme.text-sm;
                                                             font-weight: is-selected ? 700 : 500;
                                                             color: is-selected ? Theme.pill-active-ink : Theme.ink-soft;
                                                             overflow: elide;
@@ -2656,7 +2656,7 @@ export component MainWindow inherits Window {
                                         Text {
                                             text: "DUE DATE";
                                             font-family: Theme.font-sans;
-                                            font-size: 10px;
+                                            font-size: Theme.text-2xs;
                                             font-weight: 700;
                                             letter-spacing: 1.0px;
                                             color: Theme.ink-faint;
@@ -2688,7 +2688,7 @@ export component MainWindow inherits Window {
                                                 Text {
                                                     text: preset.label;
                                                     font-family: Theme.font-sans;
-                                                    font-size: 11px;
+                                                    font-size: Theme.text-xs;
                                                     font-weight: is-selected ? 700 : 500;
                                                     color: is-selected ? Theme.pill-active-ink : Theme.ink-soft;
                                                     horizontal-alignment: center;
@@ -2719,7 +2719,7 @@ export component MainWindow inherits Window {
                                                 height: parent.height;
                                                 text: "YYYY-MM-DD";
                                                 font-family: Theme.font-mono;
-                                                font-size: 11.5px;
+                                                font-size: Theme.text-sm;
                                                 color: Theme.ink-faint;
                                                 vertical-alignment: center;
                                             }
@@ -2729,7 +2729,7 @@ export component MainWindow inherits Window {
                                                 height: parent.height;
                                                 text <=> root.active-task-due;
                                                 font-family: Theme.font-mono;
-                                                font-size: 11.5px;
+                                                font-size: Theme.text-sm;
                                                 color: Theme.ink;
                                                 vertical-alignment: center;
                                                 edited => { root.active-note-dirty = true; }
@@ -2745,7 +2745,7 @@ export component MainWindow inherits Window {
                                         Text {
                                             text: "TAGS";
                                             font-family: Theme.font-sans;
-                                            font-size: 10px;
+                                            font-size: Theme.text-2xs;
                                             font-weight: 700;
                                             letter-spacing: 1.0px;
                                             color: Theme.ink-faint;
@@ -2779,7 +2779,7 @@ export component MainWindow inherits Window {
                                             height: parent.height;
                                             text <=> root.popup-new-tag-name;
                                             font-family: Theme.font-sans;
-                                            font-size: 11.5px;
+                                            font-size: Theme.text-sm;
                                             color: Theme.ink;
                                             vertical-alignment: center;
                                             init => { self.focus(); }
@@ -2796,7 +2796,7 @@ export component MainWindow inherits Window {
                                             height: parent.height;
                                             text: "New tag + Enter";
                                             font-family: Theme.font-sans;
-                                            font-size: 11px;
+                                            font-size: Theme.text-xs;
                                             color: Theme.ink-faint;
                                             vertical-alignment: center;
                                         }
@@ -2823,7 +2823,7 @@ export component MainWindow inherits Window {
                                                 Text {
                                                     text: "#" + root.active-task-tag-rows[idx].name;
                                                     font-family: Theme.font-sans;
-                                                    font-size: 11px;
+                                                    font-size: Theme.text-xs;
                                                     font-weight: is-selected ? 700 : 500;
                                                     color: is-selected ? Theme.pill-active-ink : Theme.ink-soft;
                                                     horizontal-alignment: center;
@@ -2949,7 +2949,7 @@ export component MainWindow inherits Window {
                                         height: 100%;
                                         text <=> root.active-note-title;
                                         font-family: Theme.font-sans;
-                                        font-size: 20px;
+                                        font-size: Theme.text-heading;
                                         font-weight: 700;
                                         color: WorkspacePalette.tone-ink(root.active-note-tone);
                                         vertical-alignment: center;
@@ -3018,7 +3018,7 @@ export component MainWindow inherits Window {
                                     width: parent.width - 28px;
                                     text: "Write on this sticky note...";
                                     font-family: Theme.font-sans;
-                                    font-size: 14.5px;
+                                    font-size: Theme.text-xl;
                                     color: WorkspacePalette.tone-ink(root.active-note-tone).with-alpha(0.45);
                                 }
 
@@ -3029,7 +3029,7 @@ export component MainWindow inherits Window {
                                     height: Math.max(st-flick.height - 24px, self.preferred-height);
                                     text <=> root.active-note-body;
                                     font-family: Theme.font-sans;
-                                    font-size: 14.5px;
+                                    font-size: Theme.text-xl;
                                     color: WorkspacePalette.tone-ink(root.active-note-tone);
                                     wrap: word-wrap;
                                     single-line: false;
@@ -3131,14 +3131,14 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: root.tool-modal-title;
                                     font-family: Theme.font-display;
-                                    font-size: 20px;
+                                    font-size: Theme.text-heading;
                                     font-weight: 700;
                                     color: Theme.ink;
                                 }
                                 Text {
                                     text: root.tool-modal-subtitle;
                                     font-family: Theme.font-sans;
-                                    font-size: 12px;
+                                    font-size: Theme.text-md;
                                     color: Theme.ink-soft;
                                     wrap: word-wrap;
                                 }
@@ -3165,7 +3165,7 @@ export component MainWindow inherits Window {
                                     ? ("INPUT FILES (" + root.tool-files.length + ")")
                                     : "INPUT FILE";
                                 font-family: Theme.font-sans;
-                                font-size: 10.5px;
+                                font-size: Theme.text-xs;
                                 font-weight: 700;
                                 letter-spacing: 0.9px;
                                 color: Theme.ink-faint;
@@ -3197,7 +3197,7 @@ export component MainWindow inherits Window {
                             if root.tool-files.length == 0: Text {
                                 text: "No file selected yet.";
                                 font-family: Theme.font-sans;
-                                font-size: 12px;
+                                font-size: Theme.text-md;
                                 color: Theme.ink-faint;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -3219,7 +3219,7 @@ export component MainWindow inherits Window {
                                         Text {
                                             text: fp;
                                             font-family: Theme.font-mono;
-                                            font-size: 11px;
+                                            font-size: Theme.text-xs;
                                             color: Theme.ink;
                                             overflow: elide;
                                             vertical-alignment: center;
@@ -3256,13 +3256,13 @@ export component MainWindow inherits Window {
                         if root.tool-modal-kind == 1: Text {
                             text: "PDFs are combined from top to bottom. Use the arrows to reorder.";
                             font-family: Theme.font-sans;
-                            font-size: 12px;
+                            font-size: Theme.text-md;
                             color: Theme.ink-soft;
                         }
 
                         if root.tool-modal-kind == 2: HorizontalLayout {
                             spacing: 8px;
-                            Text { text: "Pages per file"; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: "Pages per file"; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
                             DeskChip { label: "1"; selected: root.tool-split-every == 1; clicked => { root.tool-split-every = 1; } }
                             DeskChip { label: "2"; selected: root.tool-split-every == 2; clicked => { root.tool-split-every = 2; } }
                             DeskChip { label: "5"; selected: root.tool-split-every == 5; clicked => { root.tool-split-every = 5; } }
@@ -3271,7 +3271,7 @@ export component MainWindow inherits Window {
 
                         if root.tool-modal-kind == 3: HorizontalLayout {
                             spacing: 8px;
-                            Text { text: "Resolution (DPI)"; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: "Resolution (DPI)"; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
                             DeskChip { label: "Auto"; selected: root.tool-image-dpi == 0; clicked => { root.tool-image-dpi = 0; } }
                             DeskChip { label: "72"; selected: root.tool-image-dpi == 72; clicked => { root.tool-image-dpi = 72; } }
                             DeskChip { label: "150"; selected: root.tool-image-dpi == 150; clicked => { root.tool-image-dpi = 150; } }
@@ -3281,7 +3281,7 @@ export component MainWindow inherits Window {
                         if root.tool-modal-kind == 4: Text {
                             text: "Supports .docx, .xlsx, .pptx, and .rtf converted directly on-device. Legacy .doc/.xls/.ppt files should be resaved in modern format first.";
                             font-family: Theme.font-sans;
-                            font-size: 12px;
+                            font-size: Theme.text-md;
                             color: Theme.ink-soft;
                             wrap: word-wrap;
                         }
@@ -3290,7 +3290,7 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             HorizontalLayout {
                                 spacing: 8px;
-                                Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
                                     horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
                                     TextInput {
@@ -3299,7 +3299,7 @@ export component MainWindow inherits Window {
                                         height: parent.height;
                                         text <=> root.tool-open-password;
                                         input-type: root.tool-show-password ? InputType.text : InputType.password;
-                                        font-size: 12.5px;
+                                        font-size: Theme.text-body;
                                         color: Theme.ink;
                                         vertical-alignment: center;
                                         edited => { root.tool-inline-error = ""; }
@@ -3314,7 +3314,7 @@ export component MainWindow inherits Window {
                             }
                             HorizontalLayout {
                                 spacing: 8px;
-                                Text { text: "Confirm password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Text { text: "Confirm password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
                                     horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
                                     TextInput {
@@ -3323,7 +3323,7 @@ export component MainWindow inherits Window {
                                         height: parent.height;
                                         text <=> root.tool-confirm-password;
                                         input-type: root.tool-show-password ? InputType.text : InputType.password;
-                                        font-size: 12.5px;
+                                        font-size: Theme.text-body;
                                         color: Theme.ink;
                                         vertical-alignment: center;
                                         edited => { root.tool-inline-error = ""; }
@@ -3334,7 +3334,7 @@ export component MainWindow inherits Window {
                             if root.tool-inline-error != "": Text {
                                 text: root.tool-inline-error;
                                 font-family: Theme.font-sans;
-                                font-size: 11.5px;
+                                font-size: Theme.text-sm;
                                 font-weight: 500;
                                 color: Candy.tomato;
                                 wrap: word-wrap;
@@ -3345,7 +3345,7 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             HorizontalLayout {
                                 spacing: 8px;
-                                Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
                                     horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
                                     TextInput {
@@ -3354,7 +3354,7 @@ export component MainWindow inherits Window {
                                         height: parent.height;
                                         text <=> root.tool-open-password;
                                         input-type: root.tool-show-password ? InputType.text : InputType.password;
-                                        font-size: 12.5px;
+                                        font-size: Theme.text-body;
                                         color: Theme.ink;
                                         vertical-alignment: center;
                                         edited => { root.tool-inline-error = ""; }
@@ -3370,7 +3370,7 @@ export component MainWindow inherits Window {
                             if root.tool-inline-error != "": Text {
                                 text: root.tool-inline-error;
                                 font-family: Theme.font-sans;
-                                font-size: 11.5px;
+                                font-size: Theme.text-sm;
                                 font-weight: 500;
                                 color: root.tool-inline-error == "This file has extra restrictions. Enter its owner password too."
                                     ? (Theme.dark ? #FCD34D : #B45309)
@@ -3379,7 +3379,7 @@ export component MainWindow inherits Window {
                             }
                             if root.tool-needs-owner-pw: HorizontalLayout {
                                 spacing: 8px;
-                                Text { text: "Owner password"; width: 128px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Text { text: "Owner password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
                                     horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
                                     TextInput {
@@ -3388,7 +3388,7 @@ export component MainWindow inherits Window {
                                         height: parent.height;
                                         text <=> root.tool-owner-password;
                                         input-type: root.tool-show-password ? InputType.text : InputType.password;
-                                        font-size: 12.5px;
+                                        font-size: Theme.text-body;
                                         color: Theme.ink;
                                         vertical-alignment: center;
                                         edited => { root.tool-inline-error = ""; }
@@ -3402,22 +3402,22 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "Action"; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { text: "Action"; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
                                 DeskChip { label: "Rotate"; selected: root.tool-rotate-mode == 0; clicked => { root.tool-rotate-mode = 0; } }
                                 DeskChip { label: "Extract"; selected: root.tool-rotate-mode == 1; clicked => { root.tool-rotate-mode = 1; } }
                                 DeskChip { label: "Both"; selected: root.tool-rotate-mode == 2; clicked => { root.tool-rotate-mode = 2; } }
                             }
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: "Pages (e.g. all, 1,3-5)"; width: 150px; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; }
+                                Text { text: "Pages (e.g. all, 1,3-5)"; width: 150px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
                                     horizontal-stretch: 1; height: 32px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.tool-page-spec; font-family: Theme.font-mono; font-size: 12px; color: Theme.ink; vertical-alignment: center; }
+                                    TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.tool-page-spec; font-family: Theme.font-mono; font-size: Theme.text-md; color: Theme.ink; vertical-alignment: center; }
                                 }
                             }
                             if root.tool-rotate-mode != 1: HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "Rotation"; font-family: Theme.font-sans; font-size: 12.5px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { text: "Rotation"; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
                                 DeskChip { label: "90° CW"; selected: root.tool-rotate-deg == 90; clicked => { root.tool-rotate-deg = 90; } }
                                 DeskChip { label: "180°"; selected: root.tool-rotate-deg == 180; clicked => { root.tool-rotate-deg = 180; } }
                                 DeskChip { label: "90° CCW"; selected: root.tool-rotate-deg == 270; clicked => { root.tool-rotate-deg = 270; } }
@@ -3430,7 +3430,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: root.tool-progress-text != "" ? root.tool-progress-text : "Processing…";
                                 font-family: Theme.font-sans;
-                                font-size: 11.5px;
+                                font-size: Theme.text-sm;
                                 color: Theme.ink-soft;
                             }
                             Rectangle {
@@ -3497,7 +3497,7 @@ export component MainWindow inherits Window {
                         Text {
                             text: "Unsaved Changes";
                             font-family: Theme.font-display;
-                            font-size: 19px;
+                            font-size: Theme.text-heading;
                             font-weight: 700;
                             color: Theme.ink;
                         }
@@ -3505,7 +3505,7 @@ export component MainWindow inherits Window {
                         Text {
                             text: root.confirm-unsaved-file-name + " has unsaved edits. Close anyway and discard changes?";
                             font-family: Theme.font-sans;
-                            font-size: 12.5px;
+                            font-size: Theme.text-body;
                             color: Theme.ink-soft;
                             wrap: word-wrap;
                         }
@@ -3550,7 +3550,7 @@ export component MainWindow inherits Window {
                         Text {
                             text: "Password Required";
                             font-family: Theme.font-sans;
-                            font-size: 18px;
+                            font-size: Theme.text-title;
                             font-weight: 700;
                             color: Theme.ink;
                         }
@@ -3560,7 +3560,7 @@ export component MainWindow inherits Window {
                                 ? ("Incorrect password for " + root.password-file-name + ". Try again.")
                                 : (root.password-file-name + " is encrypted.");
                             font-family: Theme.font-sans;
-                            font-size: 12.5px;
+                            font-size: Theme.text-body;
                             color: root.password-wrong ? Candy.tomato : Theme.ink-soft;
                             wrap: word-wrap;
                         }
@@ -3586,7 +3586,7 @@ export component MainWindow inherits Window {
                                 text <=> root.password-input;
                                 input-type: password;
                                 font-family: Theme.font-sans;
-                                font-size: 13px;
+                                font-size: Theme.text-base;
                                 color: Theme.ink;
                                 vertical-alignment: center;
                                 accepted => { root.submit-password(root.password-input); }
@@ -3642,7 +3642,7 @@ export component MainWindow inherits Window {
                         Text {
                             text: "Drop to open document";
                             font-family: Theme.font-sans;
-                            font-size: 18px;
+                            font-size: Theme.text-title;
                             font-weight: 700;
                             color: Theme.ink;
                             horizontal-alignment: center;
@@ -3651,7 +3651,7 @@ export component MainWindow inherits Window {
                         if root.drag-overlay-text != "": Text {
                             text: root.drag-overlay-text;
                             font-family: Theme.font-sans;
-                            font-size: 12.5px;
+                            font-size: Theme.text-body;
                             color: Theme.ink-soft;
                             horizontal-alignment: center;
                             overflow: elide;
@@ -3702,7 +3702,7 @@ export component MainWindow inherits Window {
                     Text {
                         text: root.toast-text;
                         font-family: Theme.font-sans;
-                        font-size: 13px;
+                        font-size: Theme.text-base;
                         font-weight: 700;
                         color: #FFFFFF;
                         vertical-alignment: center;
@@ -3720,7 +3720,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: "Open result";
                                 font-family: Theme.font-sans;
-                                font-size: 11.5px;
+                                font-size: Theme.text-sm;
                                 font-weight: 700;
                                 color: #FFFFFF;
                                 vertical-alignment: center;
@@ -3757,7 +3757,7 @@ export component MainWindow inherits Window {
                 if !root.present-blackout && !root.present-has-image: Text {
                     text: "Rendering slide " + (root.current-page + 1) + "...";
                     font-family: Theme.font-sans;
-                    font-size: 15px;
+                    font-size: Theme.text-2xl;
                     color: #FFFFFF99;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -3861,7 +3861,7 @@ export component MainWindow inherits Window {
                             Text {
                                 text: "Slide " + (root.current-page + 1) + " / " + root.page-count;
                                 font-family: Theme.font-mono;
-                                font-size: 12px;
+                                font-size: Theme.text-md;
                                 font-weight: 600;
                                 color: #FFFFFFE8;
                                 height: parent.height;

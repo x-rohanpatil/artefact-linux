@@ -63,7 +63,7 @@ component ToolBentoTile inherits Rectangle {
         Text {
             text: root.title;
             font-family: Theme.font-display;
-            font-size: Theme.clean ? 18px : 24px;
+            font-size: Theme.clean ? Theme.text-title : Theme.text-display;
             font-weight: Theme.clean ? 700 : 600;
             color: root.text-color;
         }
@@ -71,7 +71,7 @@ component ToolBentoTile inherits Rectangle {
         Text {
             text: root.subtitle;
             font-family: Theme.font-sans;
-            font-size: 12.5px;
+            font-size: Theme.text-body;
             color: root.text-color.with-alpha(0.84);
             wrap: word-wrap;
         }
@@ -183,7 +183,7 @@ component RecentDocCard inherits Rectangle {
                         Text {
                             text: doc.kind;
                             font-family: Theme.font-sans;
-                            font-size: 9.5px;
+                            font-size: Theme.text-micro;
                             font-weight: 700;
                             letter-spacing: 0.4px;
                             color: #FFFFFF;
@@ -208,7 +208,7 @@ component RecentDocCard inherits Rectangle {
                 Text {
                     text: doc.name;
                     font-family: Theme.font-sans;
-                    font-size: 13.5px;
+                    font-size: Theme.text-lg;
                     font-weight: 700;
                     color: Theme.paper-ink;
                     overflow: elide;
@@ -239,7 +239,7 @@ component RecentDocCard inherits Rectangle {
                     + (doc.size-label != "" ? " · " + doc.size-label : "")
                     + (doc.pages-label != "" ? " · " + doc.pages-label : "");
                 font-family: Theme.font-sans;
-                font-size: 11.5px;
+                font-size: Theme.text-sm;
                 color: Theme.ink-soft;
                 overflow: elide;
                 vertical-alignment: center;
@@ -283,7 +283,7 @@ component NotePreviewCard inherits Rectangle {
             Text {
                 text: note.title != "" ? note.title : (note.is-list ? "Untitled List" : (note.is-sticky ? "Sticky Note" : "Untitled Note"));
                 font-family: Theme.font-sans;
-                font-size: 15.5px;
+                font-size: Theme.text-2xl;
                 font-weight: 700;
                 color: root.card-accent;
                 horizontal-stretch: 1;
@@ -305,7 +305,7 @@ component NotePreviewCard inherits Rectangle {
         Text {
             text: note.summary;
             font-family: Theme.font-sans;
-            font-size: 12.5px;
+            font-size: Theme.text-body;
             color: root.card-ink.with-alpha(0.82);
             wrap: word-wrap;
             vertical-stretch: 1;
@@ -318,7 +318,7 @@ component NotePreviewCard inherits Rectangle {
             Text {
                 text: note.date-label;
                 font-family: Theme.font-sans;
-                font-size: 11px;
+                font-size: Theme.text-xs;
                 color: root.card-ink.with-alpha(0.60);
                 vertical-alignment: center;
                 overflow: elide;
@@ -421,7 +421,7 @@ export component DashboardView inherits Flickable {
                 Text {
                     text: "RECENT DOCUMENTS";
                     font-family: Theme.font-sans;
-                    font-size: 11px;
+                    font-size: Theme.text-xs;
                     font-weight: 700;
                     letter-spacing: 1.2px;
                     color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FF99 : #17203399);
@@ -430,7 +430,7 @@ export component DashboardView inherits Flickable {
                 Text {
                     text: root.recents.length + " files";
                     font-family: Theme.font-sans;
-                    font-size: 12px;
+                    font-size: Theme.text-md;
                     color: Theme.ink-soft;
                 }
             }
@@ -448,7 +448,7 @@ export component DashboardView inherits Flickable {
                     Text {
                         text: "No documents open yet";
                         font-family: Theme.font-sans;
-                        font-size: 15px;
+                        font-size: Theme.text-2xl;
                         font-weight: 600;
                         color: Theme.ink;
                         horizontal-alignment: center;
@@ -456,7 +456,7 @@ export component DashboardView inherits Flickable {
                     Text {
                         text: "Press Ctrl+O or drop a PDF, DOCX, PPTX, XLSX, or Markdown file to get started.";
                         font-family: Theme.font-sans;
-                        font-size: 12.5px;
+                        font-size: Theme.text-body;
                         color: Theme.ink-soft;
                         horizontal-alignment: center;
                     }
@@ -494,7 +494,7 @@ export component DashboardView inherits Flickable {
                 Text {
                     text: "NOTES & CHECKLISTS";
                     font-family: Theme.font-sans;
-                    font-size: 11px;
+                    font-size: Theme.text-xs;
                     font-weight: 700;
                     letter-spacing: 1.2px;
                     color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FF99 : #17203399);
@@ -503,7 +503,7 @@ export component DashboardView inherits Flickable {
                 Text {
                     text: root.notes.length + " cards";
                     font-family: Theme.font-sans;
-                    font-size: 12px;
+                    font-size: Theme.text-md;
                     color: Theme.ink-soft;
                 }
             }
