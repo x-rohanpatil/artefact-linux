@@ -2558,6 +2558,7 @@ export component ViewerView inherits VerticalLayout {
             // 3. Viewport-Virtualized Spreadsheet Canvas
             grid-shell := Rectangle {
                 vertical-stretch: 1;
+                min-height: 0px;
                 background: Theme.dark ? #111328 : #FFFFFF;
                 clip: true;
 
@@ -2952,7 +2953,7 @@ export component ViewerView inherits VerticalLayout {
                         x: parent.width - 28px;
                         y: 10px;
                         width: 28px;
-                        height: Math.max(44px, parent.height - (root.sheet-content-w > cells-vp.width + 1px ? 26px : 20px));
+                        height: Math.max(44px, parent.height - 20px);
                         background: transparent;
 
                         property <length> max-scroll: Math.max(1px, root.sheet-content-h - parent.height);
@@ -3066,131 +3067,137 @@ export component ViewerView inherits VerticalLayout {
                             }
                         }
                     }
+                }
+            }
 
-                    // Layer 8b: Signature Two-Layer Track + Green-Tinted Frosted Pill Horizontal Scrollbar
-                    if root.sheet-content-w > cells-vp.width + 1px: sheet-hsb := Rectangle {
-                        x: 10px;
-                        y: parent.height - 28px;
-                        width: Math.max(44px, parent.width - (root.sheet-content-h > cells-vp.height + 1px ? 26px : 20px));
-                        height: 28px;
-                        background: transparent;
+            // 3b. Dedicated Horizontal Scrollbar Row strictly below the grid (never covers cells or tab bar)
+            if root.sheet-content-w > cells-vp.width + 1px: Rectangle {
+                height: 24px;
+                vertical-stretch: 0;
+                background: Theme.dark ? #111328 : #FFFFFF;
+                Rectangle { y: 0px; height: 1px; width: parent.width; background: Theme.line; }
 
-                        property <length> max-scroll: Math.max(1px, root.sheet-content-w - parent.width);
-                        property <float> scroll-frac: Math.clamp(root.sheet-scroll-x / max-scroll, 0.0, 1.0);
-                        property <length> raw-thumb-width: self.width * (parent.width / Math.max(1px, root.sheet-content-w));
-                        property <length> thumb-w: Math.clamp(self.raw-thumb-width, 44px, 120px);
-                        property <length> max-travel: Math.max(0px, self.width - thumb-w);
+                sheet-hsb := Rectangle {
+                    x: 54px + 10px;
+                    y: 0px;
+                    width: Math.max(44px, parent.width - 54px - 20px);
+                    height: parent.height;
+                    background: transparent;
 
-                        property <bool> is-dragging-thumb: false;
-                        property <length> drag-offset: 0px;
-                        property <length> drag-thumb-x: 0px;
-                        property <length> thumb-x: is-dragging-thumb ? drag-thumb-x : (max-travel * scroll-frac);
-                        property <bool> engaged: is-dragging-thumb || hsb-ta.has-hover || hsb-ta.pressed;
+                    property <length> max-scroll: Math.max(1px, root.sheet-content-w - cells-vp.width);
+                    property <float> scroll-frac: Math.clamp(root.sheet-scroll-x / max-scroll, 0.0, 1.0);
+                    property <length> raw-thumb-width: self.width * (cells-vp.width / Math.max(1px, root.sheet-content-w));
+                    property <length> thumb-w: Math.clamp(self.raw-thumb-width, 44px, 120px);
+                    property <length> max-travel: Math.max(0px, self.width - thumb-w);
 
-                        // Layer 1: Stationary slim 4px soft-green rail
-                        sheet-hsb-rail := Rectangle {
-                            x: 0px;
-                            y: parent.height - 14px;
-                            width: parent.width;
-                            height: 4px;
-                            border-radius: 2px;
-                            background: Theme.dark ? #10B98124 : #10B9811A;
-                            border-width: 1px;
-                            border-color: Theme.dark ? #10B9812E : #10B98122;
+                    property <bool> is-dragging-thumb: false;
+                    property <length> drag-offset: 0px;
+                    property <length> drag-thumb-x: 0px;
+                    property <length> thumb-x: is-dragging-thumb ? drag-thumb-x : (max-travel * scroll-frac);
+                    property <bool> engaged: is-dragging-thumb || hsb-ta.has-hover || hsb-ta.pressed;
+
+                    sheet-hsb-rail := Rectangle {
+                        x: 0px;
+                        y: (parent.height - 4px) / 2;
+                        width: parent.width;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.dark ? #10B98124 : #10B9811A;
+                        border-width: 1px;
+                        border-color: Theme.dark ? #10B9812E : #10B98122;
+                    }
+
+                    Rectangle {
+                        width: sheet-hsb.thumb-w;
+                        height: sheet-hsb.engaged ? 16px : 14px;
+                        x: sheet-hsb.thumb-x;
+                        y: sheet-hsb-rail.y + (sheet-hsb-rail.height - self.height) / 2;
+                        border-radius: self.height / 2;
+                        background: Theme.dark
+                            ? (sheet-hsb.engaged ? #064E3BF2 : #064E3BE0)
+                            : (sheet-hsb.engaged ? #ECFDF5 : #ECFDF5F2);
+                        border-width: 1px;
+                        border-color: Theme.dark
+                            ? (sheet-hsb.engaged ? #10B981CC : #10B98188)
+                            : (sheet-hsb.engaged ? #10B981B8 : #10B98170);
+                        drop-shadow-blur: sheet-hsb.engaged ? 10px : 5px;
+                        drop-shadow-color: Theme.dark ? #00000044 : #10B98130;
+                        drop-shadow-offset-y: 1px;
+
+                        animate height { duration: 110ms; easing: ease-out; }
+                        animate y { duration: 110ms; easing: ease-out; }
+
+                        HorizontalLayout {
+                            x: (parent.width - 10.5px) / 2;
+                            y: 0px;
+                            width: 10.5px;
+                            height: parent.height;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            spacing: 3px;
+                            alignment: center;
+                            Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                            Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
+                            Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
                         }
+                    }
 
-                        // Layer 2: Thick floating frosted pill (44px–120px clamped) with soft-green tint
-                        Rectangle {
-                            width: sheet-hsb.thumb-w;
-                            height: sheet-hsb.engaged ? 16px : 14px;
-                            x: sheet-hsb.thumb-x;
-                            y: sheet-hsb-rail.y + (sheet-hsb-rail.height - self.height) / 2;
-                            border-radius: self.height / 2;
-                            background: Theme.dark
-                                ? (sheet-hsb.engaged ? #064E3BF2 : #064E3BE0)
-                                : (sheet-hsb.engaged ? #ECFDF5 : #ECFDF5F2);
-                            border-width: 1px;
-                            border-color: Theme.dark
-                                ? (sheet-hsb.engaged ? #10B981CC : #10B98188)
-                                : (sheet-hsb.engaged ? #10B981B8 : #10B98170);
-                            drop-shadow-blur: sheet-hsb.engaged ? 12px : 7px;
-                            drop-shadow-color: Theme.dark ? #00000044 : #10B98130;
-                            drop-shadow-offset-y: 2px;
+                    hsb-ta := TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: sheet-hsb.is-dragging-thumb ? grabbing : pointer;
 
-                            animate height { duration: 110ms; easing: ease-out; }
-                            animate y { duration: 110ms; easing: ease-out; }
-
-                            // 3 crisp vertical grip lines centered horizontally inside the pill
-                            HorizontalLayout {
-                                x: (parent.width - 10.5px) / 2;
-                                y: 0px;
-                                width: 10.5px;
-                                height: parent.height;
-                                padding-top: 4px;
-                                padding-bottom: 4px;
-                                spacing: 3px;
-                                alignment: center;
-                                Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
-                                Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
-                                Rectangle { width: 1.5px; border-radius: 0.75px; background: sheet-hsb.engaged ? #10B981 : (Theme.dark ? #34D399AA : #10B981B0); }
-                            }
-                        }
-
-                        hsb-ta := TouchArea {
-                            x: 0px;
-                            y: parent.height - 24px;
-                            width: parent.width;
-                            height: 24px;
-                            mouse-cursor: sheet-hsb.is-dragging-thumb ? grabbing : pointer;
-
-                            pointer-event(ev) => {
-                                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                                    if self.mouse-x >= sheet-hsb.thumb-x - 6px && self.mouse-x <= sheet-hsb.thumb-x + sheet-hsb.thumb-w + 6px {
-                                        sheet-hsb.drag-offset = self.mouse-x - sheet-hsb.thumb-x;
-                                        sheet-hsb.drag-thumb-x = sheet-hsb.thumb-x;
-                                        sheet-hsb.is-dragging-thumb = true;
-                                    } else {
-                                        let f = Math.clamp(
-                                            (self.mouse-x - sheet-hsb.thumb-w * 0.5) / Math.max(1px, sheet-hsb.max-travel),
-                                            0.0,
-                                            1.0,
-                                        );
-                                        root.sheet-scroll-to-frac(f, -1.0);
-                                    }
-                                } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
-                                    sheet-hsb.is-dragging-thumb = false;
-                                }
-                            }
-
-                            moved => {
-                                if sheet-hsb.is-dragging-thumb {
-                                    sheet-hsb.drag-thumb-x = Math.clamp(
-                                        self.mouse-x - sheet-hsb.drag-offset,
-                                        0px,
-                                        sheet-hsb.max-travel,
-                                    );
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                if self.mouse-x >= sheet-hsb.thumb-x - 6px && self.mouse-x <= sheet-hsb.thumb-x + sheet-hsb.thumb-w + 6px {
+                                    sheet-hsb.drag-offset = self.mouse-x - sheet-hsb.thumb-x;
+                                    sheet-hsb.drag-thumb-x = sheet-hsb.thumb-x;
+                                    sheet-hsb.is-dragging-thumb = true;
+                                } else {
                                     let f = Math.clamp(
-                                        sheet-hsb.drag-thumb-x / Math.max(1px, sheet-hsb.max-travel),
+                                        (self.mouse-x - sheet-hsb.thumb-w * 0.5) / Math.max(1px, sheet-hsb.max-travel),
                                         0.0,
                                         1.0,
                                     );
                                     root.sheet-scroll-to-frac(f, -1.0);
                                 }
+                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                sheet-hsb.is-dragging-thumb = false;
                             }
+                        }
 
-                            scroll-event(ev) => {
-                                root.sheet-scroll(-ev.delta-y / 1px, 0, true);
-                                return accept;
+                        moved => {
+                            if sheet-hsb.is-dragging-thumb {
+                                sheet-hsb.drag-thumb-x = Math.clamp(
+                                    self.mouse-x - sheet-hsb.drag-offset,
+                                    0px,
+                                    sheet-hsb.max-travel,
+                                );
+                                let f = Math.clamp(
+                                    sheet-hsb.drag-thumb-x / Math.max(1px, sheet-hsb.max-travel),
+                                    0.0,
+                                    1.0,
+                                );
+                                root.sheet-scroll-to-frac(f, -1.0);
                             }
+                        }
+
+                        scroll-event(ev) => {
+                            root.sheet-scroll(-ev.delta-y / 1px, 0, true);
+                            return accept;
                         }
                     }
                 }
             }
 
-            // 4. Bottom Sheet-Tab Bar + Live Selection Stats (`Count`, `Sum`, `Average`)
+            // 4. Bottom Sheet-Tab Bar + Live Selection Stats (`Count`, `Sum`, `Average`) in its own row
             Rectangle {
-                height: 36px;
-                background: Theme.frost;
+                height: 44px;
+                vertical-stretch: 0;
+                background: Theme.solid-panel;
+                clip: true;
                 Rectangle { y: 0px; height: 1px; width: parent.width; background: Theme.line; }
                 HorizontalLayout {
                     padding-left: 10px; padding-right: 12px; spacing: 6px;
