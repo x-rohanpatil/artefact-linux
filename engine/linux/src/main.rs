@@ -1535,7 +1535,12 @@ fn close_open_doc_confirmed(
     w.set_deck_pres(closed.info.id, None);
     let _ = eng.close(closed.info.id, true);
     s.page_cache.clear_doc(closed.info.id);
-    u.set_page_manager_open(false);
+    let weak_pm = u.as_weak();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = weak_pm.upgrade() {
+            w.set_page_manager_open(false);
+        }
+    });
 
     if s.open_docs.is_empty() {
         s.active_doc_idx = None;
@@ -1564,7 +1569,14 @@ fn close_open_doc_confirmed(
         u.set_comments(ModelRc::new(VecModel::from(Vec::<CommentRow>::new())));
         sync_open_docs(u, s);
         if u.get_active_tab() == 1 {
-            u.set_active_tab(0);
+            let weak_tab = u.as_weak();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak_tab.upgrade() {
+                    if w.get_active_tab() == 1 && !w.get_doc_open() {
+                        w.set_active_tab(0);
+                    }
+                }
+            });
         }
     } else {
         let prev_active = s.active_doc_idx.unwrap_or(0);
@@ -1730,7 +1742,14 @@ fn activate_doc_tab(
     ui.set_active_hit_idx(tab_active_hit);
     ui.set_page_text(tab_text.into());
     ui.set_slide_notes(tab_notes.into());
-    ui.set_active_tab(1);
+    let weak_tab = ui.as_weak();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = weak_tab.upgrade() {
+            if w.get_doc_open() {
+                w.set_active_tab(1);
+            }
+        }
+    });
 
     let sheet_tabs: Vec<SheetTabRow> = tab_sheets
         .iter()
@@ -2851,6 +2870,49 @@ fn handle_worker_event(
         }
         return;
     }
+    if let WorkerEvent::OpenNeedsPassword { path, wrong } = ev {
+        let name = std::path::Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        state.borrow_mut().pending_password_path = Some(path);
+        ui.set_password_file_name(name.into());
+        ui.set_password_wrong(wrong);
+        ui.set_password_input("".into());
+        ui.set_password_modal_open(true);
+        return;
+    }
+    if let WorkerEvent::ToolFinished {
+        kind: _,
+        message,
+        result_path,
+        is_dir,
+    } = ev
+    {
+        ui.set_tool_running(false);
+        ui.set_tool_progress_text("".into());
+        ui.set_tool_progress_frac(0.0);
+        ui.set_tool_open_password("".into());
+        ui.set_tool_confirm_password("".into());
+        ui.set_tool_owner_password("".into());
+        ui.set_tool_show_password(false);
+        ui.set_tool_needs_owner_pw(false);
+        ui.set_tool_inline_error("".into());
+        ui.set_tool_modal_open(false);
+        let mut st = state.borrow_mut();
+        show_toast_with_result(&ui, &mut st, message, result_path, is_dir);
+        return;
+    }
+    if let WorkerEvent::SystemDarkDetected(dark) = ev {
+        SYSTEM_DARK_CACHE.store(if dark { 1 } else { 0 }, Ordering::Release);
+        let use_system = state.borrow().settings.theme == ThemeChoice::System;
+        if use_system {
+            ui.set_dark_mode(dark);
+            let mut st = state.borrow_mut();
+            sheet_sync_viewport(&ui, &mut st, engine, false);
+        }
+        return;
+    }
     let mut st = state.borrow_mut();
 
     match ev {
@@ -2879,17 +2941,10 @@ fn handle_worker_event(
                 show_toast(&ui, &mut st, format!("Pinned workspace: {name}"), false);
             }
         }
-        WorkerEvent::OpenNeedsPassword { path, wrong } => {
-            let name = std::path::Path::new(&path)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.clone());
-            st.pending_password_path = Some(path);
-            ui.set_password_file_name(name.into());
-            ui.set_password_wrong(wrong);
-            ui.set_password_input("".into());
-            ui.set_password_modal_open(true);
-        }
+        WorkerEvent::OpenNeedsPassword { .. }
+        | WorkerEvent::ToolFinished { .. }
+        | WorkerEvent::SystemDarkDetected(_)
+        | WorkerEvent::ModalBackdropReady { .. } => unreachable!(),
         WorkerEvent::OpenFailed { path: _, error } => {
             show_toast(&ui, &mut st, format!("Could not open file: {error}"), true);
         }
@@ -3367,59 +3422,6 @@ fn handle_worker_event(
             ui.set_tool_progress_text(message.into());
             ui.set_tool_progress_frac(fraction);
         }
-        WorkerEvent::ToolFinished {
-            kind: _,
-            message,
-            result_path,
-            is_dir,
-        } => {
-            ui.set_tool_running(false);
-            ui.set_tool_progress_text("".into());
-            ui.set_tool_progress_frac(0.0);
-            ui.set_tool_open_password("".into());
-            ui.set_tool_confirm_password("".into());
-            ui.set_tool_owner_password("".into());
-            ui.set_tool_show_password(false);
-            ui.set_tool_needs_owner_pw(false);
-            ui.set_tool_inline_error("".into());
-            ui.set_tool_modal_open(false);
-            show_toast_with_result(&ui, &mut st, message, result_path, is_dir);
-        }
-        WorkerEvent::ToolFailed { kind: _, error } => {
-            ui.set_tool_running(false);
-            ui.set_tool_progress_text("".into());
-            ui.set_tool_progress_frac(0.0);
-            if !error.is_empty() {
-                show_toast(&ui, &mut st, format!("Tool failed: {error}"), true);
-            }
-        }
-        WorkerEvent::ToolUnlockError {
-            needs_owner_password,
-            message,
-        } => {
-            ui.set_tool_running(false);
-            ui.set_tool_progress_text("".into());
-            ui.set_tool_progress_frac(0.0);
-            if needs_owner_password {
-                ui.set_tool_needs_owner_pw(true);
-            }
-            ui.set_tool_inline_error(message.into());
-        }
-        WorkerEvent::ToolCancelled => {
-            ui.set_tool_running(false);
-            ui.set_tool_progress_text("".into());
-            ui.set_tool_progress_frac(0.0);
-        }
-        WorkerEvent::Error { message } => {
-            show_toast(&ui, &mut st, message, true);
-        }
-        WorkerEvent::SystemDarkDetected(dark) => {
-            SYSTEM_DARK_CACHE.store(if dark { 1 } else { 0 }, Ordering::Release);
-            if st.settings.theme == ThemeChoice::System {
-                ui.set_dark_mode(dark);
-                sheet_sync_viewport(&ui, &mut st, engine, false);
-            }
-        }
         WorkerEvent::Toast { message, error } => {
             show_toast(&ui, &mut st, message, error);
         }
@@ -3663,14 +3665,20 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_select_open_doc(move |idx| {
             let Some(u) = ui_w.upgrade() else { return };
             let i = idx.max(0) as usize;
-            let mut s = st.borrow_mut();
-            if i >= s.open_docs.len() {
-                return;
-            }
-            if s.active_doc_idx != Some(i) {
-                save_active_doc_snapshot(&u, &mut s);
-                activate_doc_tab(&u, &mut s, i, &w, &rc);
-            } else {
+            let focus_only = {
+                let mut s = st.borrow_mut();
+                if i >= s.open_docs.len() {
+                    return;
+                }
+                if s.active_doc_idx != Some(i) {
+                    save_active_doc_snapshot(&u, &mut s);
+                    activate_doc_tab(&u, &mut s, i, &w, &rc);
+                    false
+                } else {
+                    true
+                }
+            };
+            if focus_only {
                 u.set_active_tab(1);
             }
         });
@@ -3684,23 +3692,29 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_close_open_doc(move |idx| {
             let Some(u) = ui_w.upgrade() else { return };
             let i = idx.max(0) as usize;
-            let mut s = st.borrow_mut();
-            let Some(tab) = s.open_docs.get(i) else {
-                return;
+            let prompt_name = {
+                let mut s = st.borrow_mut();
+                let Some(tab) = s.open_docs.get(i) else {
+                    return;
+                };
+                let is_dirty = if s.active_doc_idx == Some(i) {
+                    u.get_doc_dirty()
+                } else {
+                    tab.dirty
+                };
+                if s.settings.confirm_unsaved_close && is_dirty {
+                    let name = tab.info.name.clone();
+                    s.pending_close_doc_idx = Some(i);
+                    Some(name)
+                } else {
+                    close_open_doc_confirmed(&u, &mut s, &eng, &w, &rc, i);
+                    None
+                }
             };
-            let is_dirty = if s.active_doc_idx == Some(i) {
-                u.get_doc_dirty()
-            } else {
-                tab.dirty
-            };
-            if s.settings.confirm_unsaved_close && is_dirty {
-                let name = tab.info.name.clone();
-                s.pending_close_doc_idx = Some(i);
+            if let Some(name) = prompt_name {
                 u.set_confirm_unsaved_file_name(name.into());
                 u.set_confirm_unsaved_modal_open(true);
-                return;
             }
-            close_open_doc_confirmed(&u, &mut s, &eng, &w, &rc, i);
         });
     }
     {
@@ -3772,13 +3786,20 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_viewer_start_present(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            let mut s = st.borrow_mut();
-            let Some(d) = s.active_doc.as_ref() else { return };
-            if d.kind != DocumentKind::Slides || s.doc_pages.is_empty() {
+            let can_present = {
+                let mut s = st.borrow_mut();
+                let Some(d) = s.active_doc.as_ref() else { return };
+                if d.kind != DocumentKind::Slides || s.doc_pages.is_empty() {
+                    false
+                } else {
+                    s.present_prev_fullscreen = u.get_is_fullscreen();
+                    s.present_pill_hovered = false;
+                    true
+                }
+            };
+            if !can_present {
                 return;
             }
-            s.present_prev_fullscreen = u.get_is_fullscreen();
-            s.present_pill_hovered = false;
             u.set_viewer_open_menu(0);
             u.set_viewer_search_open(false);
             u.set_viewer_right_open(false);
@@ -3787,6 +3808,7 @@ fn main() -> Result<(), slint::PlatformError> {
             u.set_presenting(true);
             u.window().set_fullscreen(true);
             u.set_is_fullscreen(true);
+            let mut s = st.borrow_mut();
             sync_present_slide(&u, &mut s, &w, &rc);
             reveal_present_pill(&u, &mut s);
         });
@@ -3798,15 +3820,18 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_viewer_exit_present(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            let mut s = st.borrow_mut();
-            s.present_hide_timer.stop();
-            s.present_pill_hovered = false;
+            let restore_fs = {
+                let mut s = st.borrow_mut();
+                s.present_hide_timer.stop();
+                s.present_pill_hovered = false;
+                s.present_prev_fullscreen
+            };
             u.set_presenting(false);
             u.set_present_blackout(false);
             u.set_present_laser(false);
-            let restore_fs = s.present_prev_fullscreen;
             u.window().set_fullscreen(restore_fs);
             u.set_is_fullscreen(restore_fs);
+            let mut s = st.borrow_mut();
             recompute_layout(&u, &mut s);
             if let Some((tx, ty)) = target_scroll_for_page(&s, s.current_page) {
                 set_scroll_instant(&u, &mut s, tx, ty);
@@ -3904,13 +3929,17 @@ fn main() -> Result<(), slint::PlatformError> {
         let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_toggle_theme(move || {
-            let mut s = st.borrow_mut();
-            let now_dark = !resolve_dark(s.settings.theme);
-            s.settings.theme = if now_dark { ThemeChoice::Dark } else { ThemeChoice::Light };
-            let _ = s.paths.save_settings(&s.settings);
+            let (now_dark, theme_idx) = {
+                let mut s = st.borrow_mut();
+                let now_dark = !resolve_dark(s.settings.theme);
+                s.settings.theme = if now_dark { ThemeChoice::Dark } else { ThemeChoice::Light };
+                let _ = s.paths.save_settings(&s.settings);
+                (now_dark, s.settings.theme.as_index())
+            };
             if let Some(u) = ui_w.upgrade() {
                 u.set_dark_mode(now_dark);
-                u.set_theme_choice(s.settings.theme.as_index());
+                u.set_theme_choice(theme_idx);
+                let mut s = st.borrow_mut();
                 sheet_sync_viewport(&u, &mut s, &eng, false);
             }
         });
@@ -3942,9 +3971,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_clean_toggled(move |v| {
-            let mut s = st.borrow_mut();
-            s.settings.clean_appearance = v;
-            let _ = s.paths.save_settings(&s.settings);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.clean_appearance = v;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
                 u.set_clean_appearance(v);
             }
@@ -3954,9 +3985,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_labels_toggled(move |v| {
-            let mut s = st.borrow_mut();
-            s.settings.toolbar_labels = v;
-            let _ = s.paths.save_settings(&s.settings);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.toolbar_labels = v;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
                 u.set_toolbar_labels(v);
             }
@@ -3966,9 +3999,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_font_toggled(move |v| {
-            let mut s = st.borrow_mut();
-            s.settings.system_font = v;
-            let _ = s.paths.save_settings(&s.settings);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.system_font = v;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
                 u.set_system_font(v);
             }
@@ -4194,9 +4229,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_zoom_default_changed(move |z| {
             let clamped = z.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
-            let mut s = st.borrow_mut();
-            s.settings.default_zoom_pct = clamped;
-            let _ = s.paths.save_settings(&s.settings);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.default_zoom_pct = clamped;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
                 u.set_default_zoom_pct(clamped);
             }
@@ -4206,11 +4243,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_glass_intensity_changed(move |g| {
-            let mut s = st.borrow_mut();
-            s.settings.glass_intensity = g.clamp(0, 2);
-            let _ = s.paths.save_settings(&s.settings);
+            let clamped = g.clamp(0, 2);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.glass_intensity = clamped;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
-                u.set_glass_intensity(s.settings.glass_intensity);
+                u.set_glass_intensity(clamped);
             }
         });
     }
@@ -4218,9 +4258,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_reduce_motion_toggled(move |v| {
-            let mut s = st.borrow_mut();
-            s.settings.reduce_motion = v;
-            let _ = s.paths.save_settings(&s.settings);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.reduce_motion = v;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
                 u.set_reduce_motion(v);
             }
@@ -4230,11 +4272,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_ui_scale_changed(move |sc| {
-            let mut s = st.borrow_mut();
-            s.settings.ui_scale_pct = sc.clamp(90, 125);
-            let _ = s.paths.save_settings(&s.settings);
+            let clamped = sc.clamp(90, 125);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.ui_scale_pct = clamped;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
-                u.set_ui_scale_pct(s.settings.ui_scale_pct);
+                u.set_ui_scale_pct(clamped);
             }
         });
     }
@@ -4250,10 +4295,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_default_highlight_changed(move |idx| {
-            let mut s = st.borrow_mut();
             let clamped = idx.clamp(0, 5);
-            s.settings.default_highlight_color_idx = clamped;
-            let _ = s.paths.save_settings(&s.settings);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.default_highlight_color_idx = clamped;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
                 u.set_highlight_color_idx(clamped);
             }
@@ -4365,7 +4412,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         let ui_w = ui_weak.clone();
         ui.on_submit_password(move |pw| {
-            if let Some(path) = st.borrow_mut().pending_password_path.take() {
+            let path = st.borrow_mut().pending_password_path.take();
+            if let Some(path) = path {
                 if let Some(u) = ui_w.upgrade() {
                     u.set_password_modal_open(false);
                 }
@@ -5067,18 +5115,22 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_new_note(move || {
-            let mut s = st.borrow_mut();
-            let note = Note::new_text("Untitled Note", "");
-            let id = note.id.clone();
-            s.library.notes.insert(0, note);
-            s.active_note_id = Some(id);
-            s.notes_view_mode = 4;
-            s.inspector_kind = 2;
-            let _ = s.paths.save_library(&s.library);
+            {
+                let mut s = st.borrow_mut();
+                let note = Note::new_text("Untitled Note", "");
+                let id = note.id.clone();
+                s.library.notes.insert(0, note);
+                s.active_note_id = Some(id);
+                s.notes_view_mode = 4;
+                s.inspector_kind = 2;
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
             if let Some(u) = ui_w.upgrade() {
-                sync_dashboard(&u, &s);
-                sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -5087,19 +5139,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_new_sticky(move || {
-            let mut s = st.borrow_mut();
-            let tone = ((s.library.notes.len() % 7) + 1) as i32; // cycle pastel/jewel tones 1..=7
-            let note = Note::new_sticky("Sticky Note", "", tone);
-            let id = note.id.clone();
-            s.library.notes.insert(0, note);
-            s.active_note_id = Some(id);
-            s.notes_view_mode = 3;
-            s.inspector_kind = 2;
-            let _ = s.paths.save_library(&s.library);
+            {
+                let mut s = st.borrow_mut();
+                let tone = ((s.library.notes.len() % 7) + 1) as i32; // cycle pastel/jewel tones 1..=7
+                let note = Note::new_sticky("Sticky Note", "", tone);
+                let id = note.id.clone();
+                s.library.notes.insert(0, note);
+                s.active_note_id = Some(id);
+                s.notes_view_mode = 3;
+                s.inspector_kind = 2;
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
             if let Some(u) = ui_w.upgrade() {
-                sync_dashboard(&u, &s);
-                sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -5108,24 +5164,28 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_new_checklist(move || {
-            let mut s = st.borrow_mut();
-            let list_id = s
-                .library
-                .task_lists
-                .first()
-                .map(|l| l.id.clone())
-                .unwrap_or_default();
-            let task = TaskItem::new("", list_id, today_iso());
-            let tid = task.id.clone();
-            s.library.tasks.insert(0, task);
-            s.active_task_id = Some(tid);
-            s.notes_view_mode = 0;
-            s.inspector_kind = 1;
-            let _ = s.paths.save_library(&s.library);
+            {
+                let mut s = st.borrow_mut();
+                let list_id = s
+                    .library
+                    .task_lists
+                    .first()
+                    .map(|l| l.id.clone())
+                    .unwrap_or_default();
+                let task = TaskItem::new("", list_id, today_iso());
+                let tid = task.id.clone();
+                s.library.tasks.insert(0, task);
+                s.active_task_id = Some(tid);
+                s.notes_view_mode = 0;
+                s.inspector_kind = 1;
+                let _ = s.paths.save_library(&s.library);
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
+            }
             if let Some(u) = ui_w.upgrade() {
-                sync_dashboard(&u, &s);
-                sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -5134,55 +5194,59 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_open_note(move |id| {
-            let mut s = st.borrow_mut();
-            let id_str = id.as_str();
-            if let Some(tid) = id_str.strip_prefix("task:") {
-                s.active_task_id = Some(tid.to_string());
-                s.notes_view_mode = 0;
-                s.inspector_kind = 1;
-            } else if let Some(pos) = s.library.notes.iter().position(|n| n.id == id_str && n.kind == NoteKind::List) {
-                // Convert legacy NoteKind::List checklist into a TaskItem with live subtask checkboxes.
-                let note = s.library.notes.remove(pos);
-                let list_id = s
-                    .library
-                    .task_lists
-                    .first()
-                    .map(|l| l.id.clone())
-                    .unwrap_or_default();
-                let mut task = TaskItem::new(note.title, list_id, today_iso());
-                task.description = note.body;
-                task.subtasks = note
-                    .items
-                    .into_iter()
-                    .map(|it| SubTask {
-                        id: it.id,
-                        text: it.text,
-                        done: it.done,
-                    })
-                    .collect();
-                let tid = task.id.clone();
-                s.library.tasks.insert(0, task);
-                s.active_task_id = Some(tid);
-                s.active_note_id = None;
-                s.notes_view_mode = 0;
-                s.inspector_kind = 1;
-                let _ = s.paths.save_library(&s.library);
-            } else {
-                let is_sticky = s
-                    .library
-                    .notes
-                    .iter()
-                    .find(|n| n.id == id_str)
-                    .map(|n| n.is_sticky)
-                    .unwrap_or(false);
-                s.active_note_id = Some(id_str.to_string());
-                s.inspector_kind = 2;
-                s.notes_view_mode = if is_sticky { 3 } else { 4 };
+            {
+                let mut s = st.borrow_mut();
+                let id_str = id.as_str();
+                if let Some(tid) = id_str.strip_prefix("task:") {
+                    s.active_task_id = Some(tid.to_string());
+                    s.notes_view_mode = 0;
+                    s.inspector_kind = 1;
+                } else if let Some(pos) = s.library.notes.iter().position(|n| n.id == id_str && n.kind == NoteKind::List) {
+                    // Convert legacy NoteKind::List checklist into a TaskItem with live subtask checkboxes.
+                    let note = s.library.notes.remove(pos);
+                    let list_id = s
+                        .library
+                        .task_lists
+                        .first()
+                        .map(|l| l.id.clone())
+                        .unwrap_or_default();
+                    let mut task = TaskItem::new(note.title, list_id, today_iso());
+                    task.description = note.body;
+                    task.subtasks = note
+                        .items
+                        .into_iter()
+                        .map(|it| SubTask {
+                            id: it.id,
+                            text: it.text,
+                            done: it.done,
+                        })
+                        .collect();
+                    let tid = task.id.clone();
+                    s.library.tasks.insert(0, task);
+                    s.active_task_id = Some(tid);
+                    s.active_note_id = None;
+                    s.notes_view_mode = 0;
+                    s.inspector_kind = 1;
+                    let _ = s.paths.save_library(&s.library);
+                } else {
+                    let is_sticky = s
+                        .library
+                        .notes
+                        .iter()
+                        .find(|n| n.id == id_str)
+                        .map(|n| n.is_sticky)
+                        .unwrap_or(false);
+                    s.active_note_id = Some(id_str.to_string());
+                    s.inspector_kind = 2;
+                    s.notes_view_mode = if is_sticky { 3 } else { 4 };
+                }
+                if let Some(u) = ui_w.upgrade() {
+                    sync_dashboard(&u, &s);
+                    sync_notes_workspace(&u, &s);
+                    sync_inspector(&u, &s);
+                }
             }
             if let Some(u) = ui_w.upgrade() {
-                sync_dashboard(&u, &s);
-                sync_notes_workspace(&u, &s);
-                sync_inspector(&u, &s);
                 u.set_active_tab(2);
             }
         });
@@ -5737,12 +5801,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_toggle_dark_canvas(move || {
-            let mut s = st.borrow_mut();
-            s.settings.reader_dark_canvas = !s.settings.reader_dark_canvas;
-            let _ = s.paths.save_settings(&s.settings);
+            let dark_canvas = {
+                let mut s = st.borrow_mut();
+                s.settings.reader_dark_canvas = !s.settings.reader_dark_canvas;
+                let _ = s.paths.save_settings(&s.settings);
+                s.settings.reader_dark_canvas
+            };
             if let Some(u) = ui_w.upgrade() {
-                u.set_reader_dark_canvas(s.settings.reader_dark_canvas);
-                reveal_pill(&u, &mut s);
+                u.set_reader_dark_canvas(dark_canvas);
+                reveal_pill(&u, &mut st.borrow_mut());
             }
         });
     }
@@ -6332,23 +6399,28 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_viewer_open_page_manager(move || {
             let Some(u) = ui_w.upgrade() else { return };
-            let mut s = st.borrow_mut();
-            if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) {
-                show_toast(
-                    &u,
-                    &mut s,
-                    "Slide organizing isn't supported for .pptx yet — Export PDF to organize",
-                    true,
-                );
-                return;
+            let should_open = {
+                let mut s = st.borrow_mut();
+                if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) {
+                    show_toast(
+                        &u,
+                        &mut s,
+                        "Slide organizing isn't supported for .pptx yet — Export PDF to organize",
+                        true,
+                    );
+                    false
+                } else if s.doc_pages.len() <= 1 {
+                    show_toast(&u, &mut s, "Cannot delete the only page", true);
+                    false
+                } else {
+                    s.page_manager_selected.clear();
+                    sync_page_manager(&u, &mut s);
+                    true
+                }
+            };
+            if should_open {
+                u.set_page_manager_open(true);
             }
-            if s.doc_pages.len() <= 1 {
-                show_toast(&u, &mut s, "Cannot delete the only page", true);
-                return;
-            }
-            s.page_manager_selected.clear();
-            sync_page_manager(&u, &mut s);
-            u.set_page_manager_open(true);
         });
     }
     {
@@ -6415,17 +6487,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 (doc_id, kind, p0, p1, sel_count)
             };
             if kind == DocumentKind::Slides {
-                let mut s = st.borrow_mut();
-                let idxs: Vec<usize> = pages_0based.iter().map(|&p| p as usize).collect();
-                let res = s.deck_session.as_mut().map(|ds| ds.delete_slides(&idxs));
+                let res = {
+                    let mut s = st.borrow_mut();
+                    let idxs: Vec<usize> = pages_0based.iter().map(|&p| p as usize).collect();
+                    s.deck_session.as_mut().map(|ds| ds.delete_slides(&idxs))
+                };
                 match res {
                     Some(Ok(())) => {
                         u.set_page_manager_open(false);
+                        let mut s = st.borrow_mut();
                         sync_deck_state(&u, &mut s, &w, &rc, None);
                         show_toast(&u, &mut s, format!("Deleted {count} slide(s)"), false);
                     }
-                    Some(Err(e)) => show_toast(&u, &mut s, e, true),
-                    None => show_toast(&u, &mut s, "Slide editing requires a .pptx file", true),
+                    Some(Err(e)) => show_toast(&u, &mut st.borrow_mut(), e, true),
+                    None => show_toast(&u, &mut st.borrow_mut(), "Slide editing requires a .pptx file", true),
                 }
                 return;
             }
