@@ -329,11 +329,93 @@ pub fn share_or_reveal_file(path: &str) -> Result<(), String> {
         return Ok(());
     }
     let target = canon.parent().unwrap_or(canon.as_path());
+    open_path_external(&target.to_string_lossy())
+        .map_err(|e| format!("Could not open file manager: {e}"))
+}
+
+/// Launch a file or directory using the desktop's default handler (`xdg-open`).
+pub fn open_path_external(path: &str) -> Result<(), String> {
     std::process::Command::new("xdg-open")
-        .arg(target)
+        .arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Could not open file manager: {e}"))
+        .map_err(|e| format!("Could not open path: {e}"))
+}
+
+/// Detect whether the desktop prefers a dark colour scheme via XDG Portal (`gdbus`),
+/// `gsettings`, or environment variables. May block on desktop D-Bus; run on a worker thread.
+pub fn detect_system_dark() -> bool {
+    // 1. XDG Desktop Portal (works across KDE, GNOME, Hyprland, Sway, COSMIC)
+    if let Ok(out) = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            if s.contains("uint32 1") {
+                return true;
+            }
+            if s.contains("uint32 2") {
+                return false;
+            }
+        }
+    }
+    // 2. gsettings color-scheme / gtk-theme fallback
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if s.contains("prefer-dark") {
+                return true;
+            }
+            if s.contains("prefer-light") {
+                return false;
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if s.contains("dark") {
+                return true;
+            }
+        }
+    }
+    // 3. Lightweight environment variable hints
+    detect_system_dark_env().unwrap_or(false)
+}
+
+/// Non-blocking environment variable fallback for system dark mode detection.
+pub fn detect_system_dark_env() -> Option<bool> {
+    if let Ok(t) = std::env::var("GTK_THEME") {
+        if t.to_ascii_lowercase().contains("dark") {
+            return Some(true);
+        }
+    }
+    if let Ok(fgbg) = std::env::var("COLORFGBG") {
+        if let Some(bg) = fgbg.rsplit(';').next().and_then(|v| v.trim().parse::<i32>().ok()) {
+            if (0..8).contains(&bg) {
+                return Some(true);
+            }
+        }
+    }
+    None
 }
 
 /// Open a native folder picker for pinning a workspace directory.

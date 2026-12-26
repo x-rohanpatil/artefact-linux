@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI8, AtomicU64, Ordering};
 use std::time::Duration;
 
 use artefact::{
@@ -887,81 +887,22 @@ fn remap_word_rotations_delete(rots: &mut HashMap<u32, i32>, deleted_sorted: &[u
     }
 }
 
+static SYSTEM_DARK_CACHE: AtomicI8 = AtomicI8::new(-1);
+
+fn cached_system_dark() -> bool {
+    match SYSTEM_DARK_CACHE.load(Ordering::Acquire) {
+        0 => false,
+        1 => true,
+        _ => portal::detect_system_dark_env().unwrap_or(false),
+    }
+}
+
 fn resolve_dark(choice: ThemeChoice) -> bool {
     match choice {
         ThemeChoice::Light => false,
         ThemeChoice::Dark => true,
-        ThemeChoice::System => detect_system_dark(),
+        ThemeChoice::System => cached_system_dark(),
     }
-}
-
-fn detect_system_dark() -> bool {
-    // 1. XDG Desktop Portal (works across KDE, GNOME, Hyprland, Sway, COSMIC)
-    if let Ok(out) = std::process::Command::new("gdbus")
-        .args([
-            "call",
-            "--session",
-            "--dest",
-            "org.freedesktop.portal.Desktop",
-            "--object-path",
-            "/org/freedesktop/portal/desktop",
-            "--method",
-            "org.freedesktop.portal.Settings.Read",
-            "org.freedesktop.appearance",
-            "color-scheme",
-        ])
-        .output()
-    {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout);
-            if s.contains("uint32 1") {
-                return true;
-            }
-            if s.contains("uint32 2") {
-                return false;
-            }
-        }
-    }
-    // 2. gsettings color-scheme / gtk-theme fallback
-    if let Ok(out) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-        .output()
-    {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-            if s.contains("prefer-dark") {
-                return true;
-            }
-            if s.contains("prefer-light") {
-                return false;
-            }
-        }
-    }
-    if let Ok(out) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
-        .output()
-    {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-            if s.contains("dark") {
-                return true;
-            }
-        }
-    }
-    // 3. Lightweight environment variable hints
-    if let Ok(t) = std::env::var("GTK_THEME") {
-        if t.to_ascii_lowercase().contains("dark") {
-            return true;
-        }
-    }
-    if let Ok(fgbg) = std::env::var("COLORFGBG") {
-        if let Some(bg) = fgbg.rsplit(';').next().and_then(|v| v.trim().parse::<i32>().ok()) {
-            if (0..8).contains(&bg) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn show_toast(ui: &MainWindow, state: &mut AppState, text: impl Into<String>, error: bool) {
@@ -3472,6 +3413,16 @@ fn handle_worker_event(
         WorkerEvent::Error { message } => {
             show_toast(&ui, &mut st, message, true);
         }
+        WorkerEvent::SystemDarkDetected(dark) => {
+            SYSTEM_DARK_CACHE.store(if dark { 1 } else { 0 }, Ordering::Release);
+            if st.settings.theme == ThemeChoice::System {
+                ui.set_dark_mode(dark);
+                sheet_sync_viewport(&ui, &mut st, engine, false);
+            }
+        }
+        WorkerEvent::Toast { message, error } => {
+            show_toast(&ui, &mut st, message, error);
+        }
     }
 }
 
@@ -3642,6 +3593,9 @@ fn main() -> Result<(), slint::PlatformError> {
             backdrop_req_id: backdrop_req_id.clone(),
         });
     });
+
+    // Probe desktop colour scheme asynchronously so UI startup never blocks on D-Bus/gsettings.
+    worker.send(WorkerJob::DetectSystemDark);
 
     // Queue thumbnails for existing recent files
     for r in state.borrow().library.recents.iter().take(12) {
@@ -3964,14 +3918,23 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let eng = engine.clone();
+        let w = worker.clone();
         let ui_w = ui_weak.clone();
         ui.on_theme_changed(move |idx| {
-            let mut s = st.borrow_mut();
-            s.settings.theme = ThemeChoice::from_index(idx);
-            let _ = s.paths.save_settings(&s.settings);
+            let theme = ThemeChoice::from_index(idx);
+            let dark = resolve_dark(theme);
+            {
+                let mut s = st.borrow_mut();
+                s.settings.theme = theme;
+                let _ = s.paths.save_settings(&s.settings);
+            }
             if let Some(u) = ui_w.upgrade() {
-                u.set_dark_mode(resolve_dark(s.settings.theme));
+                u.set_dark_mode(dark);
+                let mut s = st.borrow_mut();
                 sheet_sync_viewport(&u, &mut s, &eng, false);
+            }
+            if theme == ThemeChoice::System {
+                w.send(WorkerJob::DetectSystemDark);
             }
         });
     }
@@ -4213,7 +4176,10 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             let Some((path, is_dir)) = target else { return };
             if is_dir {
-                let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                w.send(WorkerJob::OpenPathExternal {
+                    path,
+                    success_message: None,
+                });
             } else {
                 w.send(WorkerJob::OpenFile {
                     path,
@@ -4331,17 +4297,13 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
-        let ui_w = ui_weak.clone();
+        let w = worker.clone();
         ui.on_open_data_folder(move || {
-            let mut s = st.borrow_mut();
-            let dir = s.paths.data_dir.clone();
-            let res = std::process::Command::new("xdg-open").arg(&dir).spawn();
-            if let Some(u) = ui_w.upgrade() {
-                match res {
-                    Ok(_) => show_toast(&u, &mut s, format!("Opened {}", dir.display()), false),
-                    Err(e) => show_toast(&u, &mut s, format!("Could not open folder: {e}"), true),
-                }
-            }
+            let dir = st.borrow().paths.data_dir.clone();
+            w.send(WorkerJob::OpenPathExternal {
+                path: dir.display().to_string(),
+                success_message: Some(format!("Opened {}", dir.display())),
+            });
         });
     }
     {
@@ -6947,6 +6909,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let w = worker.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_share_doc(move || {
             let Some(u) = ui_w.upgrade() else { return };
@@ -6961,10 +6924,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 show_toast(&u, &mut st.borrow_mut(), "Save this document first to share", true);
                 return;
             }
-            match portal::share_or_reveal_file(&path) {
-                Ok(()) => show_toast(&u, &mut st.borrow_mut(), "Opened in file manager to share", false),
-                Err(e) => show_toast(&u, &mut st.borrow_mut(), e, true),
-            }
+            w.send(WorkerJob::RevealFile { path });
         });
     }
     {

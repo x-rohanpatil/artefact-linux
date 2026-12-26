@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -181,6 +181,14 @@ pub enum WorkerJob {
         suggested_name: String,
         current_folder: Option<PathBuf>,
     },
+    DetectSystemDark,
+    OpenPathExternal {
+        path: String,
+        success_message: Option<String>,
+    },
+    RevealFile {
+        path: String,
+    },
     Shutdown,
 }
 
@@ -301,6 +309,11 @@ pub enum WorkerEvent {
         message: String,
     },
     ToolCancelled,
+    SystemDarkDetected(bool),
+    Toast {
+        message: String,
+        error: bool,
+    },
 }
 
 pub struct WorkerPool {
@@ -321,12 +334,57 @@ impl WorkerPool {
         let deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let worker_decks = deck_map.clone();
+        let theme_probe_in_flight = Arc::new(AtomicBool::new(false));
         if let Err(e) = thread::Builder::new()
             .name("artefact-worker".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
                     match job {
                         WorkerJob::Shutdown => break,
+                        WorkerJob::DetectSystemDark => {
+                            if !theme_probe_in_flight.swap(true, Ordering::AcqRel) {
+                                let cb = on_event.clone();
+                                let flag = theme_probe_in_flight.clone();
+                                thread::spawn(move || {
+                                    let dark = portal::detect_system_dark();
+                                    flag.store(false, Ordering::Release);
+                                    cb(WorkerEvent::SystemDarkDetected(dark));
+                                });
+                            }
+                        }
+                        WorkerJob::OpenPathExternal {
+                            path,
+                            success_message,
+                        } => {
+                            let cb = on_event.clone();
+                            thread::spawn(move || match portal::open_path_external(&path) {
+                                Ok(()) => {
+                                    if let Some(message) = success_message {
+                                        cb(WorkerEvent::Toast {
+                                            message,
+                                            error: false,
+                                        });
+                                    }
+                                }
+                                Err(e) => cb(WorkerEvent::Toast {
+                                    message: e,
+                                    error: true,
+                                }),
+                            });
+                        }
+                        WorkerJob::RevealFile { path } => {
+                            let cb = on_event.clone();
+                            thread::spawn(move || match portal::share_or_reveal_file(&path) {
+                                Ok(()) => cb(WorkerEvent::Toast {
+                                    message: "Opened in file manager to share".into(),
+                                    error: false,
+                                }),
+                                Err(e) => cb(WorkerEvent::Toast {
+                                    message: e,
+                                    error: true,
+                                }),
+                            });
+                        }
                         WorkerJob::BlurBackdrop { image, request_id } => {
                             let blurred = blur_rgba_downsampled(&image, 4, 6);
                             on_event(WorkerEvent::ModalBackdropReady {
