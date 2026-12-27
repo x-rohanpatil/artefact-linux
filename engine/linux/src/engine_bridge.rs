@@ -754,8 +754,9 @@ impl EngineBridge {
         self.execute("doc_set_info", json!({ "doc": doc, "key": key, "value": value }))
     }
 
+    #[allow(dead_code)]
     pub fn set_reading_mode(&self, doc: u64, mode: &str) -> Result<String, MobileError> {
-        self.execute("doc_reading_colors", json!({ "doc": doc, "mode": mode }))
+        self.execute("view_reading_colors", json!({ "doc": doc, "mode": mode }))
     }
 
     // ---- Office (Word / Slides / Sheets) ----

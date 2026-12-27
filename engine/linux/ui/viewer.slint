@@ -284,6 +284,7 @@ export component ViewerView inherits VerticalLayout {
     in property <int> zoom-pct: 100;
     in property <int> view-mode: 0; // 0=Vertical Continuous, 1=Horizontal Strip
     in property <bool> reader-dark-canvas: false;
+    in property <bool> reading-night-mode: false;
     in property <[PageSliceData]> visible-pages;
     in-out property <length> doc-content-x: 0px;
     in-out property <length> doc-content-y: 0px;
@@ -395,6 +396,7 @@ export component ViewerView inherits VerticalLayout {
     callback smooth-scroll(float, float, float, float);
     callback set-view-mode(int);
     callback toggle-dark-canvas();
+    callback toggle-invert-pdf();
     callback open-shortcuts();
     callback open-find();
     callback share-doc();
@@ -610,10 +612,21 @@ export component ViewerView inherits VerticalLayout {
                     alignment: center;
                     IconBtn {
                         btn-size: 30px;
-                        icon: Icons.contrast;
+                        icon: root.reader-dark-canvas ? Icons.sun : Icons.moon;
                         active: root.reader-dark-canvas;
-                        icon-tint: root.reader-dark-canvas ? Candy.sky : Theme.ink-soft;
+                        icon-tint: root.reader-dark-canvas ? (Theme.dark ? Theme.primary : Candy.sky) : Theme.ink-soft;
                         clicked => { root.toggle-dark-canvas(); }
+                    }
+                }
+
+                if root.doc-kind-id == 0: VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 30px;
+                        icon: Icons.contrast;
+                        active: root.reading-night-mode;
+                        icon-tint: root.reading-night-mode ? Theme.primary : Theme.ink-soft;
+                        clicked => { root.toggle-invert-pdf(); }
                     }
                 }
 
@@ -1174,7 +1187,7 @@ export component ViewerView inherits VerticalLayout {
                     property <length> raw-thumb-height: self.height * (reader-canvas.height / Math.max(1px, root.doc-content-h));
                     property <length> thumb-h: Math.clamp(self.raw-thumb-height, 44px, 120px);
                     property <length> max-travel: Math.max(0px, self.height - thumb-h);
-                    property <bool> on-dark: Theme.dark || root.reader-dark-canvas;
+                    property <bool> on-dark: root.reader-dark-canvas;
 
                     // Relative-grab drag state (breaks binding feedback loop while dragging)
                     property <bool> is-dragging-thumb: false;
@@ -1316,9 +1329,9 @@ export component ViewerView inherits VerticalLayout {
                             Math.max(4px, parent.height - self.height - 4px),
                         );
                         border-radius: 12px;
-                        background: Theme.dark ? #1B2133EE : #FFFFFFEB;
+                        background: Theme.dark ? #1E2026EC : #FFFFFFEB;
                         border-width: 1px;
-                        border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                        border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                         drop-shadow-blur: 22px;
                         drop-shadow-color: Theme.dark ? #00000070 : #17203328;
                         drop-shadow-offset-y: 6px;
@@ -1337,9 +1350,9 @@ export component ViewerView inherits VerticalLayout {
                                 width: 54px;
                                 height: 62px;
                                 border-radius: 6px;
-                                background: Theme.dark ? #0F172A : #F1F5F9;
+                                background: Theme.dark ? #1E2026 : #F1F5F9;
                                 border-width: 1px;
-                                border-color: Theme.dark ? #FFFFFF1F : #17203314;
+                                border-color: Theme.dark ? #FFFFFF1A : #17203314;
                                 clip: true;
 
                                 if root.thumb-preview-has-image: Image {
@@ -1406,7 +1419,7 @@ export component ViewerView inherits VerticalLayout {
                     property <length> raw-thumb-width: self.width * (reader-canvas.width / Math.max(1px, root.doc-content-w));
                     property <length> thumb-w: Math.clamp(self.raw-thumb-width, 44px, 120px);
                     property <length> max-travel: Math.max(0px, self.width - thumb-w);
-                    property <bool> on-dark: Theme.dark || root.reader-dark-canvas;
+                    property <bool> on-dark: root.reader-dark-canvas;
 
                     property <bool> is-dragging-thumb: false;
                     property <length> drag-offset: 0px;
@@ -1523,9 +1536,9 @@ export component ViewerView inherits VerticalLayout {
                 width: Math.min(fs-top-row.preferred-width, parent.width - 32px);
                 height: 40px;
                 border-radius: Theme.radius-pill;
-                background: Theme.dark ? #1B2133EB : #F7F9FDEB;
+                background: Theme.dark ? #1E2026E0 : #F7F9FDEB;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                 drop-shadow-blur: 20px;
                 drop-shadow-color: Theme.dark ? #00000060 : #17203324;
                 drop-shadow-offset-y: 5px;
@@ -1600,9 +1613,9 @@ export component ViewerView inherits VerticalLayout {
                 width: float-pill-row.preferred-width;
                 height: 40px;
                 border-radius: Theme.radius-pill;
-                background: Theme.dark ? #1B2133EB : #F7F9FDEB;
+                background: Theme.dark ? #1E2026E0 : #F7F9FDEB;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                 drop-shadow-blur: 20px;
                 drop-shadow-color: Theme.dark ? #00000060 : #17203324;
                 drop-shadow-offset-y: 5px;
@@ -1863,9 +1876,9 @@ export component ViewerView inherits VerticalLayout {
                 width: 204px;
                 height: 38px;
                 border-radius: 19px;
-                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+                background: Theme.dark ? #1E2026F2 : #FFFFFFFC;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                 drop-shadow-blur: 18px;
                 drop-shadow-color: #00000038;
                 drop-shadow-offset-y: 5px;
@@ -1902,9 +1915,9 @@ export component ViewerView inherits VerticalLayout {
                 width: 196px;
                 height: pages-menu-col.preferred-height;
                 border-radius: 13px;
-                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+                background: Theme.dark ? #1E2026F2 : #FFFFFFFC;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                 drop-shadow-blur: 22px;
                 drop-shadow-color: #00000040;
                 drop-shadow-offset-y: 8px;
@@ -1936,9 +1949,9 @@ export component ViewerView inherits VerticalLayout {
                 width: ink-bar-row.preferred-width;
                 height: 36px;
                 border-radius: 18px;
-                background: Theme.dark ? #1B2133F5 : #FFFFFFFA;
+                background: Theme.dark ? #1E2026EC : #FFFFFFFA;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                 drop-shadow-blur: 16px;
                 drop-shadow-color: #00000038;
                 drop-shadow-offset-y: 5px;
@@ -1991,9 +2004,9 @@ export component ViewerView inherits VerticalLayout {
                 width: Math.min(396px, parent.width - 28px);
                 height: 42px;
                 border-radius: 13px;
-                background: Theme.dark ? #1B2133F5 : #FFFFFFFA;
+                background: Theme.dark ? #1E2026EC : #FFFFFFFA;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                 drop-shadow-blur: 22px;
                 drop-shadow-color: #00000040;
                 drop-shadow-offset-y: 6px;
@@ -2055,9 +2068,9 @@ export component ViewerView inherits VerticalLayout {
                 width: Math.min(340px, parent.width - 28px);
                 height: Math.min(text-ed-col.preferred-height, parent.height - 76px);
                 border-radius: 15px;
-                background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+                background: Theme.dark ? #1E2026F2 : #FFFFFFFC;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                 drop-shadow-blur: 24px;
                 drop-shadow-color: #00000048;
                 drop-shadow-offset-y: 8px;
@@ -2551,7 +2564,7 @@ export component ViewerView inherits VerticalLayout {
             grid-shell := Rectangle {
                 vertical-stretch: 1;
                 min-height: 0px;
-                background: Theme.dark ? #111328 : #FFFFFF;
+                background: Theme.dark ? #16181D : #FFFFFF;
                 clip: true;
 
                 property <length> row-hdr-w: 54px;
@@ -2692,7 +2705,7 @@ export component ViewerView inherits VerticalLayout {
                     y: grid-shell.col-hdr-h;
                     width: Math.max(0px, parent.width - grid-shell.row-hdr-w);
                     height: Math.max(0px, parent.height - grid-shell.col-hdr-h);
-                    background: Theme.dark ? #111328 : #FFFFFF;
+                    background: Theme.dark ? #16181D : #FFFFFF;
                     clip: true;
 
                     init => {
@@ -2823,7 +2836,7 @@ export component ViewerView inherits VerticalLayout {
                         y: Math.max(0px, Math.min(root.sheet-sel-y, parent.height - self.height - 2px));
                         width: Math.max(root.sheet-sel-w, Math.min(parent.width - 4px, cell-edit-sizer.preferred-width + 26px));
                         height: Math.max(28px, root.sheet-sel-h);
-                        background: Theme.dark ? #161B33 : #FFFFFF;
+                        background: Theme.dark ? #1E2026 : #FFFFFF;
                         border-width: 2px;
                         border-color: Candy.sheet-green;
                         border-radius: 2px;
@@ -2884,9 +2897,9 @@ export component ViewerView inherits VerticalLayout {
                         width: Math.min(340px, parent.width - 28px);
                         height: 40px;
                         border-radius: 12px;
-                        background: Theme.dark ? #1B2133F5 : #FFFFFFFA;
+                        background: Theme.dark ? #1E2026EC : #FFFFFFFA;
                         border-width: 1px;
-                        border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                        border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                         drop-shadow-blur: 18px;
                         drop-shadow-color: #00000038;
                         drop-shadow-offset-y: 5px;
@@ -3066,7 +3079,7 @@ export component ViewerView inherits VerticalLayout {
             if root.sheet-content-w > cells-vp.width + 1px: Rectangle {
                 height: 24px;
                 vertical-stretch: 0;
-                background: Theme.dark ? #111328 : #FFFFFF;
+                background: Theme.dark ? #16181D : #FFFFFF;
                 Rectangle { y: 0px; height: 1px; width: parent.width; background: Theme.line; }
 
                 sheet-hsb := Rectangle {
@@ -3227,9 +3240,9 @@ export component ViewerView inherits VerticalLayout {
             width: fill-pal.preferred-width;
             height: 38px;
             border-radius: 19px;
-            background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+            background: Theme.dark ? #1E2026F2 : #FFFFFFFC;
             border-width: 1px;
-            border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+            border-color: Theme.dark ? #FFFFFF1A : #1720331A;
             drop-shadow-blur: 18px; drop-shadow-color: #00000038; drop-shadow-offset-y: 5px;
             TouchArea { width: 100%; height: 100%; }
             fill-pal := HorizontalLayout {
@@ -3267,9 +3280,9 @@ export component ViewerView inherits VerticalLayout {
             width: ink-pal.preferred-width;
             height: 38px;
             border-radius: 19px;
-            background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+            background: Theme.dark ? #1E2026F2 : #FFFFFFFC;
             border-width: 1px;
-            border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+            border-color: Theme.dark ? #FFFFFF1A : #1720331A;
             drop-shadow-blur: 18px; drop-shadow-color: #00000038; drop-shadow-offset-y: 5px;
             TouchArea { width: 100%; height: 100%; }
             ink-pal := HorizontalLayout {
@@ -3303,9 +3316,9 @@ export component ViewerView inherits VerticalLayout {
             width: Math.min(320px, parent.width - 32px);
             height: props-col.preferred-height;
             border-radius: 15px;
-            background: Theme.dark ? #1B2133F8 : #FFFFFFFC;
+            background: Theme.dark ? #1E2026F2 : #FFFFFFFC;
             border-width: 1px;
-            border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+            border-color: Theme.dark ? #FFFFFF1A : #1720331A;
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000048;
             drop-shadow-offset-y: 8px;

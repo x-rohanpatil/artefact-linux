@@ -117,60 +117,32 @@ export global WorkspacePalette {
         : tone == 5 ? #9893E6
         : tone == 6 ? #F098AE
         : tone == 7 ? #D8A3E2
-        : (Theme.dark ? #4C5374 : #E5EBF5)
+        : (Theme.dark ? #FFFFFF24 : #E5EBF5)
     }
 
-    // Soft, calm pastel/tinted surfaces for Task cards (delicate in Light, deep slate-tinted in Dark)
+    // Vibrant light-mode pastel surfaces preserved intact in Dark Mode with crisp #14171D ink
     public pure function task-top(idx: int) -> color {
-        Theme.dark ? (
-            idx == 1 ? #38232B
-            : idx == 2 ? #38291F
-            : idx == 3 ? #1C332F
-            : idx == 4 ? #252340
-            : idx == 5 ? #312238
-            : idx == 6 ? #332F1D
-            : #1D2C42
-        ) : (
-            idx == 1 ? #F9E8EC
-            : idx == 2 ? #FBECE2
-            : idx == 3 ? #E2F2EE
-            : idx == 4 ? #E9E7FA
-            : idx == 5 ? #F3E7F7
-            : idx == 6 ? #F6F2DC
-            : #E4EFFB
-        )
+        idx == 1 ? #F9E8EC
+        : idx == 2 ? #FBECE2
+        : idx == 3 ? #E2F2EE
+        : idx == 4 ? #E9E7FA
+        : idx == 5 ? #F3E7F7
+        : idx == 6 ? #F6F2DC
+        : #E4EFFB
     }
 
     public pure function task-bot(idx: int) -> color {
-        Theme.dark ? (
-            idx == 1 ? #2C1B22
-            : idx == 2 ? #2C2018
-            : idx == 3 ? #152825
-            : idx == 4 ? #1E1C34
-            : idx == 5 ? #261A2C
-            : idx == 6 ? #282416
-            : #172336
-        ) : (
-            idx == 1 ? #F3DCE2
-            : idx == 2 ? #F6E0D1
-            : idx == 3 ? #D4EBE5
-            : idx == 4 ? #DFDCF5
-            : idx == 5 ? #EBDCEF
-            : idx == 6 ? #EEE8C9
-            : #D8E7F6
-        )
+        idx == 1 ? #F3DCE2
+        : idx == 2 ? #F6E0D1
+        : idx == 3 ? #D4EBE5
+        : idx == 4 ? #DFDCF5
+        : idx == 5 ? #EBDCEF
+        : idx == 6 ? #EEE8C9
+        : #D8E7F6
     }
 
     public pure function task-ink(idx: int) -> color {
-        Theme.dark ? (
-            idx == 1 ? #FCE8EE
-            : idx == 2 ? #FCEEE4
-            : idx == 3 ? #E6F7F3
-            : idx == 4 ? #ECEAFF
-            : idx == 5 ? #F6E8FA
-            : idx == 6 ? #F7F2DC
-            : #E8F1FF
-        ) : (
+        Theme.dark ? #14171D : (
             idx == 1 ? #3D1C26
             : idx == 2 ? #422514
             : idx == 3 ? #14332E
@@ -182,15 +154,13 @@ export global WorkspacePalette {
     }
 
     public pure function task-border(idx: int) -> color {
-        Theme.dark ? #FFFFFF22 : (
-            idx == 1 ? #E8C5CF
-            : idx == 2 ? #EBCDB8
-            : idx == 3 ? #BBDAD2
-            : idx == 4 ? #CBC6EB
-            : idx == 5 ? #DEC5E6
-            : idx == 6 ? #E0D8B1
-            : #C5D9EE
-        )
+        idx == 1 ? #E8C5CF
+        : idx == 2 ? #EBCDB8
+        : idx == 3 ? #BBDAD2
+        : idx == 4 ? #CBC6EB
+        : idx == 5 ? #DEC5E6
+        : idx == 6 ? #E0D8B1
+        : #C5D9EE
     }
 }
 
@@ -311,7 +281,7 @@ component StickyCard inherits Rectangle {
     border-radius: 18px;
     background: @linear-gradient(165deg, WorkspacePalette.tone-top(note.tone) 0%, WorkspacePalette.tone-bot(note.tone) 100%);
     border-width: selected ? 2px : 1px;
-    border-color: selected ? Candy.sky : (card-hover.has-hover ? (Theme.dark ? #FFFFFF44 : #17203330) : (Theme.dark ? #FFFFFF22 : #FFFFFF99));
+    border-color: selected ? (Theme.dark ? #FFFFFF88 : Theme.primary) : (card-hover.has-hover ? (Theme.dark ? (note.tone == 0 ? #FFFFFF33 : #14171D33) : #17203330) : (Theme.dark ? (note.tone == 0 ? #FFFFFF1A : #14171D1A) : #FFFFFF99));
     animate border-color { duration: 130ms; }
     clip: true;
 
@@ -404,9 +374,9 @@ component TaskCard inherits Rectangle {
     background: @linear-gradient(165deg, WorkspacePalette.task-top(task.list-color-idx) 0%, WorkspacePalette.task-bot(task.list-color-idx) 100%);
     border-width: selected ? 2px : 1px;
     border-color: selected
-        ? (Theme.dark ? #FFFFFF66 : #1E293B88)
+        ? #14171D88
         : (card-touch.has-hover
-            ? (Theme.dark ? #FFFFFF44 : #17203333)
+            ? #14171D33
             : WorkspacePalette.task-border(task.list-color-idx));
     drop-shadow-blur: card-touch.has-hover ? 14px : 8px;
     drop-shadow-color: Theme.dark ? #00000045 : #17203314;
@@ -462,8 +432,8 @@ component TaskCard inherits Rectangle {
                             height: 24px;
                             border-radius: 12px;
                             background: act-touch.has-hover
-                                ? (root.is-completed-view || task.done ? (Theme.dark ? #FFFFFF33 : #1E293B) : #1FA358)
-                                : (Theme.dark ? #FFFFFF18 : #17203310);
+                                ? (root.is-completed-view || task.done ? #14171D : #1FA358)
+                                : #14171D12;
                             animate background { duration: 110ms; }
 
                             Icon {
@@ -492,7 +462,7 @@ component TaskCard inherits Rectangle {
                             border-radius: 12px;
                             background: del-touch.has-hover
                                 ? Candy.tomato
-                                : (Theme.dark ? #FFFFFF18 : #17203310);
+                                : #14171D12;
                             animate background { duration: 110ms; }
 
                             Icon {
@@ -533,7 +503,7 @@ component TaskCard inherits Rectangle {
                     if tidx < 2: Rectangle {
                         height: 19px;
                         border-radius: 6px;
-                        background: Theme.dark ? #FFFFFF16 : #1720330D;
+                        background: #14171D10;
                         HorizontalLayout {
                             padding-left: 6px;
                             padding-right: 6px;
@@ -563,7 +533,7 @@ component TaskCard inherits Rectangle {
             // Subtle hairline above footer
             Rectangle {
                 height: 1px;
-                background: Theme.dark ? #FFFFFF14 : #17203312;
+                background: #14171D14;
             }
 
             // Footer row: List dot + name + subtle relative label on left; actual date (e.g. Dec 23) pinned bottom-right
@@ -598,8 +568,8 @@ component TaskCard inherits Rectangle {
                     height: 18px;
                     border-radius: 5px;
                     background: task.due-overdue && !task.done && !root.is-completed-view
-                        ? Candy.tomato.with-alpha(0.18)
-                        : (Theme.dark ? #FFFFFF16 : #1720330E);
+                        ? Candy.tomato.with-alpha(0.20)
+                        : #14171D10;
                     HorizontalLayout {
                         padding-left: 5px;
                         padding-right: 5px;
@@ -1116,7 +1086,7 @@ export component NotesView inherits VerticalLayout {
                         border-radius: 18px;
                         background: add-task-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
                         border-width: 1.5px;
-                        border-color: add-task-touch.has-hover ? (Theme.dark ? #FFFFFF44 : #17203330) : (Theme.dark ? #FFFFFF22 : #1720331A);
+                        border-color: add-task-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
                         animate background { duration: 130ms; }
                         animate border-color { duration: 130ms; }
 
@@ -1192,7 +1162,7 @@ export component NotesView inherits VerticalLayout {
                         border-radius: 18px;
                         background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
                         border-width: 1.5px;
-                        border-color: add-sticky-touch.has-hover ? (Theme.dark ? #FFFFFF44 : #17203330) : (Theme.dark ? #FFFFFF22 : #1720331A);
+                        border-color: add-sticky-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
                         animate background { duration: 130ms; }
                         animate border-color { duration: 130ms; }
 

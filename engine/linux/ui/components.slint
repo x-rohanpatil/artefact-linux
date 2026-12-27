@@ -65,20 +65,20 @@ export component GlassPanel inherits Rectangle {
         background: Theme.clean
             ? Theme.solid-panel
             : (root.over-document
-                ? (Theme.dark ? #1A1B3CF7 : #FFFFFFF7)
+                ? (Theme.dark ? #1E2026F2 : #FFFFFFF7)
                 : (root.glass-off
-                    ? (Theme.dark ? #1A1F34F2 : #F8FAFEF2)
+                    ? (Theme.dark ? #1E2026E6 : #F8FAFEF2)
                     : (Theme.dark
-                        ? (root.level == 2 ? #1B1F3FBD : (root.level == 1 ? #20254B88 : #1E22446E))
+                        ? (root.level == 2 ? #1E2026DC : (root.level == 1 ? #1E2026B8 : #FFFFFF10))
                         : (root.level == 2 ? #FFFFFFC8 : (root.level == 1 ? #FFFFFFA0 : #FFFFFF82)))));
 
-        // Source-clipped pre-blurred aurora wallpaper (skipped in Clean mode, glass Off, or over documents)
-        if !root.glass-off && !root.over-document: Image {
+        // Source-clipped pre-blurred aurora wallpaper (skipped in Clean mode, Dark mode, glass Off, or over documents)
+        if !root.glass-off && !root.over-document && !Theme.dark: Image {
             x: 0px;
             y: 0px;
             width: parent.width;
             height: parent.height;
-            source: Theme.dark ? Theme.aurora-dark-blur : Theme.aurora-light-blur;
+            source: Theme.aurora-light-blur;
             image-fit: fill;
             source-clip-x: Math.round(root.clip-x);
             source-clip-y: Math.round(root.clip-y);
@@ -90,14 +90,12 @@ export component GlassPanel inherits Rectangle {
         }
 
         // Milky translucent tint over the blurred slice so foreground text remains crisp
-        if !root.glass-off && !root.over-document: Rectangle {
+        if !root.glass-off && !root.over-document && !Theme.dark: Rectangle {
             x: 0px;
             y: 0px;
             width: parent.width;
             height: parent.height;
-            background: Theme.dark
-                ? (root.level == 2 ? #1B1F3FAD : (root.level == 1 ? #1D22467A : #1D224658))
-                : (root.level == 2 ? #FFFFFFBC : (root.level == 1 ? #FFFFFF8E : #FFFFFF6E));
+            background: root.level == 2 ? #FFFFFFBC : (root.level == 1 ? #FFFFFF8E : #FFFFFF6E);
         }
 
         // Top specular 1px highlight
@@ -106,7 +104,7 @@ export component GlassPanel inherits Rectangle {
             y: 1px;
             width: Math.max(0px, parent.width - root.corner * 1.1);
             height: 1px;
-            background: @linear-gradient(90deg, transparent 0%, (Theme.dark ? #FFFFFF3D : #FFFFFFD8) 50%, transparent 100%);
+            background: @linear-gradient(90deg, transparent 0%, (Theme.dark ? #FFFFFF22 : #FFFFFFD8) 50%, transparent 100%);
         }
     }
 
@@ -127,7 +125,9 @@ export component GlassPanel inherits Rectangle {
             ? Theme.line
             : (root.over-document
                 ? Theme.rim
-                : @linear-gradient(180deg, (Theme.dark ? #FFFFFF47 : #FFFFFFE0) 0%, (Theme.dark ? #FFFFFF12 : #FFFFFF38) 100%));
+                : (Theme.dark
+                    ? #FFFFFF1A
+                    : @linear-gradient(180deg, #FFFFFFE0 0%, #FFFFFF38 100%)));
     }
 }
 
@@ -194,7 +194,7 @@ export component CandyPill inherits Rectangle {
             Icon {
                 data: root.icon;
                 icon-size: 15px;
-                tint: disabled ? Theme.ink-faint : (filled ? (tint == Candy.lemon ? #172033 : #FFFFFF) : Theme.ink);
+                tint: disabled ? Theme.ink-faint : (filled ? (tint == Theme.primary ? Theme.primary-ink : (tint == Candy.lemon ? #172033 : #FFFFFF)) : Theme.ink);
             }
         }
 
@@ -203,7 +203,7 @@ export component CandyPill inherits Rectangle {
             font-family: Theme.font-sans;
             font-size: Theme.text-base;
             font-weight: 600;
-            color: disabled ? Theme.ink-faint : (filled ? (tint == Candy.lemon ? #172033 : #FFFFFF) : Theme.ink);
+            color: disabled ? Theme.ink-faint : (filled ? (tint == Theme.primary ? Theme.primary-ink : (tint == Candy.lemon ? #172033 : #FFFFFF)) : Theme.ink);
             vertical-alignment: center;
         }
     }
@@ -284,7 +284,7 @@ export component ToggleSwitch inherits Rectangle {
     width: 44px;
     height: 24px;
     border-radius: 12px;
-    background: checked ? Candy.sky : (Theme.dark ? #FFFFFF28 : #17203324);
+    background: checked ? (Theme.dark ? #FFFFFF44 : Theme.primary) : (Theme.dark ? #FFFFFF18 : #17203324);
     animate background { duration: 150ms; }
 
     Rectangle {
@@ -350,7 +350,6 @@ export component SearchBox inherits Rectangle {
         padding-left: 12px;
         padding-right: 8px;
         spacing: 8px;
-        alignment: start;
 
         VerticalLayout {
             alignment: center;

@@ -320,6 +320,7 @@ pub enum WorkerEvent {
 pub struct WorkerPool {
     tx: Sender<WorkerJob>,
     render_epoch: Arc<AtomicU64>,
+    invert_pdf_pages: Arc<AtomicBool>,
     deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>>,
 }
 
@@ -332,6 +333,8 @@ impl WorkerPool {
         let on_event = Arc::new(on_event);
         let render_epoch = Arc::new(AtomicU64::new(0));
         let worker_epoch = render_epoch.clone();
+        let invert_pdf_pages = Arc::new(AtomicBool::new(false));
+        let worker_invert = invert_pdf_pages.clone();
         let deck_map: Arc<Mutex<HashMap<u64, Arc<Presentation>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let worker_decks = deck_map.clone();
@@ -826,11 +829,14 @@ impl WorkerPool {
                             }
                             match engine.render_page(doc_id, page, scale) {
                                 Ok(raw_image) => {
-                                    let image = if rotation_deg != 0 {
+                                    let mut image = if rotation_deg != 0 {
                                         crate::render_util::rotate_rendered_image(raw_image, rotation_deg)
                                     } else {
                                         raw_image
                                     };
+                                    if kind == DocumentKind::Pdf && worker_invert.load(Ordering::Acquire) {
+                                        invert_pdf_rgba(&mut image);
+                                    }
                                     let page_text =
                                         engine.page_text(doc_id, page).unwrap_or_default();
                                     let slide_notes = if kind == DocumentKind::Slides {
@@ -989,11 +995,14 @@ impl WorkerPool {
                                 });
                                 if kind != DocumentKind::Sheets {
                                     if let Ok(raw_image) = engine.render_page(doc_id, page, scale) {
-                                        let image = if rotation_deg != 0 {
+                                        let mut image = if rotation_deg != 0 {
                                             crate::render_util::rotate_rendered_image(raw_image, rotation_deg)
                                         } else {
                                             raw_image
                                         };
+                                        if kind == DocumentKind::Pdf && worker_invert.load(Ordering::Acquire) {
+                                            invert_pdf_rgba(&mut image);
+                                        }
                                         let page_text =
                                             engine.page_text(doc_id, page).unwrap_or_default();
                                         let slide_notes = if kind == DocumentKind::Slides {
@@ -1021,7 +1030,16 @@ impl WorkerPool {
             log::error!("Failed to spawn {APP_ID}-worker thread: {e}");
         }
 
-        Self { tx, render_epoch, deck_map }
+        Self {
+            tx,
+            render_epoch,
+            invert_pdf_pages,
+            deck_map,
+        }
+    }
+
+    pub fn set_invert_pdf_pages(&self, enabled: bool) {
+        self.invert_pdf_pages.store(enabled, Ordering::Release);
     }
 
     pub fn set_deck_pres(&self, doc_id: u64, pres: Option<Arc<Presentation>>) {
@@ -1047,6 +1065,23 @@ impl WorkerPool {
 
     pub fn send(&self, job: WorkerJob) {
         let _ = self.tx.send(job);
+    }
+}
+
+fn invert_pdf_rgba(image: &mut RenderedImage) {
+    // Luminance-preserving inversion mapped into comfortable dark-paper range #1A1D24..#EAECEF
+    // (premultiplied-alpha safe so semi-transparent pixels stay valid).
+    for px in image.rgba.chunks_exact_mut(4) {
+        let a = u32::from(px[3]);
+        if a == 0 {
+            continue;
+        }
+        let r = u32::from(px[0]).min(a);
+        let g = u32::from(px[1]).min(a);
+        let b = u32::from(px[2]).min(a);
+        px[0] = ((26 * a + (a - r) * (234 - 26) + 127) / 255) as u8;
+        px[1] = ((29 * a + (a - g) * (236 - 29) + 127) / 255) as u8;
+        px[2] = ((36 * a + (a - b) * (239 - 36) + 127) / 255) as u8;
     }
 }
 

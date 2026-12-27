@@ -13,10 +13,10 @@ component SettingsNavRow inherits Rectangle {
     height: 36px;
     border-radius: 10px;
     background: active
-        ? (Theme.dark ? Theme.primary.with-alpha(0.22) : #FFFFFFCC)
+        ? (Theme.dark ? #FFFFFF20 : #FFFFFFCC)
         : (touch.has-hover ? Theme.glass-hover : transparent);
     border-width: active ? 1px : 0px;
-    border-color: active ? (Theme.dark ? Theme.primary.with-alpha(0.45) : Theme.rim) : transparent;
+    border-color: active ? (Theme.dark ? #FFFFFF2E : Theme.rim) : transparent;
 
     HorizontalLayout {
         padding-left: 10px;
@@ -28,7 +28,7 @@ component SettingsNavRow inherits Rectangle {
             Icon {
                 data: root.icon;
                 icon-size: 16px;
-                tint: root.active ? Theme.primary : Theme.ink-soft;
+                tint: root.active ? (Theme.dark ? #FFFFFF : Theme.primary) : Theme.ink-soft;
             }
         }
 
@@ -200,7 +200,7 @@ export component SettingsView inherits VerticalLayout {
     out property <length> nav-panel-height: nav-panel.height;
     out property <length> content-panel-height: content-panel.height;
     out property <length> detail-height: detail.preferred-height;
-    out property <int> section-row-count: active-section == 0 ? 7
+    out property <int> section-row-count: active-section == 0 ? 5
         : active-section == 1 ? 3
         : active-section == 2 ? 2
         : active-section == 3 ? 3
@@ -352,42 +352,27 @@ export component SettingsView inherits VerticalLayout {
                         Rectangle { height: 1px; background: Theme.line; }
 
                         SettingRow {
-                            icon: Icons.grid;
-                            title: "Clean Flat Appearance";
-                            subtitle: "Solid neutral surfaces instead of aurora wallpaper and glass blur";
-                            VerticalLayout {
-                                alignment: center;
-                                ToggleSwitch {
-                                    checked: root.clean-appearance;
-                                    toggled(v) => { root.clean-toggled(v); }
-                                }
-                            }
-                        }
-                        Rectangle { height: 1px; background: Theme.line; }
-
-                        SettingRow {
                             icon: Icons.layers;
-                            title: "Glass Intensity";
-                            subtitle: "Control frosted aurora blur strength on panels and cards";
+                            title: "Surface Style";
+                            subtitle: "Frosted translucent glass panels or solid neutral clean surfaces";
                             HorizontalLayout {
                                 spacing: 6px;
                                 alignment: center;
-                                DeskChip { label: "Off"; selected: root.glass-intensity == 0; clicked => { root.glass-intensity = 0; root.glass-intensity-changed(0); } }
-                                DeskChip { label: "Light"; selected: root.glass-intensity == 1; clicked => { root.glass-intensity = 1; root.glass-intensity-changed(1); } }
-                                DeskChip { label: "Full"; selected: root.glass-intensity == 2; clicked => { root.glass-intensity = 2; root.glass-intensity-changed(2); } }
-                            }
-                        }
-                        Rectangle { height: 1px; background: Theme.line; }
-
-                        SettingRow {
-                            icon: Icons.minimize;
-                            title: "Reduce Motion";
-                            subtitle: "Disable pulsing thumbnail skeletons and non-essential animations";
-                            VerticalLayout {
-                                alignment: center;
-                                ToggleSwitch {
-                                    checked: root.reduce-motion;
-                                    toggled(v) => { root.reduce-motion-toggled(v); }
+                                DeskChip {
+                                    label: "Glass";
+                                    selected: !root.clean-appearance;
+                                    clicked => {
+                                        root.clean-appearance = false;
+                                        root.clean-toggled(false);
+                                    }
+                                }
+                                DeskChip {
+                                    label: "Clean";
+                                    selected: root.clean-appearance;
+                                    clicked => {
+                                        root.clean-appearance = true;
+                                        root.clean-toggled(true);
+                                    }
                                 }
                             }
                         }
@@ -456,53 +441,77 @@ export component SettingsView inherits VerticalLayout {
                             HorizontalLayout {
                                 spacing: 6px;
                                 alignment: center;
-                                Text {
-                                    text: "25–400";
-                                    font-family: Theme.font-sans;
-                                    font-size: Theme.text-xs;
-                                    color: Theme.ink-faint;
-                                    vertical-alignment: center;
-                                }
                                 Rectangle {
-                                    width: 68px;
+                                    width: 82px;
                                     height: 32px;
                                     border-radius: 8px;
                                     background: Theme.input-bg;
                                     border-width: 1px;
                                     border-color: zoom-input.has-focus ? Theme.primary : Theme.rim;
 
-                                    zoom-input := TextInput {
-                                        x: 8px;
-                                        width: parent.width - 16px;
-                                        height: parent.height;
-                                        text: root.default-zoom-pct;
-                                        input-type: number;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                        font-family: Theme.font-sans;
-                                        font-size: Theme.text-body;
-                                        font-weight: 600;
-                                        color: Theme.ink;
-                                        edited => {
-                                            if self.text != "" {
-                                                root.zoom-changed(Math.round(self.text.to-float()));
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 2px;
+
+                                        zoom-input := TextInput {
+                                            horizontal-stretch: 1;
+                                            height: parent.height;
+                                            text: root.default-zoom-pct;
+                                            input-type: number;
+                                            horizontal-alignment: right;
+                                            vertical-alignment: center;
+                                            font-family: Theme.font-sans;
+                                            font-size: Theme.text-body;
+                                            font-weight: 600;
+                                            color: Theme.ink;
+                                            accepted => {
+                                                if self.text != "" {
+                                                    root.zoom-changed(Math.round(self.text.to-float()));
+                                                }
+                                                self.text = root.default-zoom-pct;
                                             }
                                         }
-                                        accepted => {
-                                            if self.text != "" {
-                                                root.zoom-changed(Math.round(self.text.to-float()));
-                                            }
-                                            self.text = root.default-zoom-pct;
+
+                                        Text {
+                                            text: "%";
+                                            font-family: Theme.font-sans;
+                                            font-size: Theme.text-body;
+                                            font-weight: 600;
+                                            color: Theme.ink-soft;
+                                            vertical-alignment: center;
                                         }
                                     }
                                 }
-                                Text {
-                                    text: "%";
-                                    font-family: Theme.font-sans;
-                                    font-size: Theme.text-body;
-                                    font-weight: 600;
-                                    color: Theme.ink-soft;
-                                    vertical-alignment: center;
+
+                                Rectangle {
+                                    width: 32px;
+                                    height: 32px;
+                                    border-radius: 8px;
+                                    background: apply-zoom-touch.pressed
+                                        ? #16A34A
+                                        : (apply-zoom-touch.has-hover ? #22C55E : #34C7592E);
+                                    border-width: 1px;
+                                    border-color: apply-zoom-touch.has-hover ? #22C55E : #34C75966;
+                                    animate background { duration: 120ms; }
+
+                                    Icon {
+                                        x: 8px;
+                                        y: 8px;
+                                        data: Icons.check;
+                                        icon-size: 16px;
+                                        tint: apply-zoom-touch.has-hover ? #FFFFFF : (Theme.dark ? #4ADE80 : #15803D);
+                                    }
+
+                                    apply-zoom-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            if zoom-input.text != "" {
+                                                root.zoom-changed(Math.round(zoom-input.text.to-float()));
+                                            }
+                                            zoom-input.text = root.default-zoom-pct;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -524,8 +533,8 @@ export component SettingsView inherits VerticalLayout {
 
                         SettingRow {
                             icon: Icons.moon;
-                            title: "Invert PDF Pages at Night";
-                            subtitle: "Apply dark reading colors to PDFs when opened";
+                            title: "Invert PDF Pages";
+                            subtitle: "Apply dark reading colors to PDFs (updates live and on open)";
                             VerticalLayout {
                                 alignment: center;
                                 ToggleSwitch {

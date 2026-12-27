@@ -283,10 +283,10 @@ fn safe_sheet_ink(ink: u32, fill: Option<u32>, dark_canvas: bool) -> (bool, slin
         if dark_canvas {
             (false, slint::Color::default())
         } else {
-            (true, rgb_to_slint(0xEEF1FF))
+            (true, rgb_to_slint(0xF1F5F9))
         }
     } else if fill.is_none() && rgb_luminance(ink) < 0.25 {
-        (true, rgb_to_slint(0xEEF1FF))
+        (true, rgb_to_slint(0xF1F5F9))
     } else {
         (true, rgb_to_slint(ink))
     }
@@ -902,6 +902,40 @@ fn resolve_dark(choice: ThemeChoice) -> bool {
         ThemeChoice::Light => false,
         ThemeChoice::Dark => true,
         ThemeChoice::System => cached_system_dark(),
+    }
+}
+
+fn apply_invert_pdf_pages(
+    u: &MainWindow,
+    st: &Rc<RefCell<AppState>>,
+    w: &Arc<WorkerPool>,
+    rc: &Arc<AtomicU64>,
+    enabled: bool,
+) {
+    let pdf_ids: Vec<u64> = {
+        let mut s = st.borrow_mut();
+        s.settings.reading_night_mode = enabled;
+        let _ = s.paths.save_settings(&s.settings);
+        s.open_docs
+            .iter()
+            .filter(|d| d.info.kind == DocumentKind::Pdf)
+            .map(|d| d.info.id)
+            .collect()
+    };
+    w.set_invert_pdf_pages(enabled);
+    w.bump_render_epoch();
+    u.set_reading_night_mode(enabled);
+
+    let mut s = st.borrow_mut();
+    for id in &pdf_ids {
+        s.page_cache.clear_doc(*id);
+    }
+    if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Pdf) {
+        sync_visible_slices(u, &mut s, true);
+        dispatch_visible_renders(u, &mut s, w, rc);
+        if u.get_page_manager_open() {
+            sync_page_manager(u, &mut s);
+        }
     }
 }
 
@@ -2955,10 +2989,8 @@ fn handle_worker_event(
             sheets,
             export_formats: _,
         } => {
-            // Apply reading night mode if enabled for PDFs
-            if info.kind == DocumentKind::Pdf && st.settings.reading_night_mode {
-                let _ = engine.set_reading_mode(info.id, "white-on-black");
-            }
+            // PDF page pixel inversion is driven independently by worker.invert_pdf_pages
+            // (synced with settings.reading_night_mode), without altering reader_dark_canvas.
             let path = info.path.clone().unwrap_or_default();
             if !path.is_empty() {
                 record_recent(&mut st, &info, &path);
@@ -3625,6 +3657,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     // Probe desktop colour scheme asynchronously so UI startup never blocks on D-Bus/gsettings.
+    worker.set_invert_pdf_pages(state.borrow().settings.reading_night_mode);
     worker.send(WorkerJob::DetectSystemDark);
 
     // Queue thumbnails for existing recent files
@@ -3961,11 +3994,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 let now_dark = !resolve_dark(s.settings.theme);
                 s.settings.theme = if now_dark { ThemeChoice::Dark } else { ThemeChoice::Light };
+                s.settings.reader_dark_canvas = now_dark;
                 let _ = s.paths.save_settings(&s.settings);
                 (now_dark, s.settings.theme.as_index())
             };
             if let Some(u) = ui_w.upgrade() {
                 u.set_dark_mode(now_dark);
+                u.set_reader_dark_canvas(now_dark);
                 u.set_theme_choice(theme_idx);
                 let mut s = st.borrow_mut();
                 sheet_sync_viewport(&u, &mut s, &eng, false);
@@ -3983,10 +4018,12 @@ fn main() -> Result<(), slint::PlatformError> {
             {
                 let mut s = st.borrow_mut();
                 s.settings.theme = theme;
+                s.settings.reader_dark_canvas = dark;
                 let _ = s.paths.save_settings(&s.settings);
             }
             if let Some(u) = ui_w.upgrade() {
                 u.set_dark_mode(dark);
+                u.set_reader_dark_canvas(dark);
                 let mut s = st.borrow_mut();
                 sheet_sync_viewport(&u, &mut s, &eng, false);
             }
@@ -4039,10 +4076,18 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
+        let ui_w = ui_weak.clone();
         ui.on_night_toggled(move |v| {
-            let mut s = st.borrow_mut();
-            s.settings.reading_night_mode = v;
-            let _ = s.paths.save_settings(&s.settings);
+            if let Some(u) = ui_w.upgrade() {
+                apply_invert_pdf_pages(&u, &st, &w, &rc, v);
+            } else {
+                let mut s = st.borrow_mut();
+                s.settings.reading_night_mode = v;
+                let _ = s.paths.save_settings(&s.settings);
+                w.set_invert_pdf_pages(v);
+            }
         });
     }
     {

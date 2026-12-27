@@ -72,95 +72,95 @@ export global Theme {
     out property <string> font-mono: "JetBrains Mono";
 
     // Primary action colour (single source of truth for Open File, Save, modal Save, Apply, Unlock)
-    out property <color> primary: Candy.sky;
-    out property <color> primary-ink: #FFFFFF;
+    out property <color> primary: dark ? #F1F5F9 : Candy.sky;
+    out property <color> primary-ink: dark ? #16181D : #FFFFFF;
 
-    // Wallpaper / window background
-    out property <color> wall-top: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #0E1526 : #DCEAF8);
-    out property <color> wall-mid: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #111B30 : #E4ECF8);
-    out property <color> wall-bot: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #10192D : #E6EFFA);
+    // Wallpaper / window background (smoky graphite-to-charcoal in dark mode; untouched in light mode)
+    out property <color> wall-top: clean ? (dark ? #16181D : #F2F4F7) : (dark ? #34373D : #DCEAF8);
+    out property <color> wall-mid: clean ? (dark ? #16181D : #F2F4F7) : (dark ? #22252B : #E4ECF8);
+    out property <color> wall-bot: clean ? (dark ? #16181D : #F2F4F7) : (dark ? #16181D : #E6EFFA);
 
-    // Subtle aurora accents
-    out property <color> bloom-a: dark ? #17425655 : #C8E3F688;
-    out property <color> bloom-b: dark ? #2D255466 : #D4C6F277;
-    out property <color> bloom-c: dark ? #1A325038 : #F3CBD955;
+    // Subtle aurora accents (neutralized in dark mode)
+    out property <color> bloom-a: dark ? #16181D00 : #C8E3F688;
+    out property <color> bloom-b: dark ? #16181D00 : #D4C6F277;
+    out property <color> bloom-c: dark ? #16181D00 : #F3CBD955;
 
     // Text hierarchy
     out property <color> hero: ink;
-    out property <color> ink: dark ? #EEF1FF : #172033;
-    out property <color> ink-soft: dark ? #EEF1FFAD : #172033A3;
-    out property <color> ink-faint: dark ? #EEF1FF70 : #17203366;
-    out property <color> line: dark ? #EEF1FF1A : #17203314;
+    out property <color> ink: dark ? #F8FAFC : #172033;
+    out property <color> ink-soft: dark ? #FFFFFFAD : #172033A3;
+    out property <color> ink-faint: dark ? #FFFFFF73 : #17203366;
+    out property <color> line: dark ? #FFFFFF1A : #17203314;
 
-    // Surfaces (Glass / Frost / Desk)
-    out property <color> glass: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #C9D2FF1F : #FFFFFF5C);
-    out property <color> glass-strong: clean ? (dark ? #262B33 : #FFFFFF) : (dark ? #1A1B3CE8 : #F3F6FCE6);
-    out property <color> glass-hover: dark ? #FFFFFF1F : #FFFFFF80;
-    out property <color> glass-active: dark ? #FFFFFF2E : #FFFFFFB3;
-    out property <color> rim: clean ? line : (dark ? #FFFFFF33 : #FFFFFFB8);
-    out property <color> frost: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #1A1B3CEB : #F3F6FCD9);
-    out property <color> solid-panel: dark ? #1A1B3C : #F7F9FD;
-    out property <color> desk: clean ? (dark ? #111418 : #F2F4F7) : (dark ? #090A18 : #DCE3EE);
-    out property <color> reader-bg: (dark || reader-dark-canvas) ? #0F111A : #E6EBF3;
-    out property <color> reader-page-bg: (dark || reader-dark-canvas) ? #1A1D2B : #D7DFEB;
-    out property <color> reader-page-shadow: (dark || reader-dark-canvas) ? #00000066 : #17203326;
-    out property <color> reader-placeholder-ink: (dark || reader-dark-canvas) ? #EEF1FFA8 : #17203388;
-    out property <color> reader-scroll-track: (dark || reader-dark-canvas) ? #FFFFFF18 : #17203314;
-    out property <color> reader-scroll-thumb: (dark || reader-dark-canvas) ? #FFFFFF44 : #17203344;
-    out property <color> reader-scroll-thumb-hover: (dark || reader-dark-canvas) ? #FFFFFF88 : #17203377;
-    out property <color> reader-pill-bg: (dark || reader-dark-canvas) ? #141724E8 : #1C202CE8;
-    out property <color> reader-pill-rim: #FFFFFF26;
-    out property <color> reader-pill-ink: #EEF1FF;
-    out property <color> reader-pill-ink-soft: #EEF1FFA8;
-    out property <color> sidebar-bg: clean ? (dark ? #181C22 : #FFFFFF) : (dark ? #10122BDD : #EBF0F9CC);
-    out property <color> input-bg: dark ? #0D0F2499 : #FFFFFFB8;
-    // Unified selected chip style (yellow pastel chip everywhere, light and dark)
-    out property <color> pill-active-bg: Candy.chip;
-    out property <color> pill-active-border: #D7DC4F;
-    out property <color> pill-active-ink: #172033;
-    out property <color> overlay-scrim: dark ? #090E1C59 : #17203329;
+    // Surfaces (Smoky frosted glass in dark mode; untouched in light mode)
+    out property <color> glass: clean ? (dark ? #1E2026 : #FFFFFF) : (dark ? #FFFFFF10 : #FFFFFF5C);
+    out property <color> glass-strong: clean ? (dark ? #22252B : #FFFFFF) : (dark ? #1E2026D8 : #F3F6FCE6);
+    out property <color> glass-hover: dark ? #FFFFFF18 : #FFFFFF80;
+    out property <color> glass-active: dark ? #FFFFFF24 : #FFFFFFB3;
+    out property <color> rim: clean ? line : (dark ? #FFFFFF1A : #FFFFFFB8);
+    out property <color> frost: clean ? (dark ? #1E2026 : #FFFFFF) : (dark ? #1E2026D8 : #F3F6FCD9);
+    out property <color> solid-panel: dark ? #1E2026 : #F7F9FD;
+    out property <color> desk: clean ? (dark ? #16181D : #F2F4F7) : (dark ? #16181D : #DCE3EE);
+    out property <color> reader-bg: reader-dark-canvas ? #16181D : #E6EBF3;
+    out property <color> reader-page-bg: reader-dark-canvas ? #22252B : #D7DFEB;
+    out property <color> reader-page-shadow: reader-dark-canvas ? #00000059 : #17203326;
+    out property <color> reader-placeholder-ink: reader-dark-canvas ? #FFFFFFA8 : #17203388;
+    out property <color> reader-scroll-track: reader-dark-canvas ? #FFFFFF18 : #17203314;
+    out property <color> reader-scroll-thumb: reader-dark-canvas ? #FFFFFF44 : #17203344;
+    out property <color> reader-scroll-thumb-hover: reader-dark-canvas ? #FFFFFF88 : #17203377;
+    out property <color> reader-pill-bg: (dark || reader-dark-canvas) ? #1E2026DC : #1C202CE8;
+    out property <color> reader-pill-rim: #FFFFFF1A;
+    out property <color> reader-pill-ink: #F8FAFC;
+    out property <color> reader-pill-ink-soft: #FFFFFFAD;
+    out property <color> sidebar-bg: clean ? (dark ? #1E2026 : #FFFFFF) : (dark ? #1E2026B8 : #EBF0F9CC);
+    out property <color> input-bg: dark ? #FFFFFF10 : #FFFFFFB8;
+    // Unified selected chip style (frosted white-tint glass pill in dark mode; untouched yellow chip in light mode)
+    out property <color> pill-active-bg: dark ? #FFFFFF20 : Candy.chip;
+    out property <color> pill-active-border: dark ? #FFFFFF2E : #D7DC4F;
+    out property <color> pill-active-ink: dark ? #FFFFFF : #172033;
+    out property <color> overlay-scrim: dark ? #00000066 : #17203329;
 
-    // Card Tones: Paper
-    out property <color> paper-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #CBD5FF29 : #FFFFFFE0);
-    out property <color> paper-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #CBD5FF17 : #F1F5FCD1);
-    out property <color> paper-ink: dark ? #EEF1FF : #172033;
-    out property <color> paper-accent: dark ? #9DB8FF : #2C6DB5;
+    // Card Tones: Paper (smoky frosted charcoal glass with crisp white title in dark mode; untouched in light mode)
+    out property <color> paper-top: clean ? (dark ? #1E2026 : #FFFFFF) : (dark ? #1E2026B8 : #FFFFFFE0);
+    out property <color> paper-bot: clean ? (dark ? #1E2026 : #FFFFFF) : (dark ? #1E2026B8 : #F1F5FCD1);
+    out property <color> paper-ink: dark ? #F8FAFC : #172033;
+    out property <color> paper-accent: dark ? #F8FAFC : #2C6DB5;
 
-    // Card Tones: Sage (Checklists / To-do) — muted tinted slate-pastel in dark mode
-    out property <color> sage-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #1F3532 : #8ED0C1);
-    out property <color> sage-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #182927 : #B2DFD6);
-    out property <color> sage-ink: clean ? ink : (dark ? #DCEEE9 : #12302B);
-    out property <color> sage-accent: clean ? #1B6E60 : (dark ? #93D2C4 : #1B6E60);
+    // Card Tones: Sage (Checklists / To-do) — vibrant light-mode pastel preserved in dark mode with #14171D ink
+    out property <color> sage-top: clean ? (dark ? #1E2026 : #FFFFFF) : #8ED0C1;
+    out property <color> sage-bot: clean ? (dark ? #1E2026 : #FFFFFF) : #B2DFD6;
+    out property <color> sage-ink: clean ? ink : (dark ? #14171D : #12302B);
+    out property <color> sage-accent: clean ? (dark ? #A7E3D5 : #1B6E60) : (dark ? #14171D : #1B6E60);
 
-    // Card Tones: Lavender (Workspaces / Maps) — muted slate-violet in dark mode
-    out property <color> lavender-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #2A2742 : #9FA5EA);
-    out property <color> lavender-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #211F35 : #BABDF5);
-    out property <color> lavender-ink: clean ? ink : (dark ? #E6E3F8 : #231F47);
+    // Card Tones: Lavender (Workspaces / Maps) — vibrant light-mode pastel preserved in dark mode
+    out property <color> lavender-top: clean ? (dark ? #1E2026 : #FFFFFF) : #9FA5EA;
+    out property <color> lavender-bot: clean ? (dark ? #1E2026 : #FFFFFF) : #BABDF5;
+    out property <color> lavender-ink: clean ? ink : (dark ? #14171D : #231F47);
 
-    // Card Tones: Butter — muted warm olive-slate in dark mode
-    out property <color> butter-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #363120 : #EAE5BC);
-    out property <color> butter-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #2B271A : #F4F1DA);
-    out property <color> butter-ink: clean ? ink : (dark ? #EFE9D0 : #3A3420);
+    // Card Tones: Butter — vibrant light-mode pastel preserved in dark mode
+    out property <color> butter-top: clean ? (dark ? #1E2026 : #FFFFFF) : #EAE5BC;
+    out property <color> butter-bot: clean ? (dark ? #1E2026 : #FFFFFF) : #F4F1DA;
+    out property <color> butter-ink: clean ? ink : (dark ? #14171D : #3A3420);
 
-    // Card Tones: Peach — muted clay-slate in dark mode
-    out property <color> peach-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #3A2922 : #F8C6A3);
-    out property <color> peach-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #2D201B : #FBDCC5);
-    out property <color> peach-ink: clean ? ink : (dark ? #F0DFD4 : #4A2512);
+    // Card Tones: Peach — vibrant light-mode pastel preserved in dark mode
+    out property <color> peach-top: clean ? (dark ? #1E2026 : #FFFFFF) : #F8C6A3;
+    out property <color> peach-bot: clean ? (dark ? #1E2026 : #FFFFFF) : #FBDCC5;
+    out property <color> peach-ink: clean ? ink : (dark ? #14171D : #4A2512);
 
-    // Card Tones: Sky — muted dusk-blue in dark mode
-    out property <color> sky-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #1E2E42 : #A8D0F5);
-    out property <color> sky-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #172434 : #C9E3FA);
-    out property <color> sky-ink: clean ? ink : (dark ? #D9E8F7 : #13304F);
+    // Card Tones: Sky — vibrant light-mode pastel preserved in dark mode
+    out property <color> sky-top: clean ? (dark ? #1E2026 : #FFFFFF) : #A8D0F5;
+    out property <color> sky-bot: clean ? (dark ? #1E2026 : #FFFFFF) : #C9E3FA;
+    out property <color> sky-ink: clean ? ink : (dark ? #14171D : #13304F);
 
-    // Card Tones: Blush — muted dusty-rose slate in dark mode
-    out property <color> blush-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #3A232B : #F5AFBF);
-    out property <color> blush-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #2D1B22 : #F7C3CF);
-    out property <color> blush-ink: clean ? ink : (dark ? #F2D8DF : #4A1824);
+    // Card Tones: Blush — vibrant light-mode pastel preserved in dark mode
+    out property <color> blush-top: clean ? (dark ? #1E2026 : #FFFFFF) : #F5AFBF;
+    out property <color> blush-bot: clean ? (dark ? #1E2026 : #FFFFFF) : #F7C3CF;
+    out property <color> blush-ink: clean ? ink : (dark ? #14171D : #4A1824);
 
-    // Card Tones: Orchid — muted plum-slate in dark mode
-    out property <color> orchid-top: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #33243B : #E9C1EC);
-    out property <color> orchid-bot: clean ? (dark ? #20242A : #FFFFFF) : (dark ? #271C2E : #D8AEE7);
-    out property <color> orchid-ink: clean ? ink : (dark ? #EAD9F0 : #3B1E3F);
+    // Card Tones: Orchid — vibrant light-mode pastel preserved in dark mode
+    out property <color> orchid-top: clean ? (dark ? #1E2026 : #FFFFFF) : #E9C1EC;
+    out property <color> orchid-bot: clean ? (dark ? #1E2026 : #FFFFFF) : #D8AEE7;
+    out property <color> orchid-ink: clean ? ink : (dark ? #14171D : #3B1E3F);
 
     // Typography scale (all scaled by ui-scale so Interface Size applies uniformly)
     out property <length> text-micro: 9.5px * ui-scale;

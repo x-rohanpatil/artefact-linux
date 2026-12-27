@@ -863,16 +863,16 @@ export component MainWindow inherits Window {
         Rectangle {
             width: parent.width;
             height: parent.height;
-            background: Theme.wall-top;
+            background: Theme.dark
+                ? @linear-gradient(135deg, #34373D 0%, #22252B 45%, #16181D 100%)
+                : Theme.wall-top;
 
-            if !Theme.clean: Image {
+            if !Theme.clean && !Theme.dark: Image {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
                 height: parent.height;
-                source: Theme.dark
-                    ? @image-url("../assets/wallpaper/aurora_dark.jpg")
-                    : @image-url("../assets/wallpaper/aurora_light.jpg");
+                source: @image-url("../assets/wallpaper/aurora_light.jpg");
                 image-fit: cover;
             }
 
@@ -949,6 +949,7 @@ export component MainWindow inherits Window {
                         zoom-pct: root.zoom-pct;
                         view-mode: root.view-mode;
                         reader-dark-canvas: root.reader-dark-canvas;
+                        reading-night-mode: root.reading-night-mode;
                         visible-pages: root.visible-pages;
                         doc-content-x <=> root.doc-content-x;
                         doc-content-y <=> root.doc-content-y;
@@ -1033,6 +1034,7 @@ export component MainWindow inherits Window {
                         smooth-scroll(dx, dy, vw, vh) => { root.viewer-smooth-scroll(dx, dy, vw, vh); }
                         set-view-mode(m) => { root.viewer-set-view-mode(m); }
                         toggle-dark-canvas => { root.viewer-toggle-dark-canvas(); }
+                        toggle-invert-pdf => { root.night-toggled(!root.reading-night-mode); }
                         open-shortcuts => { root.shortcuts-modal-open = true; }
                         open-find => { root.viewer-open-find(); }
                         share-doc => { root.viewer-share-doc(); }
@@ -1217,7 +1219,7 @@ export component MainWindow inherits Window {
                 if root.modal-backdrop-ready: Rectangle {
                     width: parent.width;
                     height: parent.height;
-                    background: Theme.dark ? #0E152640 : #F5F8FD38;
+                    background: Theme.dark ? #16181D66 : #F5F8FD38;
                 }
             }
 
@@ -1400,9 +1402,9 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 24px;
-                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
+                    background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                    border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                     drop-shadow-blur: 36px;
                     drop-shadow-color: #00000070;
                     drop-shadow-offset-y: 12px;
@@ -1747,9 +1749,9 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
+                    background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                    border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                     drop-shadow-blur: 32px;
                     drop-shadow-color: #00000068;
                     drop-shadow-offset-y: 10px;
@@ -1852,9 +1854,9 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
+                    background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                    border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                     drop-shadow-blur: 32px;
                     drop-shadow-color: #00000068;
                     drop-shadow-offset-y: 10px;
@@ -2079,9 +2081,9 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 22px;
-                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
+                    background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                    border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                     drop-shadow-blur: 32px;
                     drop-shadow-color: #00000068;
                     drop-shadow-offset-y: 10px;
@@ -2231,9 +2233,9 @@ export component MainWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 24px;
-                    background: Theme.dark ? #1B1F3CE8 : #F3F6FCEB;
+                    background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+                    border-color: Theme.dark ? #FFFFFF1A : #1720331A;
                     drop-shadow-blur: 36px;
                     drop-shadow-color: #00000070;
                     drop-shadow-offset-y: 12px;
@@ -2361,7 +2363,7 @@ export component MainWindow inherits Window {
                                         border-radius: 12px;
                                         background: Theme.input-bg;
                                         border-width: tk-desc-in.has-focus ? 1.5px : 1px;
-                                        border-color: tk-desc-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203314);
+                                        border-color: tk-desc-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF1A : #17203314);
                                         clip: true;
 
                                         TouchArea {
@@ -2414,7 +2416,7 @@ export component MainWindow inherits Window {
                                         border-radius: 8px;
                                         background: sub-row-ta.has-hover ? Theme.glass-hover : Theme.input-bg;
                                         border-width: 1px;
-                                        border-color: Theme.dark ? #FFFFFF14 : #17203314;
+                                        border-color: Theme.dark ? #FFFFFF1A : #17203314;
 
                                         sub-row-ta := TouchArea {
                                             width: 100%;
@@ -2478,7 +2480,7 @@ export component MainWindow inherits Window {
                                             border-radius: 8px;
                                             background: Theme.input-bg;
                                             border-width: sub-in.has-focus ? 1.5px : 1px;
-                                            border-color: sub-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203314);
+                                            border-color: sub-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF1A : #17203314);
                                             clip: true;
 
                                             TouchArea {
@@ -2709,7 +2711,7 @@ export component MainWindow inherits Window {
                                             border-radius: 8px;
                                             background: Theme.input-bg;
                                             border-width: tk-due-in.has-focus ? 1.5px : 1px;
-                                            border-color: tk-due-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF14 : #17203314);
+                                            border-color: tk-due-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF1A : #17203314);
                                             clip: true;
 
                                             TouchArea {
@@ -2845,7 +2847,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
+                        Rectangle { height: 1px; background: Theme.dark ? #FFFFFF1A : #17203312; }
 
                         // Footer: Delete (matching Sticky editor) + Save
                         HorizontalLayout {
@@ -2909,7 +2911,7 @@ export component MainWindow inherits Window {
                     border-radius: 24px;
                     background: @linear-gradient(165deg, WorkspacePalette.tone-top(root.active-note-tone) 0%, WorkspacePalette.tone-bot(root.active-note-tone) 100%);
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF33 : #FFFFFFCC;
+                    border-color: Theme.dark ? (root.active-note-tone == 0 ? #FFFFFF1A : #14171D1A) : #FFFFFFCC;
                     drop-shadow-blur: 36px;
                     drop-shadow-color: #00000070;
                     drop-shadow-offset-y: 12px;
@@ -3824,9 +3826,9 @@ export component MainWindow inherits Window {
                     width: pres-pill-row.preferred-width;
                     height: 42px;
                     border-radius: 21px;
-                    background: #141720D8;
+                    background: #1E2026DC;
                     border-width: 1px;
-                    border-color: #FFFFFF28;
+                    border-color: #FFFFFF1A;
                     drop-shadow-blur: 22px;
                     drop-shadow-color: #00000090;
                     drop-shadow-offset-y: 6px;

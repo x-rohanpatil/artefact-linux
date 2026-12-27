@@ -43,7 +43,7 @@ component ToolBentoTile inherits Rectangle {
     border-radius: Theme.radius-card;
     background: @linear-gradient(180deg, top-color 0%, bot-color 100%);
     border-width: 1px;
-    border-color: Theme.dark ? #FFFFFF22 : #FFFFFF99;
+    border-color: Theme.dark ? #14171D1A : #FFFFFF99;
     clip: true;
 
     Icon {
@@ -121,7 +121,7 @@ component RecentDocCard inherits Rectangle {
                 border-radius: 12px;
                 background: Theme.dark ? #FFFFFF0F : #1720330A;
                 border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF14 : #17203310;
+                border-color: Theme.dark ? #FFFFFF1A : #17203310;
                 clip: true;
 
                 // Centered portrait page thumbnail with subtle shadow
@@ -263,7 +263,7 @@ component NotePreviewCard inherits Rectangle {
     border-radius: Theme.radius-card;
     background: @linear-gradient(180deg, root.card-top 0%, root.card-bot 100%);
     border-width: 1px;
-    border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? Theme.primary.with-alpha(0.55) : (Theme.dark ? #FFFFFF22 : #FFFFFF99);
+    border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? (Theme.dark ? #FFFFFF55 : Theme.primary.with-alpha(0.65)) : (Theme.dark ? ((note.is-list || note.is-sticky) ? #14171D1A : #FFFFFF1A) : #FFFFFF99);
     animate border-color { duration: 140ms; }
     clip: true;
 
@@ -306,7 +306,7 @@ component NotePreviewCard inherits Rectangle {
             text: note.summary;
             font-family: Theme.font-sans;
             font-size: Theme.text-body;
-            color: root.card-ink.with-alpha(0.82);
+            color: root.card-ink.with-alpha(0.84);
             wrap: word-wrap;
             vertical-stretch: 1;
             overflow: elide;
@@ -330,7 +330,7 @@ component NotePreviewCard inherits Rectangle {
                 btn-size: 26px;
                 icon: Icons.pin;
                 active: note.pinned;
-                icon-tint: note.pinned ? Theme.primary : root.card-ink.with-alpha(0.65);
+                icon-tint: note.pinned ? (Theme.dark && (note.is-list || note.is-sticky) ? #14171D : Theme.primary) : root.card-ink.with-alpha(0.65);
                 clicked => { root.toggle-pin(note.id); }
             }
 
@@ -424,7 +424,7 @@ export component DashboardView inherits Flickable {
                     font-size: Theme.text-xs;
                     font-weight: 700;
                     letter-spacing: 1.2px;
-                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FF99 : #17203399);
+                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #94A3B8 : #17203399);
                     horizontal-stretch: 1;
                 }
                 Text {
@@ -497,7 +497,7 @@ export component DashboardView inherits Flickable {
                     font-size: Theme.text-xs;
                     font-weight: 700;
                     letter-spacing: 1.2px;
-                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #EEF1FF99 : #17203399);
+                    color: Theme.clean ? Theme.ink-soft : (Theme.dark ? #94A3B8 : #17203399);
                     horizontal-stretch: 1;
                 }
                 Text {
