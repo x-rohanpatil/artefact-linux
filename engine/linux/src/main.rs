@@ -3473,6 +3473,7 @@ fn main() -> Result<(), slint::PlatformError> {
     apply_settings_to_ui(&ui, &settings);
     let initial_view_mode = if settings.reader_horizontal { 1 } else { 0 };
     ui.set_view_mode(initial_view_mode);
+    ui.set_app_name(models::APP_NAME.into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_engine_version(engine.version().into());
     ui.set_tool_count(engine.tools().len() as i32);
@@ -9372,6 +9373,7 @@ mod tests {
         ui.window().set_size(slint::PhysicalSize::new(1280, 860));
         ui.set_attribution_text(include_str!("../../../ATTRIBUTION.md").into());
         ui.set_engine_version(engine.version().into());
+        ui.set_app_name(models::APP_NAME.into());
         ui.set_app_version(env!("CARGO_PKG_VERSION").into());
         {
             let mut s = state.borrow_mut();

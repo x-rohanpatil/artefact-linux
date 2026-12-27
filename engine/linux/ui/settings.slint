@@ -712,6 +712,14 @@ export component SettingsView inherits VerticalLayout {
                         Rectangle { height: 1px; background: Theme.line; }
 
                         Text {
+                            text: "Unofficial, independent desktop port — not affiliated with, maintained by, or endorsed by the official Artefact project.";
+                            font-family: Theme.font-sans;
+                            font-size: Theme.text-body;
+                            color: Theme.ink-soft;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
                             text: "Credits: upstream Artefact (ArtefactApp/Artefact) and the authors of the PdfCraft, WordCraft, DeckCraft, GridCraft, and LightCraft engines.";
                             font-family: Theme.font-sans;
                             font-size: Theme.text-body;

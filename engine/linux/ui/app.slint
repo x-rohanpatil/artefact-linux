@@ -82,6 +82,7 @@ export component MainWindow inherits Window {
     in-out property <int> recents-limit: 40;
     in-out property <int> settings-section: 0;
     in-out property <bool> settings-show-licenses: false;
+    in-out property <string> app-name: "Paperfall";
     in property <string> app-version: "0.14.0";
     in property <string> attribution-text: "";
     out property <length> settings-nav-height: settings-view.nav-panel-height;
@@ -548,6 +549,7 @@ export component MainWindow inherits Window {
     }
 
     // Sync Theme global from Rust properties
+    changed app-name => { Theme.app-name = root.app-name; }
     changed dark-mode => { Theme.dark = root.dark-mode; }
     changed clean-appearance => { Theme.clean = root.clean-appearance; }
     changed glass-intensity => { Theme.glass-intensity = root.glass-intensity; }
@@ -558,6 +560,7 @@ export component MainWindow inherits Window {
     changed reader-dark-canvas => { Theme.reader-dark-canvas = root.reader-dark-canvas; }
 
     init => {
+        Theme.app-name = root.app-name;
         Theme.dark = root.dark-mode;
         Theme.clean = root.clean-appearance;
         Theme.glass-intensity = root.glass-intensity;

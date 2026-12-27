@@ -1,13 +1,13 @@
 [package]
-name = "artefact-linux"
+name = "paperfall"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Native Linux desktop frontend for Artefact (Slint + XDG Portals, linked directly to the Rust core)"
+description = "Paperfall — unofficial Linux desktop port of Artefact (Slint + XDG Portals, linked directly to the Rust core)"
 
 [[bin]]
-name = "artefact-linux"
+name = "paperfall"
 path = "src/main.rs"
 
 # Note: Slint's generated ItemTreeVTable_static! macro expands with #[allow(unsafe_code)],

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Paperfall
+GenericName=Document Reader and Workspace
+Comment=Unofficial Linux desktop port of Artefact — read and edit PDF, Office, and notes offline
+Exec=paperfall %U
+Icon=paperfall
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;text/csv;text/markdown;text/plain;
+StartupWMClass=paperfall
