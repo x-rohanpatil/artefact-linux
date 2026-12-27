@@ -278,42 +278,44 @@ export component Sidebar inherits Rectangle {
             spacing: 9px;
             alignment: collapsed ? center : start;
 
-            if !collapsed: Rectangle {
-                width: 26px;
-                height: 26px;
-                border-radius: 7px;
-                background: Theme.dark ? #FFFFFF14 : #1720330D;
-                border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF22 : #1720331A;
-                y: 5px;
-
-                Icon {
-                    data: Icons.app-mark-back;
-                    icon-size: 17px;
-                    stroke-width: 1.7px;
-                    tint: Theme.ink-faint;
-                    x: 4.5px;
-                    y: 4.5px;
-                }
-                Icon {
-                    data: Icons.app-mark-front;
-                    icon-size: 17px;
-                    stroke-width: 1.85px;
-                    tint: Theme.ink;
-                    x: 4.5px;
-                    y: 4.5px;
+            if !collapsed: VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 26px;
+                    height: 26px;
+                    source: @image-url("../assets/icons/paperfall-64.png");
                 }
             }
 
             if !collapsed: VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Text {
+                if Theme.app-name == "Paperfall": HorizontalLayout {
+                    spacing: 0px;
+                    alignment: start;
+                    Text {
+                        text: "Paper";
+                        font-family: Theme.font-display;
+                        font-size: 19px * Theme.ui-scale;
+                        font-weight: 700;
+                        letter-spacing: -0.35px;
+                        color: Theme.ink;
+                    }
+                    Text {
+                        text: "fall";
+                        font-family: Theme.font-display;
+                        font-size: 19px * Theme.ui-scale;
+                        font-weight: 700;
+                        letter-spacing: -0.35px;
+                        color: Theme.ink-faint;
+                    }
+                }
+                if Theme.app-name != "Paperfall": Text {
                     text: Theme.app-name;
-                    font-family: Theme.font-sans;
-                    font-size: Theme.text-xl;
-                    font-weight: 600;
-                    letter-spacing: -0.1px;
+                    font-family: Theme.font-display;
+                    font-size: 19px * Theme.ui-scale;
+                    font-weight: 700;
+                    letter-spacing: -0.35px;
                     color: Theme.ink;
                 }
             }

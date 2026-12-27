@@ -4,6 +4,7 @@ Name=Paperfall
 GenericName=Document Reader and Workspace
 Comment=Unofficial Linux desktop port of Artefact — read and edit PDF, Office, and notes offline
 Exec=paperfall %U
+# Install engine/linux/assets/paperfall.svg or assets/icons/paperfall-*.png as "paperfall" in your hicolor icon theme.
 Icon=paperfall
 Terminal=false
 Categories=Office;Viewer;

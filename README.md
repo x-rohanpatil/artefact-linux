@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="engine/linux/assets/paperfall-wordmark.svg" alt="Paperfall" width="300" />
+</p>
+
 # Paperfall (`paperfall`)
 
 > **Disclaimer:** This is an **unofficial**, independent desktop port. It is **not affiliated with, maintained by, or endorsed by** the official [Artefact](https://github.com/ArtefactApp/Artefact) project or its authors.

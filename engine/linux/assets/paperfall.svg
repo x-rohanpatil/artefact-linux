@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Paperfall icon">
+  <defs>
+    <linearGradient id="p-fade" x1="0" y1="110" x2="0" y2="402" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="48%" stop-color="#D7DDE8"/>
+      <stop offset="100%" stop-color="#7E889F"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" rx="114" ry="114" fill="#141820"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="112.5" ry="112.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="3"/>
+  <path fill="url(#p-fade)" fill-rule="evenodd" d="M 166 402 L 166 110 L 270 110 A 88 88 0 0 1 270 286 L 204 286 L 204 402 Z M 204 148 L 204 248 L 270 248 A 50 50 0 0 0 270 148 Z"/>
+</svg>

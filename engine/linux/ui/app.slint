@@ -59,6 +59,7 @@ component ShortcutRow inherits HorizontalLayout {
 
 export component MainWindow inherits Window {
     title: doc-open && active-tab == 1 ? (doc-name + (doc-dirty ? " •" : "") + " — " + Theme.app-name) : Theme.app-name;
+    icon: @image-url("../assets/icons/paperfall-256.png");
     preferred-width: 1360px;
     preferred-height: 860px;
     min-width: 900px;
