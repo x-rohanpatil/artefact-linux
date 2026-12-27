@@ -1,6 +1,6 @@
-# Artefact for Linux (`artefact-linux`)
+# Paperfall (`paperfall`)
 
-> **Disclaimer:** This is an **unofficial**, independent desktop port. It is **not affiliated with, maintained by, or endorsed by** the official [Artefact](https://github.com/ArtefactApp/Artefact) project or its authors. The project name is temporary.
+> **Disclaimer:** This is an **unofficial**, independent desktop port. It is **not affiliated with, maintained by, or endorsed by** the official [Artefact](https://github.com/ArtefactApp/Artefact) project or its authors.
 
 A native desktop port of [Artefact](https://github.com/ArtefactApp/Artefact), the open-source Android document app. It is built with **Slint** and runs directly on Artefact's Rust document engines: [PdfCraft](https://github.com/storytold/pdfcraft), [WordCraft](https://github.com/storytold/wordcraft), [DeckCraft](https://github.com/storytold/deckcraft), [GridCraft](https://github.com/storytold/gridcraft) and [LightCraft](https://github.com/storytold/lightcraft).
 
@@ -13,7 +13,7 @@ A native desktop port of [Artefact](https://github.com/ArtefactApp/Artefact), th
 - **Excel and CSV** (`.xlsx`, `.ods`, `.csv`): fast grid for large files, in-cell editing with a formula bar, column resize, basic formatting, sorting, live selection stats.
 - **PowerPoint** (`.pptx`): slide strip, read-only speaker notes, slide reordering, fullscreen presentation mode with laser pointer.
 - **PDF tools:** merge, split, images to PDF, export Office to PDF, protect (AES-256), unlock, and rotate / extract pages.
-- **Desk:** recent documents, notes, checklists and sticky notes. Data is stored locally under `~/.config/artefact` and `~/.local/share/artefact`.
+- **Desk:** recent documents, notes, checklists and sticky notes. Data is stored locally under `~/.config/paperfall` and `~/.local/share/paperfall` (on first run, `settings.json` and `library.json` are copied from `~/.config/artefact` and `~/.local/share/artefact` if present; the old folders are left intact).
 - **Desktop integration:** native two-finger pinch zoom on Wayland, Ctrl+scroll zoom, collapsible sidebar, F11 fullscreen reading, native file dialogs through XDG portals.
 
 Everything runs offline. Documents never leave your machine.
@@ -24,7 +24,7 @@ Everything runs offline. Documents never leave your machine.
 - [ ] Photo editor UI on top of LightCraft
 - [ ] OCR and QR tools
 - [ ] Glass effect polish and smoother animations
-- [ ] Packaging: `.desktop` entry, icon, PKGBUILD, stripped release binary
+- [ ] Packaging: icon, PKGBUILD, stripped release binary
 - [ ] Windows and macOS builds (Slint is cross-platform, some Linux-only code needs gating first)
 
 ## Build and run
@@ -33,15 +33,15 @@ Requirements: the Rust toolchain pinned in `engine/rust-toolchain.toml`, plus th
 
 ```bash
 cd engine
-cargo run -p artefact-linux
+cargo run -p paperfall
 ```
 
 Optimized build:
 
 ```bash
 cd engine
-cargo build --release -p artefact-linux
-./target/release/artefact-linux
+cargo build --release -p paperfall
+./target/release/paperfall
 ```
 
 ## Changes to upstream code
