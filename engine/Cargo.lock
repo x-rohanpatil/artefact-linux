@@ -310,41 +310,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
-name = "artefact-linux"
-version = "0.14.0"
-dependencies = [
- "arboard",
- "artefact-mobile",
- "ashpd",
- "chrono",
- "deckcraft-fonts",
- "deckcraft-model",
- "deckcraft-pdf",
- "deckcraft-pptx",
- "deckcraft-render",
- "dirs",
- "futures-lite",
- "gridcraft-xlsx",
- "i-slint-backend-testing",
- "log",
- "pdfcraft-automation",
- "pdfcraft-engine",
- "pdfcraft-platform",
- "pdfcraft-render",
- "pulldown-cmark",
- "raw-window-handle",
- "serde",
- "serde_json",
- "slint",
- "slint-build",
- "thiserror 2.0.21",
- "uuid",
- "wayland-client",
- "wayland-protocols",
- "wordcraft-fonts",
-]
-
-[[package]]
 name = "artefact-mobile"
 version = "0.14.0"
 dependencies = [
@@ -5588,6 +5553,41 @@ dependencies = [
  "primefield",
  "primeorder",
  "sha2 0.11.0",
+]
+
+[[package]]
+name = "paperfall"
+version = "0.14.0"
+dependencies = [
+ "arboard",
+ "artefact-mobile",
+ "ashpd",
+ "chrono",
+ "deckcraft-fonts",
+ "deckcraft-model",
+ "deckcraft-pdf",
+ "deckcraft-pptx",
+ "deckcraft-render",
+ "dirs",
+ "futures-lite",
+ "gridcraft-xlsx",
+ "i-slint-backend-testing",
+ "log",
+ "pdfcraft-automation",
+ "pdfcraft-engine",
+ "pdfcraft-platform",
+ "pdfcraft-render",
+ "pulldown-cmark",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "thiserror 2.0.21",
+ "uuid",
+ "wayland-client",
+ "wayland-protocols",
+ "wordcraft-fonts",
 ]
 
 [[package]]
