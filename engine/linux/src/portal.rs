@@ -442,7 +442,7 @@ fn default_save_folder(preferred: Option<&std::path::Path>) -> Option<PathBuf> {
 }
 
 fn is_dir_writable(dir: &std::path::Path) -> bool {
-    let probe = dir.join(format!(".artefact-write-probe-{}", std::process::id()));
+    let probe = dir.join(format!(".{}-write-probe-{}", crate::models::APP_ID, std::process::id()));
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

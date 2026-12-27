@@ -14,6 +14,7 @@ use artefact::{
 use deckcraft_model::Presentation;
 
 use crate::engine_bridge::EngineBridge;
+use crate::models::APP_ID;
 use crate::portal;
 
 #[derive(Debug, Clone)]
@@ -336,7 +337,7 @@ impl WorkerPool {
         let worker_decks = deck_map.clone();
         let theme_probe_in_flight = Arc::new(AtomicBool::new(false));
         if let Err(e) = thread::Builder::new()
-            .name("artefact-worker".into())
+            .name(format!("{APP_ID}-worker"))
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
                     match job {
@@ -397,7 +398,7 @@ impl WorkerPool {
                             thread::spawn(move || {
                                 if let Some(path) = portal::save_file_dialog(
                                     "Export Settings Backup",
-                                    "artefact-settings.json",
+                                    &format!("{APP_ID}-settings.json"),
                                     current_folder,
                                     Some("json"),
                                 ) {
@@ -1017,7 +1018,7 @@ impl WorkerPool {
                 }
             })
         {
-            log::error!("Failed to spawn artefact-worker thread: {e}");
+            log::error!("Failed to spawn {APP_ID}-worker thread: {e}");
         }
 
         Self { tx, render_epoch, deck_map }

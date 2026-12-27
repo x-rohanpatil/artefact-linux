@@ -1,8 +1,8 @@
-//! XDG-compliant local storage for Artefact Linux.
+//! XDG-compliant local storage for Paperfall.
 //!
-//! - Config: `~/.config/artefact/settings.json`
-//! - Data:   `~/.local/share/artefact/library.json`
-//! - Cache:  `~/.cache/artefact/`
+//! - Config: `~/.config/paperfall/settings.json`
+//! - Data:   `~/.local/share/paperfall/library.json`
+//! - Cache:  `~/.cache/paperfall/`
 //!
 //! Uses atomic temp-file + rename writes so crashes never corrupt user data.
 
@@ -10,7 +10,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::models::{AppSettings, LibraryData, Note, SubTask, TaskItem, TaskList, APP_NAME};
+use crate::models::{AppSettings, LibraryData, Note, SubTask, TaskItem, TaskList, APP_ID, APP_NAME};
+
+const LEGACY_APP_ID: &str = "artefact";
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -23,15 +25,18 @@ pub struct AppPaths {
 
 impl AppPaths {
     pub fn resolve() -> Self {
-        let config_dir = dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from(".config"))
-            .join("artefact");
-        let data_dir = dirs::data_local_dir()
-            .unwrap_or_else(|| PathBuf::from(".local/share"))
-            .join("artefact");
-        let cache_dir = dirs::cache_dir()
-            .unwrap_or_else(|| PathBuf::from(".cache"))
-            .join("artefact");
+        let config_root = dirs::config_dir().unwrap_or_else(|| PathBuf::from(".config"));
+        let data_root = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".local/share"));
+        let cache_root = dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".cache"));
+
+        let config_dir = config_root.join(APP_ID);
+        let data_dir = data_root.join(APP_ID);
+        let cache_dir = cache_root.join(APP_ID);
+
+        // One-time non-destructive copy from legacy Artefact directories on first run.
+        copy_legacy_file(&config_root.join(LEGACY_APP_ID), &config_dir, "settings.json");
+        copy_legacy_file(&data_root.join(LEGACY_APP_ID), &data_dir, "library.json");
+
         let _ = fs::create_dir_all(&config_dir);
         let _ = fs::create_dir_all(&data_dir);
         let _ = fs::create_dir_all(&cache_dir);
@@ -63,6 +68,24 @@ impl AppPaths {
 
     pub fn save_library(&self, library: &LibraryData) -> Result<(), String> {
         write_json_atomic(&self.library_file, library)
+    }
+}
+
+fn copy_legacy_file(old_dir: &Path, new_dir: &Path, file_name: &str) {
+    if new_dir.exists() || !old_dir.is_dir() {
+        return;
+    }
+    let src = old_dir.join(file_name);
+    if !src.is_file() {
+        return;
+    }
+    if let Err(e) = fs::create_dir_all(new_dir) {
+        log::warn!("Could not create {} for legacy migration: {e}", new_dir.display());
+        return;
+    }
+    let dst = new_dir.join(file_name);
+    if let Err(e) = fs::copy(&src, &dst) {
+        log::warn!("Could not copy {} to {}: {e}", src.display(), dst.display());
     }
 }
 

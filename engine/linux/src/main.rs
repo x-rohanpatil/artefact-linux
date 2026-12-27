@@ -1,8 +1,8 @@
-//! Artefact Linux Desktop Application
+//! Paperfall Linux Desktop Application
 //!
-//! Native Wayland/Linux desktop frontend built with Slint + `ashpd` (XDG Desktop Portals),
-//! linked directly to the Artefact Rust core (`artefact-mobile` / `pdfcraft-*` / WordCraft /
-//! DeckCraft / GridCraft / LightCraft) with zero FFI overhead.
+//! Unofficial native Wayland/Linux desktop port of Artefact, built with Slint + `ashpd`
+//! (XDG Desktop Portals) and linked directly to the Artefact Rust core (`artefact-mobile` /
+//! `pdfcraft-*` / WordCraft / DeckCraft / GridCraft / LightCraft) with zero FFI overhead.
 
 mod deck_session;
 mod engine_bridge;
@@ -1646,7 +1646,7 @@ fn install_crash_hook(data_dir: &std::path::Path) {
         {
             let _ = f.write_all(entry.as_bytes());
         }
-        let _ = writeln!(std::io::stderr(), "Artefact panicked at {location}: {payload} (logged to {})", crash_path.display());
+        let _ = writeln!(std::io::stderr(), "{} panicked at {location}: {payload} (logged to {})", models::APP_NAME, crash_path.display());
         prev(info);
     }));
 }
@@ -3636,7 +3636,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
 
-    // CLI file argument: `artefact-linux path/to/file.pdf`
+    // CLI file argument: `paperfall path/to/file.pdf`
     if let Some(arg) = std::env::args().nth(1) {
         let p = PathBuf::from(&arg);
         if p.is_file() {
@@ -9069,7 +9069,8 @@ mod tests {
 
     fn make_temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "artefact_linux_test_{}_{}",
+            "{}_test_{}_{}",
+            models::APP_ID,
             label,
             uuid::Uuid::new_v4()
         ));

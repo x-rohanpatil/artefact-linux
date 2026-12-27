@@ -851,7 +851,8 @@ impl EngineBridge {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let tmp_path = std::env::temp_dir().join(format!(
-            "artefact_word_extract_{}_{}_{}.docx",
+            "{}_word_extract_{}_{}_{}.docx",
+            crate::models::APP_ID,
             doc,
             std::process::id(),
             nanos

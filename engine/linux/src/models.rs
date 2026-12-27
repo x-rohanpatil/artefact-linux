@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const APP_NAME: &str = "Artefact";
+pub const APP_NAME: &str = "Paperfall";
+pub const APP_ID: &str = "paperfall";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
