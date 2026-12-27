@@ -1,7 +1,7 @@
 # Linux release pipeline for Paperfall: pushing a version tag (e.g. v1.0.0) builds the
 # native Linux x86_64 release binary, bundles it into
 # paperfall-<tag>-linux-x86_64.tar.gz (binary, paperfall.desktop, icons, install.sh,
-# and license/attribution files), and publishes it to GitHub Releases.
+# and license/attribution files), and publishes it to GitHub Releases as a pre-release.
 #
 # A manual run (Actions › Release › Run workflow) builds and uploads the archive as a
 # workflow artifact without publishing a release.
@@ -164,5 +164,5 @@ jobs:
           Unofficial, independent Linux desktop port of Artefact. See \`README.md\`, \`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`NOTICE\`, and \`ATTRIBUTION.md\` inside the archive.
           EOF
           )"
-          gh release create "$REF_NAME" --verify-tag --title "Paperfall $REF_NAME" --generate-notes --notes "$notes" -- dist/*
+          gh release create "$REF_NAME" --verify-tag --prerelease --title "Paperfall $REF_NAME" --generate-notes --notes "$notes" -- dist/*
           echo "Published **Paperfall $REF_NAME**." >>"$GITHUB_STEP_SUMMARY"

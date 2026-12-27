@@ -87,15 +87,7 @@ impl DocLayout {
     }
 
     /// Return pages intersecting the given content-space rectangle, sorted by distance to center.
-    pub fn pages_in_rect(
-        &self,
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        center_x: f32,
-        center_y: f32,
-    ) -> Vec<u32> {
+    pub fn pages_in_rect(&self, left: f32, top: f32, right: f32, bottom: f32, center_x: f32, center_y: f32) -> Vec<u32> {
         let mut hits: Vec<(f32, u32)> = self
             .pages
             .iter()
@@ -112,20 +104,9 @@ impl DocLayout {
 }
 
 /// Lay out all document pages either vertically (continuous stack) or horizontally (side-by-side strip).
-pub fn compute_layout(
-    pages: &[PageInfo],
-    zoom_f: f32,
-    horizontal: bool,
-    viewport_w: f32,
-    viewport_h: f32,
-    fullscreen: bool,
-) -> DocLayout {
+pub fn compute_layout(pages: &[PageInfo], zoom_f: f32, horizontal: bool, viewport_w: f32, viewport_h: f32, fullscreen: bool) -> DocLayout {
     if pages.is_empty() {
-        return DocLayout {
-            content_w: viewport_w.max(1.0),
-            content_h: viewport_h.max(1.0),
-            pages: Vec::new(),
-        };
+        return DocLayout { content_w: viewport_w.max(1.0), content_h: viewport_h.max(1.0), pages: Vec::new() };
     }
 
     let s = (zoom_f / 100.0).max(0.1);
@@ -134,23 +115,14 @@ pub fn compute_layout(
     let mut rects = Vec::with_capacity(pages.len());
 
     if horizontal {
-        let max_ph = pages
-            .iter()
-            .map(|p| p.height.max(100.0) * s)
-            .fold(0.0_f32, f32::max);
+        let max_ph = pages.iter().map(|p| p.height.max(100.0) * s).fold(0.0_f32, f32::max);
         let content_h = viewport_h.max(max_ph + pad_y * 2.0);
         let mut cursor_x = pad_x;
         for (i, p) in pages.iter().enumerate() {
             let w = (p.width.max(100.0) * s).max(80.0);
             let h = (p.height.max(100.0) * s).max(80.0);
             let y = (content_h - h) * 0.5;
-            rects.push(PageRect {
-                index: i as u32,
-                x: cursor_x,
-                y,
-                w,
-                h,
-            });
+            rects.push(PageRect { index: i as u32, x: cursor_x, y, w, h });
             cursor_x += w + PAGE_GAP;
         }
         let total_w = (cursor_x - PAGE_GAP + pad_x).max(0.0);
@@ -162,38 +134,21 @@ pub fn compute_layout(
                 r.x += shift;
             }
         }
-        DocLayout {
-            content_w,
-            content_h,
-            pages: rects,
-        }
+        DocLayout { content_w, content_h, pages: rects }
     } else {
-        let max_pw = pages
-            .iter()
-            .map(|p| p.width.max(100.0) * s)
-            .fold(0.0_f32, f32::max);
+        let max_pw = pages.iter().map(|p| p.width.max(100.0) * s).fold(0.0_f32, f32::max);
         let content_w = viewport_w.max(max_pw + pad_x * 2.0);
         let mut cursor_y = pad_y;
         for (i, p) in pages.iter().enumerate() {
             let w = (p.width.max(100.0) * s).max(80.0);
             let h = (p.height.max(100.0) * s).max(80.0);
             let x = (content_w - w) * 0.5;
-            rects.push(PageRect {
-                index: i as u32,
-                x,
-                y: cursor_y,
-                w,
-                h,
-            });
+            rects.push(PageRect { index: i as u32, x, y: cursor_y, w, h });
             cursor_y += h + PAGE_GAP;
         }
         let total_h = (cursor_y - PAGE_GAP + pad_y).max(0.0);
         let content_h = viewport_h.max(total_h);
-        DocLayout {
-            content_w,
-            content_h,
-            pages: rects,
-        }
+        DocLayout { content_w, content_h, pages: rects }
     }
 }
 
@@ -232,14 +187,7 @@ impl PageCache {
             self.total_bytes = self.total_bytes.saturating_sub(prev.byte_size);
         }
         self.total_bytes += byte_size;
-        self.entries.insert(
-            key,
-            CachedPage {
-                image,
-                byte_size,
-                last_used: self.tick,
-            },
-        );
+        self.entries.insert(key, CachedPage { image, byte_size, last_used: self.tick });
         self.stale_keys.remove(&key);
         self.page_texts.insert((doc_id, page), page_text);
         if !slide_notes.is_empty() {
@@ -261,8 +209,7 @@ impl PageCache {
                 self.stale_keys.insert(key);
             }
         }
-        self.in_flight
-            .retain(|&(d, p, _)| !(d == doc_id && only_page.is_none_or(|target| target == p)));
+        self.in_flight.retain(|&(d, p, _)| !(d == doc_id && only_page.is_none_or(|target| target == p)));
     }
 
     /// Return the exact rendered page for `target_bucket`, or the closest cached bucket
@@ -274,17 +221,12 @@ impl PageCache {
             entry.last_used = self.tick;
             return Some(entry.image.clone());
         }
-        let best_key = self
-            .entries
-            .keys()
-            .filter(|(d, p, _)| *d == doc_id && *p == page)
-            .copied()
-            .min_by_key(|&(_, _, b)| {
-                let diff = (b - target_bucket).abs();
-                // Prefer slightly higher-res over slightly lower-res when equidistant
-                let penalty = if b < target_bucket { 1 } else { 0 };
-                (diff, penalty)
-            })?;
+        let best_key = self.entries.keys().filter(|(d, p, _)| *d == doc_id && *p == page).copied().min_by_key(|&(_, _, b)| {
+            let diff = (b - target_bucket).abs();
+            // Prefer slightly higher-res over slightly lower-res when equidistant
+            let penalty = if b < target_bucket { 1 } else { 0 };
+            (diff, penalty)
+        })?;
         let entry = self.entries.get_mut(&best_key)?;
         entry.last_used = self.tick;
         Some(entry.image.clone())

@@ -22,10 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI8, AtomicU64, Ordering};
 use std::time::Duration;
 
-use artefact::{
-    CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, OutlineEntry, PageInfo, SearchHit,
-    SheetInfo, SheetStats, TextRange,
-};
+use artefact::{CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, OutlineEntry, PageInfo, SearchHit, SheetInfo, SheetStats, TextRange};
 use chrono::Datelike;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
@@ -45,14 +42,8 @@ thread_local! {
 }
 
 use crate::engine_bridge::EngineBridge;
-use crate::models::{
-    AppSettings, LibraryData, Note, NoteKind, PinnedWorkspace, RecentFile, SubTask, TaskItem,
-    TaskList, ThemeChoice,
-};
-use crate::reader_viewport::{
-    DocLayout, MAX_ZOOM_PCT, MIN_ZOOM_PCT, PageCache, compute_layout, raster_scale_for_page,
-    zoom_bucket,
-};
+use crate::models::{AppSettings, LibraryData, Note, NoteKind, PinnedWorkspace, RecentFile, SubTask, TaskItem, TaskList, ThemeChoice};
+use crate::reader_viewport::{DocLayout, MAX_ZOOM_PCT, MIN_ZOOM_PCT, PageCache, compute_layout, raster_scale_for_page, zoom_bucket};
 use crate::render_util::{col_label, file_kind_badge, format_date_ms, format_relative_ms, format_size, to_slint_image};
 use crate::storage::AppPaths;
 use crate::worker::{WorkerEvent, WorkerJob, WorkerPool};
@@ -216,11 +207,7 @@ impl SheetViewState {
                 let pt = col_widths_pt.get(c).copied().unwrap_or(48.0);
                 let px = pt / 0.75;
                 // Promote GridCraft's cramped 64px default column width once to a comfortable 116px
-                if (px - 64.0).abs() < 0.75 {
-                    SHEET_DEFAULT_COL_W
-                } else {
-                    px.clamp(SHEET_MIN_COL_W, SHEET_MAX_COL_W)
-                }
+                if (px - 64.0).abs() < 0.75 { SHEET_DEFAULT_COL_W } else { px.clamp(SHEET_MIN_COL_W, SHEET_MAX_COL_W) }
             })
             .collect();
         self.rebuild_offsets();
@@ -271,20 +258,12 @@ fn safe_sheet_ink(ink: u32, fill: Option<u32>, dark_canvas: bool) -> (bool, slin
     };
     if bg_is_light {
         if ink == 0 {
-            return if dark_canvas {
-                (true, rgb_to_slint(0x1E293B))
-            } else {
-                (false, slint::Color::default())
-            };
+            return if dark_canvas { (true, rgb_to_slint(0x1E293B)) } else { (false, slint::Color::default()) };
         }
         let rgb = if rgb_luminance(ink) > 0.75 { 0x1E293B } else { ink };
         (true, rgb_to_slint(rgb))
     } else if ink == 0 {
-        if dark_canvas {
-            (false, slint::Color::default())
-        } else {
-            (true, rgb_to_slint(0xF1F5F9))
-        }
+        if dark_canvas { (false, slint::Color::default()) } else { (true, rgb_to_slint(0xF1F5F9)) }
     } else if fill.is_none() && rgb_luminance(ink) < 0.25 {
         (true, rgb_to_slint(0xF1F5F9))
     } else {
@@ -343,11 +322,7 @@ fn format_sheet_stats(stats: &SheetStats, range_cells: u64) -> String {
     parts.join("  ·  ")
 }
 
-fn sheet_update_selection_stats(
-    ui: &MainWindow,
-    state: &mut AppState,
-    engine: &EngineBridge,
-) {
+fn sheet_update_selection_stats(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge) {
     let Some(doc) = state.active_doc.as_ref() else {
         return;
     };
@@ -357,22 +332,13 @@ fn sheet_update_selection_stats(
     let doc_id = doc.id;
     let sheet = state.active_sheet;
     let span = state.sheet_view.selection_span();
-    let count = (u64::from(span.row1.saturating_sub(span.row0)) + 1)
-        * (u64::from(span.col1.saturating_sub(span.col0)) + 1);
-    let text = engine
-        .sheet_stats(doc_id, sheet, span)
-        .map(|s| format_sheet_stats(&s, count))
-        .unwrap_or_default();
+    let count = (u64::from(span.row1.saturating_sub(span.row0)) + 1) * (u64::from(span.col1.saturating_sub(span.col0)) + 1);
+    let text = engine.sheet_stats(doc_id, sheet, span).map(|s| format_sheet_stats(&s, count)).unwrap_or_default();
     state.sheet_view.stats_text = text.clone();
     ui.set_sheet_stats_text(text.into());
 }
 
-fn sheet_sync_formula_and_format(
-    ui: &MainWindow,
-    state: &mut AppState,
-    engine: &EngineBridge,
-    update_formula: bool,
-) {
+fn sheet_sync_formula_and_format(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge, update_formula: bool) {
     let Some(doc) = state.active_doc.as_ref() else {
         return;
     };
@@ -392,12 +358,8 @@ fn sheet_sync_formula_and_format(
         let val = engine.sheet_input(doc_id, sheet, r, c).unwrap_or_default();
         ui.set_formula_text(val.into());
     }
-    let (bold, italic, align) = state
-        .sheet_view
-        .visible_cells
-        .get(&(r, c))
-        .map(|cv| (cv.bold, cv.italic, cv.align.clone()))
-        .unwrap_or((false, false, "l".into()));
+    let (bold, italic, align) =
+        state.sheet_view.visible_cells.get(&(r, c)).map(|cv| (cv.bold, cv.italic, cv.align.clone())).unwrap_or((false, false, "l".into()));
     state.sheet_view.active_bold = bold;
     state.sheet_view.active_italic = italic;
     state.sheet_view.active_align = align.clone();
@@ -406,12 +368,7 @@ fn sheet_sync_formula_and_format(
     ui.set_sheet_active_align(align.into());
 }
 
-fn sheet_sync_viewport(
-    ui: &MainWindow,
-    state: &mut AppState,
-    engine: &EngineBridge,
-    force_fetch: bool,
-) {
+fn sheet_sync_viewport(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge, force_fetch: bool) {
     let Some(doc) = state.active_doc.as_ref() else {
         return;
     };
@@ -453,14 +410,9 @@ fn sheet_sync_viewport(
     let win = (safe_r0, safe_r1, safe_c0, safe_c1);
     if force_fetch || sv.last_window != Some(win) {
         sv.visible_cells.clear();
-        if let Ok(cells) = engine.sheet_cells_range(
-            doc_id,
-            sheet,
-            safe_r0,
-            safe_r1.saturating_sub(safe_r0) + 1,
-            safe_c0,
-            safe_c1.saturating_sub(safe_c0) + 1,
-        ) {
+        if let Ok(cells) =
+            engine.sheet_cells_range(doc_id, sheet, safe_r0, safe_r1.saturating_sub(safe_r0) + 1, safe_c0, safe_c1.saturating_sub(safe_c0) + 1)
+        {
             for cv in cells {
                 sv.visible_cells.insert((cv.row, cv.col), cv);
             }
@@ -476,13 +428,7 @@ fn sheet_sync_viewport(
         .map(|c| {
             let x = sv.col_offsets_px.get(c as usize).copied().unwrap_or(0.0) - sx;
             let w = sv.col_widths_px.get(c as usize).copied().unwrap_or(SHEET_DEFAULT_COL_W);
-            GridColHeader {
-                index: c as i32,
-                label: col_label(c).into(),
-                x,
-                width: w,
-                is_selected: c >= span.col0 && c <= span.col1,
-            }
+            GridColHeader { index: c as i32, label: col_label(c).into(), x, width: w, is_selected: c >= span.col0 && c <= span.col1 }
         })
         .collect();
 
@@ -496,11 +442,7 @@ fn sheet_sync_viewport(
         })
         .collect();
 
-    let active_hit_pos = if sv.find_active_idx >= 0 {
-        sv.find_hits.get(sv.find_active_idx as usize).map(|h| (h.row0, h.col0))
-    } else {
-        None
-    };
+    let active_hit_pos = if sv.find_active_idx >= 0 { sv.find_hits.get(sv.find_active_idx as usize).map(|h| (h.row0, h.col0)) } else { None };
 
     let dark_canvas = ui.get_dark_mode();
     let mut cell_items: Vec<GridCellData> = Vec::with_capacity(sv.visible_cells.len() + 8);
@@ -599,11 +541,7 @@ fn sheet_sync_viewport(
     ui.set_sheet_find_active(sv.find_active_idx);
 }
 
-fn sheet_commit_if_editing(
-    ui: &MainWindow,
-    state: &mut AppState,
-    engine: &EngineBridge,
-) {
+fn sheet_commit_if_editing(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge) {
     if !state.sheet_view.editing && !state.sheet_view.formula_dirty {
         return;
     }
@@ -637,12 +575,7 @@ fn sheet_commit_if_editing(
     sheet_update_selection_stats(ui, state, engine);
 }
 
-fn sheet_reload_metadata_and_view(
-    ui: &MainWindow,
-    state: &mut AppState,
-    engine: &EngineBridge,
-    reload_axes: bool,
-) {
+fn sheet_reload_metadata_and_view(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge, reload_axes: bool) {
     let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) else {
         return;
     };
@@ -811,11 +744,7 @@ fn kind_id(kind: DocumentKind) -> i32 {
 }
 
 fn doc_page_rotation(state: &AppState, page: u32) -> i32 {
-    if state.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Word) {
-        state.word_page_rotations.get(&page).copied().unwrap_or(0)
-    } else {
-        0
-    }
+    if state.active_doc.as_ref().map(|d| d.kind) == Some(DocumentKind::Word) { state.word_page_rotations.get(&page).copied().unwrap_or(0) } else { 0 }
 }
 
 fn apply_word_rotations(pages: &[PageInfo], rots: &HashMap<u32, i32>) -> Vec<PageInfo> {
@@ -905,22 +834,12 @@ fn resolve_dark(choice: ThemeChoice) -> bool {
     }
 }
 
-fn apply_invert_pdf_pages(
-    u: &MainWindow,
-    st: &Rc<RefCell<AppState>>,
-    w: &Arc<WorkerPool>,
-    rc: &Arc<AtomicU64>,
-    enabled: bool,
-) {
+fn apply_invert_pdf_pages(u: &MainWindow, st: &Rc<RefCell<AppState>>, w: &Arc<WorkerPool>, rc: &Arc<AtomicU64>, enabled: bool) {
     let pdf_ids: Vec<u64> = {
         let mut s = st.borrow_mut();
         s.settings.reading_night_mode = enabled;
         let _ = s.paths.save_settings(&s.settings);
-        s.open_docs
-            .iter()
-            .filter(|d| d.info.kind == DocumentKind::Pdf)
-            .map(|d| d.info.id)
-            .collect()
+        s.open_docs.iter().filter(|d| d.info.kind == DocumentKind::Pdf).map(|d| d.info.id).collect()
     };
     w.set_invert_pdf_pages(enabled);
     w.bump_render_epoch();
@@ -954,13 +873,7 @@ fn show_toast(ui: &MainWindow, state: &mut AppState, text: impl Into<String>, er
     });
 }
 
-fn show_toast_with_result(
-    ui: &MainWindow,
-    state: &mut AppState,
-    text: impl Into<String>,
-    result_path: String,
-    is_dir: bool,
-) {
+fn show_toast_with_result(ui: &MainWindow, state: &mut AppState, text: impl Into<String>, result_path: String, is_dir: bool) {
     state.toast_result_path = Some((result_path, is_dir));
     ui.set_toast_text(text.into().into());
     ui.set_toast_error(false);
@@ -998,11 +911,7 @@ fn sync_workspaces(ui: &MainWindow, state: &AppState) {
         .library
         .workspaces
         .iter()
-        .map(|w| WorkspaceRow {
-            id: w.id.clone().into(),
-            name: w.name.clone().into(),
-            path: w.path.clone().into(),
-        })
+        .map(|w| WorkspaceRow { id: w.id.clone().into(), name: w.name.clone().into(), path: w.path.clone().into() })
         .collect();
     ui.set_workspaces(ModelRc::new(VecModel::from(rows)));
 }
@@ -1016,10 +925,7 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
         .filter(|r| {
             let matches_filter = match state.desk_filter {
                 1 => r.kind == "PDF",
-                2 => matches!(
-                    r.kind.as_str(),
-                    "DOCX" | "DOC" | "ODT" | "RTF" | "PPTX" | "PPT" | "XLSX" | "XLSB" | "XLS" | "ODS" | "CSV" | "TSV"
-                ),
+                2 => matches!(r.kind.as_str(), "DOCX" | "DOC" | "ODT" | "RTF" | "PPTX" | "PPT" | "XLSX" | "XLSB" | "XLS" | "ODS" | "CSV" | "TSV"),
                 _ => true,
             };
             let matches_q = q.is_empty() || r.name.to_ascii_lowercase().contains(&q);
@@ -1056,9 +962,7 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
                 4 => n.kind == NoteKind::List,
                 _ => true,
             };
-            let matches_q = q.is_empty()
-                || n.title.to_ascii_lowercase().contains(&q)
-                || n.body.to_ascii_lowercase().contains(&q);
+            let matches_q = q.is_empty() || n.title.to_ascii_lowercase().contains(&q) || n.body.to_ascii_lowercase().contains(&q);
             matches_filter && matches_q
         })
         .map(|n| NoteCardData {
@@ -1077,17 +981,11 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
             if state.desk_filter == 0 && t.subtasks.is_empty() {
                 continue;
             }
-            let title = if t.title.trim().is_empty() {
-                "Untitled Checklist"
-            } else {
-                t.title.as_str()
-            };
+            let title = if t.title.trim().is_empty() { "Untitled Checklist" } else { t.title.as_str() };
             let matches_q = q.is_empty()
                 || title.to_ascii_lowercase().contains(&q)
                 || t.description.to_ascii_lowercase().contains(&q)
-                || t.subtasks
-                    .iter()
-                    .any(|st| st.text.to_ascii_lowercase().contains(&q));
+                || t.subtasks.iter().any(|st| st.text.to_ascii_lowercase().contains(&q));
             if !matches_q {
                 continue;
             }
@@ -1119,9 +1017,7 @@ fn today_iso() -> String {
 }
 
 fn offset_iso(days: i64) -> String {
-    (chrono::Local::now() + chrono::Duration::days(days))
-        .format("%Y-%m-%d")
-        .to_string()
+    (chrono::Local::now() + chrono::Duration::days(days)).format("%Y-%m-%d").to_string()
 }
 
 fn format_due_short(due: &str) -> String {
@@ -1166,30 +1062,11 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
     ui.set_week_iso(week.into());
 
     let count_all = state.library.tasks.iter().filter(|t| !t.archived).count() as i32;
-    let count_today = state
-        .library
-        .tasks
-        .iter()
-        .filter(|t| !t.archived && t.due_date == today)
-        .count() as i32;
-    let count_upcoming = state
-        .library
-        .tasks
-        .iter()
-        .filter(|t| !t.archived && !t.due_date.is_empty() && t.due_date.as_str() > today.as_str())
-        .count() as i32;
-    let count_completed = state
-        .library
-        .tasks
-        .iter()
-        .filter(|t| t.archived || t.done)
-        .count() as i32;
-    let count_stickies = state
-        .library
-        .notes
-        .iter()
-        .filter(|n| n.kind == NoteKind::Text)
-        .count() as i32;
+    let count_today = state.library.tasks.iter().filter(|t| !t.archived && t.due_date == today).count() as i32;
+    let count_upcoming =
+        state.library.tasks.iter().filter(|t| !t.archived && !t.due_date.is_empty() && t.due_date.as_str() > today.as_str()).count() as i32;
+    let count_completed = state.library.tasks.iter().filter(|t| t.archived || t.done).count() as i32;
+    let count_stickies = state.library.notes.iter().filter(|n| n.kind == NoteKind::Text).count() as i32;
 
     ui.set_notes_view_mode(state.notes_view_mode);
     ui.set_notes_active_list_id(state.notes_active_list_id.clone().into());
@@ -1206,18 +1083,8 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .task_lists
         .iter()
         .map(|l| {
-            let count = state
-                .library
-                .tasks
-                .iter()
-                .filter(|t| !t.archived && t.list_id == l.id)
-                .count() as i32;
-            TaskListRow {
-                id: l.id.clone().into(),
-                name: l.name.clone().into(),
-                color_idx: l.color_idx,
-                count,
-            }
+            let count = state.library.tasks.iter().filter(|t| !t.archived && t.list_id == l.id).count() as i32;
+            TaskListRow { id: l.id.clone().into(), name: l.name.clone().into(), color_idx: l.color_idx, count }
         })
         .collect();
     ui.set_task_lists(ModelRc::new(VecModel::from(list_rows)));
@@ -1227,26 +1094,13 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .tags
         .iter()
         .map(|tg| {
-            let count = state
-                .library
-                .tasks
-                .iter()
-                .filter(|t| !t.archived && t.tags.iter().any(|x| x == tg))
-                .count() as i32;
-            TagRow {
-                name: tg.clone().into(),
-                count,
-            }
+            let count = state.library.tasks.iter().filter(|t| !t.archived && t.tags.iter().any(|x| x == tg)).count() as i32;
+            TagRow { name: tg.clone().into(), count }
         })
         .collect();
     ui.set_tags_list(ModelRc::new(VecModel::from(tag_rows)));
 
-    let list_lookup: HashMap<&str, (&str, i32)> = state
-        .library
-        .task_lists
-        .iter()
-        .map(|l| (l.id.as_str(), (l.name.as_str(), l.color_idx)))
-        .collect();
+    let list_lookup: HashMap<&str, (&str, i32)> = state.library.task_lists.iter().map(|l| (l.id.as_str(), (l.name.as_str(), l.color_idx))).collect();
 
     let mut filtered_tasks: Vec<&TaskItem> = state
         .library
@@ -1268,22 +1122,12 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         .map(|t| {
             let (due_label, due_overdue, due_today) = format_due_label(&t.due_date, &today, &tomorrow);
             let due_date_short = format_due_short(&t.due_date);
-            let (list_name, list_color_idx) = list_lookup
-                .get(t.list_id.as_str())
-                .copied()
-                .unwrap_or(("", 0));
+            let (list_name, list_color_idx) = list_lookup.get(t.list_id.as_str()).copied().unwrap_or(("", 0));
             let subtask_done = t.subtasks.iter().filter(|s| s.done).count() as i32;
             let subtask_total = t.subtasks.len() as i32;
             let tags_vec: Vec<slint::SharedString> = t.tags.iter().map(|x| x.clone().into()).collect();
-            let subtasks_vec: Vec<SubTaskRow> = t
-                .subtasks
-                .iter()
-                .map(|s| SubTaskRow {
-                    id: s.id.clone().into(),
-                    text: s.text.clone().into(),
-                    done: s.done,
-                })
-                .collect();
+            let subtasks_vec: Vec<SubTaskRow> =
+                t.subtasks.iter().map(|s| SubTaskRow { id: s.id.clone().into(), text: s.text.clone().into(), done: s.done }).collect();
             TaskRow {
                 id: t.id.clone().into(),
                 title: t.title.clone().into(),
@@ -1334,13 +1178,8 @@ fn sync_notes_workspace(ui: &MainWindow, state: &AppState) {
         3 | 4 => ("Sticky Wall".to_string(), stickies_len),
         5 => ("Completed".to_string(), task_count),
         6 => {
-            let name = state
-                .library
-                .task_lists
-                .iter()
-                .find(|l| l.id == state.notes_active_list_id)
-                .map(|l| l.name.clone())
-                .unwrap_or_else(|| "List".into());
+            let name =
+                state.library.task_lists.iter().find(|l| l.id == state.notes_active_list_id).map(|l| l.name.clone()).unwrap_or_else(|| "List".into());
             (name, task_count)
         }
         7 => (format!("#{}", state.notes_active_tag), task_count),
@@ -1363,26 +1202,12 @@ fn sync_active_task_collections(ui: &MainWindow, state: &AppState) {
     ui.set_active_task_done(task.done);
     ui.set_active_task_archived(task.archived);
 
-    let tag_rows: Vec<TagChipRow> = state
-        .library
-        .tags
-        .iter()
-        .map(|tg| TagChipRow {
-            name: tg.clone().into(),
-            selected: task.tags.iter().any(|x| x == tg),
-        })
-        .collect();
+    let tag_rows: Vec<TagChipRow> =
+        state.library.tags.iter().map(|tg| TagChipRow { name: tg.clone().into(), selected: task.tags.iter().any(|x| x == tg) }).collect();
     ui.set_active_task_tag_rows(ModelRc::new(VecModel::from(tag_rows)));
 
-    let subtasks: Vec<SubTaskRow> = task
-        .subtasks
-        .iter()
-        .map(|s| SubTaskRow {
-            id: s.id.clone().into(),
-            text: s.text.clone().into(),
-            done: s.done,
-        })
-        .collect();
+    let subtasks: Vec<SubTaskRow> =
+        task.subtasks.iter().map(|s| SubTaskRow { id: s.id.clone().into(), text: s.text.clone().into(), done: s.done }).collect();
     ui.set_active_subtasks(ModelRc::new(VecModel::from(subtasks)));
 }
 
@@ -1409,26 +1234,12 @@ fn sync_inspector(ui: &MainWindow, state: &AppState) {
             ui.set_active_task_list_id(task.list_id.clone().into());
             ui.set_active_task_due(task.due_date.clone().into());
 
-            let tag_rows: Vec<TagChipRow> = state
-                .library
-                .tags
-                .iter()
-                .map(|tg| TagChipRow {
-                    name: tg.clone().into(),
-                    selected: task.tags.iter().any(|x| x == tg),
-                })
-                .collect();
+            let tag_rows: Vec<TagChipRow> =
+                state.library.tags.iter().map(|tg| TagChipRow { name: tg.clone().into(), selected: task.tags.iter().any(|x| x == tg) }).collect();
             ui.set_active_task_tag_rows(ModelRc::new(VecModel::from(tag_rows)));
 
-            let subtasks: Vec<SubTaskRow> = task
-                .subtasks
-                .iter()
-                .map(|s| SubTaskRow {
-                    id: s.id.clone().into(),
-                    text: s.text.clone().into(),
-                    done: s.done,
-                })
-                .collect();
+            let subtasks: Vec<SubTaskRow> =
+                task.subtasks.iter().map(|s| SubTaskRow { id: s.id.clone().into(), text: s.text.clone().into(), done: s.done }).collect();
             ui.set_active_subtasks(ModelRc::new(VecModel::from(subtasks)));
         }
         2 => {
@@ -1540,24 +1351,13 @@ fn apply_settings_to_ui(ui: &MainWindow, settings: &AppSettings) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn close_open_doc_confirmed(
-    u: &MainWindow,
-    s: &mut AppState,
-    eng: &Arc<EngineBridge>,
-    w: &Arc<WorkerPool>,
-    rc: &Arc<AtomicU64>,
-    i: usize,
-) {
+fn close_open_doc_confirmed(u: &MainWindow, s: &mut AppState, eng: &Arc<EngineBridge>, w: &Arc<WorkerPool>, rc: &Arc<AtomicU64>, i: usize) {
     if i >= s.open_docs.len() {
         return;
     }
     if s.settings.remember_last_page {
         if let Some(tab) = s.open_docs.get(i) {
-            let page = if s.active_doc_idx == Some(i) {
-                s.current_page
-            } else {
-                tab.current_page
-            };
+            let page = if s.active_doc_idx == Some(i) { s.current_page } else { tab.current_page };
             let path = tab.path.clone();
             if let Some(rec) = s.library.recents.iter_mut().find(|r| r.path == path) {
                 rec.last_page = page;
@@ -1662,22 +1462,13 @@ fn install_crash_hook(data_dir: &std::path::Path) {
         } else {
             "non-string panic payload".to_string()
         };
-        let location = info
-            .location()
-            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-            .unwrap_or_else(|| "unknown".to_string());
+        let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_else(|| "unknown".to_string());
         let bt = std::backtrace::Backtrace::force_capture();
-        let entry = format!(
-            "\n=== CRASH {ts} (thread: {thread_name}) ===\nMessage: {payload}\nLocation: {location}\nBacktrace:\n{bt}\n"
-        );
+        let entry = format!("\n=== CRASH {ts} (thread: {thread_name}) ===\nMessage: {payload}\nLocation: {location}\nBacktrace:\n{bt}\n");
         if let Some(parent) = crash_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&crash_path)
-        {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&crash_path) {
             let _ = f.write_all(entry.as_bytes());
         }
         let _ = writeln!(std::io::stderr(), "{} panicked at {location}: {payload} (logged to {})", models::APP_NAME, crash_path.display());
@@ -1685,13 +1476,7 @@ fn install_crash_hook(data_dir: &std::path::Path) {
     }));
 }
 
-fn activate_doc_tab(
-    ui: &MainWindow,
-    state: &mut AppState,
-    idx: usize,
-    worker: &WorkerPool,
-    req_counter: &AtomicU64,
-) {
+fn activate_doc_tab(ui: &MainWindow, state: &mut AppState, idx: usize, worker: &WorkerPool, req_counter: &AtomicU64) {
     if idx >= state.open_docs.len() {
         return;
     }
@@ -1785,14 +1570,8 @@ fn activate_doc_tab(
         }
     });
 
-    let sheet_tabs: Vec<SheetTabRow> = tab_sheets
-        .iter()
-        .enumerate()
-        .map(|(i, s)| SheetTabRow {
-            index: i as i32,
-            name: s.name.clone().into(),
-        })
-        .collect();
+    let sheet_tabs: Vec<SheetTabRow> =
+        tab_sheets.iter().enumerate().map(|(i, s)| SheetTabRow { index: i as i32, name: s.name.clone().into() }).collect();
     ui.set_sheet_tabs(ModelRc::new(VecModel::from(sheet_tabs)));
     ui.set_active_sheet(tab_active_sheet as i32);
 
@@ -1821,13 +1600,7 @@ fn sync_page_manager(ui: &MainWindow, state: &mut AppState) {
                 selected_count += 1;
             }
             let thumb = state.page_cache.best_image(doc_id, idx, 100);
-            PageManagerItem {
-                index: i as i32,
-                label: p.label.clone().into(),
-                selected,
-                has_thumb: thumb.is_some(),
-                thumb: thumb.unwrap_or_default(),
-            }
+            PageManagerItem { index: i as i32, label: p.label.clone().into(), selected, has_thumb: thumb.is_some(), thumb: thumb.unwrap_or_default() }
         })
         .collect();
     ui.set_page_manager_items(ModelRc::new(VecModel::from(items)));
@@ -1851,12 +1624,7 @@ fn sync_slide_thumbs(ui: &MainWindow, state: &mut AppState) {
         .map(|(i, p)| {
             let idx = i as u32;
             let thumb = state.page_cache.best_image(doc_id, idx, 50);
-            SlideThumbRow {
-                index: i as i32,
-                label: p.label.clone().into(),
-                has_thumb: thumb.is_some(),
-                thumb: thumb.unwrap_or_default(),
-            }
+            SlideThumbRow { index: i as i32, label: p.label.clone().into(), has_thumb: thumb.is_some(), thumb: thumb.unwrap_or_default() }
         })
         .collect();
     ui.set_slide_thumbs(ModelRc::new(VecModel::from(rows)));
@@ -1871,9 +1639,7 @@ fn dispatch_slide_thumbs(state: &mut AppState, worker: &WorkerPool, req_counter:
     let epoch = worker.bump_render_epoch();
     for (i, p) in state.doc_pages.iter().enumerate() {
         let idx = i as u32;
-        if state.page_cache.has_exact(doc_id, idx, 50)
-            || state.page_cache.has_exact(doc_id, idx, 100)
-        {
+        if state.page_cache.has_exact(doc_id, idx, 50) || state.page_cache.has_exact(doc_id, idx, 100) {
             continue;
         }
         let scale = raster_scale_for_page(50, p.width, p.height).min(0.45);
@@ -1898,28 +1664,21 @@ fn reveal_present_pill(ui: &MainWindow, state: &mut AppState) {
         return;
     }
     let weak = ui.as_weak();
-    state
-        .present_hide_timer
-        .start(TimerMode::SingleShot, Duration::from_millis(2000), move || {
-            if let Some(w) = weak.upgrade() {
-                UI_CTX.with(|slot| {
-                    if let Some(ctx) = slot.borrow().as_ref() {
-                        if ctx.state.borrow().present_pill_hovered {
-                            return;
-                        }
+    state.present_hide_timer.start(TimerMode::SingleShot, Duration::from_millis(2000), move || {
+        if let Some(w) = weak.upgrade() {
+            UI_CTX.with(|slot| {
+                if let Some(ctx) = slot.borrow().as_ref() {
+                    if ctx.state.borrow().present_pill_hovered {
+                        return;
                     }
-                    w.set_present_pill_visible(false);
-                });
-            }
-        });
+                }
+                w.set_present_pill_visible(false);
+            });
+        }
+    });
 }
 
-fn sync_present_slide(
-    ui: &MainWindow,
-    state: &mut AppState,
-    worker: &WorkerPool,
-    req_counter: &AtomicU64,
-) {
+fn sync_present_slide(ui: &MainWindow, state: &mut AppState, worker: &WorkerPool, req_counter: &AtomicU64) {
     let Some(doc) = state.active_doc.as_ref() else { return };
     if doc.kind != DocumentKind::Slides || state.doc_pages.is_empty() {
         return;
@@ -1971,31 +1730,18 @@ fn sync_present_slide(
 }
 
 fn doc_preferred_folder(state: &AppState) -> Option<PathBuf> {
-    state
-        .active_doc_path
-        .as_deref()
-        .and_then(|p| std::path::Path::new(p).parent())
-        .filter(|d| d.is_dir())
-        .map(|d| d.to_path_buf())
+    state.active_doc_path.as_deref().and_then(|p| std::path::Path::new(p).parent()).filter(|d| d.is_dir()).map(|d| d.to_path_buf())
 }
 
 fn doc_stem(name: &str) -> String {
-    std::path::Path::new(name)
-        .file_stem()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| name.to_string())
+    std::path::Path::new(name).file_stem().map(|n| n.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| name.to_string())
 }
 
 fn format_page_size(page: Option<&artefact::PageInfo>) -> String {
     match page {
-        Some(p) if p.width > 0.0 && p.height > 0.0 => format!(
-            "{:.0} × {:.0} pt ({:.1} × {:.1} in)",
-            p.width,
-            p.height,
-            p.width / 72.0,
-            p.height / 72.0
-        ),
+        Some(p) if p.width > 0.0 && p.height > 0.0 => {
+            format!("{:.0} × {:.0} pt ({:.1} × {:.1} in)", p.width, p.height, p.width / 72.0, p.height / 72.0)
+        }
         _ => String::new(),
     }
 }
@@ -2019,18 +1765,10 @@ fn sync_doc_meta(ui: &MainWindow, info: &DocumentInfo) {
     ui.set_page_count(info.pages.len() as i32);
 }
 
-fn sync_outline_and_comments(
-    ui: &MainWindow,
-    outline: &[artefact::OutlineEntry],
-    comments: &[artefact::CommentInfo],
-) {
+fn sync_outline_and_comments(ui: &MainWindow, outline: &[artefact::OutlineEntry], comments: &[artefact::CommentInfo]) {
     let ol: Vec<OutlineRow> = outline
         .iter()
-        .map(|e| OutlineRow {
-            title: e.title.clone().into(),
-            level: e.level as i32,
-            page: e.page.map(|p| p as i32).unwrap_or(-1),
-        })
+        .map(|e| OutlineRow { title: e.title.clone().into(), level: e.level as i32, page: e.page.map(|p| p as i32).unwrap_or(-1) })
         .collect();
     ui.set_outline(ModelRc::new(VecModel::from(ol)));
 
@@ -2054,69 +1792,43 @@ fn reveal_thumb(ui: &MainWindow, state: &mut AppState) {
         return;
     }
     let weak = ui.as_weak();
-    state
-        .thumb_hide_timer
-        .start(TimerMode::SingleShot, Duration::from_millis(1500), move || {
-            if let Some(w) = weak.upgrade() {
-                UI_CTX.with(|slot| {
-                    if let Some(ctx) = slot.borrow().as_ref() {
-                        let s = ctx.state.borrow();
-                        if s.thumb_dragging || s.thumb_hovered {
-                            return;
-                        }
+    state.thumb_hide_timer.start(TimerMode::SingleShot, Duration::from_millis(1500), move || {
+        if let Some(w) = weak.upgrade() {
+            UI_CTX.with(|slot| {
+                if let Some(ctx) = slot.borrow().as_ref() {
+                    let s = ctx.state.borrow();
+                    if s.thumb_dragging || s.thumb_hovered {
+                        return;
                     }
-                    w.set_thumb_visible(false);
-                });
-            }
-        });
+                }
+                w.set_thumb_visible(false);
+            });
+        }
+    });
 }
 
 fn page_heading(state: &AppState, page: u32) -> String {
     let default_label = {
-        let prefix = if state
-            .active_doc
-            .as_ref()
-            .is_some_and(|d| d.kind == DocumentKind::Slides)
-        {
-            "Slide"
-        } else {
-            "Page"
-        };
+        let prefix = if state.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) { "Slide" } else { "Page" };
         format!("{prefix} {}", page + 1)
     };
-    if let Some(entry) = state
-        .doc_outline
-        .iter()
-        .find(|e| e.page == Some(page) && !e.title.trim().is_empty())
-    {
+    if let Some(entry) = state.doc_outline.iter().find(|e| e.page == Some(page) && !e.title.trim().is_empty()) {
         return entry.title.trim().chars().take(46).collect();
     }
     let Some(doc_id) = state.active_doc.as_ref().map(|d| d.id) else {
         return default_label;
     };
     if let Some(txt) = state.page_cache.page_text(doc_id, page) {
-        if let Some(line) = txt
-            .lines()
-            .map(str::trim)
-            .find(|l| l.len() >= 3 && l.chars().any(char::is_alphabetic))
-        {
+        if let Some(line) = txt.lines().map(str::trim).find(|l| l.len() >= 3 && l.chars().any(char::is_alphabetic)) {
             let trimmed: String = line.chars().take(44).collect();
-            return if line.chars().count() > 44 {
-                format!("{trimmed}…")
-            } else {
-                trimmed
-            };
+            return if line.chars().count() > 44 { format!("{trimmed}…") } else { trimmed };
         }
     }
     default_label
 }
 
 fn sync_thumb_preview(ui: &MainWindow, state: &mut AppState, page: u32) {
-    let page = if state.doc_pages.is_empty() {
-        0
-    } else {
-        page.min(state.doc_pages.len() as u32 - 1)
-    };
+    let page = if state.doc_pages.is_empty() { 0 } else { page.min(state.doc_pages.len() as u32 - 1) };
     ui.set_thumb_preview_page(page as i32);
     let title = page_heading(state, page);
     ui.set_thumb_preview_title(title.into());
@@ -2138,20 +1850,18 @@ fn reveal_pill(ui: &MainWindow, state: &mut AppState) {
         return;
     }
     let weak = ui.as_weak();
-    state
-        .pill_hide_timer
-        .start(TimerMode::SingleShot, Duration::from_millis(2500), move || {
-            if let Some(w) = weak.upgrade() {
-                UI_CTX.with(|slot| {
-                    if let Some(ctx) = slot.borrow().as_ref() {
-                        if ctx.state.borrow().hud_hovered {
-                            return;
-                        }
+    state.pill_hide_timer.start(TimerMode::SingleShot, Duration::from_millis(2500), move || {
+        if let Some(w) = weak.upgrade() {
+            UI_CTX.with(|slot| {
+                if let Some(ctx) = slot.borrow().as_ref() {
+                    if ctx.state.borrow().hud_hovered {
+                        return;
                     }
-                    w.set_pill_visible(false);
-                });
-            }
-        });
+                }
+                w.set_pill_visible(false);
+            });
+        }
+    });
 }
 
 fn active_pages_window(state: &AppState, vx: f32, vy: f32) -> (Vec<u32>, Vec<u32>) {
@@ -2167,9 +1877,7 @@ fn active_pages_window(state: &AppState, vx: f32, vy: f32) -> (Vec<u32>, Vec<u32
     let visible = state.layout.pages_in_rect(left, top, right, bottom, cx, cy);
     let pad_x = vw * 0.75;
     let pad_y = vh * 0.75;
-    let buffered = state
-        .layout
-        .pages_in_rect(left - pad_x, top - pad_y, right + pad_x, bottom + pad_y, cx, cy);
+    let buffered = state.layout.pages_in_rect(left - pad_x, top - pad_y, right + pad_x, bottom + pad_y, cx, cy);
     (visible, buffered)
 }
 
@@ -2226,27 +1934,16 @@ fn clear_selection(ui: &MainWindow, state: &mut AppState) {
     sync_visible_slices(ui, state, true);
 }
 
-fn update_selection_rects(
-    ui: &MainWindow,
-    state: &mut AppState,
-    engine: &EngineBridge,
-) {
-    let (Some(doc_id), Some(page), Some(g0), Some(g1)) = (
-        state.active_doc.as_ref().map(|d| d.id),
-        state.sel_page,
-        state.sel_anchor_glyph,
-        state.sel_end_glyph,
-    ) else {
+fn update_selection_rects(ui: &MainWindow, state: &mut AppState, engine: &EngineBridge) {
+    let (Some(doc_id), Some(page), Some(g0), Some(g1)) =
+        (state.active_doc.as_ref().map(|d| d.id), state.sel_page, state.sel_anchor_glyph, state.sel_end_glyph)
+    else {
         return;
     };
     let (start, end) = if g0 <= g1 { (g0, g1.saturating_add(1)) } else { (g1, g0.saturating_add(1)) };
     let range = TextRange { page, start, end };
     let flat = engine.text_rects(doc_id, range).unwrap_or_default();
-    let rects: Vec<[f32; 4]> = flat
-        .chunks_exact(4)
-        .map(|c| [c[0], c[1], c[2], c[3]])
-        .filter(|r| r[2] > r[0] && r[3] > r[1])
-        .collect();
+    let rects: Vec<[f32; 4]> = flat.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).filter(|r| r[2] > r[0] && r[3] > r[1]).collect();
     let text = engine.text_of(doc_id, range).unwrap_or_default();
     state.sel_rects = rects;
     state.sel_text = text;
@@ -2274,14 +1971,8 @@ const HIGHLIGHT_HEX: [&str; 6] = [
     "#FBB06C", // Orange
     "#BFA6FA", // Purple
 ];
-const HIGHLIGHT_RGB: [(u8, u8, u8); 6] = [
-    (0xF8, 0xD9, 0x46),
-    (0x5F, 0xE0, 0x90),
-    (0x6B, 0xB0, 0xF8),
-    (0xF2, 0x84, 0xBF),
-    (0xFB, 0xB0, 0x6C),
-    (0xBF, 0xA6, 0xFA),
-];
+const HIGHLIGHT_RGB: [(u8, u8, u8); 6] =
+    [(0xF8, 0xD9, 0x46), (0x5F, 0xE0, 0x90), (0x6B, 0xB0, 0xF8), (0xF2, 0x84, 0xBF), (0xFB, 0xB0, 0x6C), (0xBF, 0xA6, 0xFA)];
 
 fn highlight_color_hex(idx: i32) -> &'static str {
     HIGHLIGHT_HEX.get(idx as usize).copied().unwrap_or(HIGHLIGHT_HEX[0])
@@ -2302,13 +1993,7 @@ fn markup_overlay_color(idx: i32, kind: &str) -> slint::Color {
     }
 }
 
-fn sync_deck_state(
-    ui: &MainWindow,
-    state: &mut AppState,
-    worker: &WorkerPool,
-    req_counter: &AtomicU64,
-    keep_stale_page: Option<u32>,
-) {
+fn sync_deck_state(ui: &MainWindow, state: &mut AppState, worker: &WorkerPool, req_counter: &AtomicU64, keep_stale_page: Option<u32>) {
     let Some(ds) = state.deck_session.clone() else { return };
     let Some(mut info) = state.active_doc.clone() else { return };
     let doc_id = info.id;
@@ -2525,9 +2210,7 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
             let r = state.layout.pages.get(idx as usize)?;
             let page_info = state.doc_pages.get(idx as usize);
             let img = state.page_cache.best_image(doc_id, idx, target_bucket);
-            let label = page_info
-                .map(|p| p.label.clone())
-                .unwrap_or_else(|| (idx + 1).to_string());
+            let label = page_info.map(|p| p.label.clone()).unwrap_or_else(|| (idx + 1).to_string());
             // Compute pixel-accurate canvas highlight rectangles for search hits on this page
             let pw = page_info.map(|p| p.width.max(1.0)).unwrap_or(612.0);
             let ph = page_info.map(|p| p.height.max(1.0)).unwrap_or(792.0);
@@ -2576,18 +2259,13 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                     tint: *tint,
                 })
                 .collect();
-            let (ink_preview, ink_preview_color, ink_preview_width) =
-                if state.ink_page == Some(idx) && state.ink_stroke.len() >= 2 {
-                    let cidx = ui.get_ink_color_idx();
-                    let widx = ui.get_ink_width_idx();
-                    (
-                        ink_stroke_to_svg(&state.ink_stroke, sx, sy),
-                        ink_color_slint(cidx),
-                        (ink_width_pt(widx) * sx).max(1.5),
-                    )
-                } else {
-                    (String::new(), slint::Color::from_rgb_u8(0x17, 0x20, 0x33), 2.0)
-                };
+            let (ink_preview, ink_preview_color, ink_preview_width) = if state.ink_page == Some(idx) && state.ink_stroke.len() >= 2 {
+                let cidx = ui.get_ink_color_idx();
+                let widx = ui.get_ink_width_idx();
+                (ink_stroke_to_svg(&state.ink_stroke, sx, sy), ink_color_slint(cidx), (ink_width_pt(widx) * sx).max(1.5))
+            } else {
+                (String::new(), slint::Color::from_rgb_u8(0x17, 0x20, 0x33), 2.0)
+            };
             Some(PageSliceData {
                 index: idx as i32,
                 x: r.x,
@@ -2630,12 +2308,7 @@ fn recompute_layout(ui: &MainWindow, state: &mut AppState) {
     state.scroll_target_y = cy;
 }
 
-fn dispatch_visible_renders(
-    ui: &MainWindow,
-    state: &mut AppState,
-    worker: &WorkerPool,
-    req_counter: &AtomicU64,
-) {
+fn dispatch_visible_renders(ui: &MainWindow, state: &mut AppState, worker: &WorkerPool, req_counter: &AtomicU64) {
     let Some(doc) = state.active_doc.as_ref() else {
         return;
     };
@@ -2647,14 +2320,7 @@ fn dispatch_visible_renders(
         let vis_r = ((vh / SHEET_ROW_H).ceil() as u32 + 4).min(80);
         let c0 = sv.col_at_x(sv.scroll_x);
         let vis_c = ((vw / SHEET_DEFAULT_COL_W).ceil() as u32 + 4).min(48);
-        worker.send(WorkerJob::LoadSheet {
-            doc_id: doc.id,
-            sheet: state.active_sheet,
-            row0: r0,
-            rows: vis_r,
-            col0: c0,
-            cols: vis_c,
-        });
+        worker.send(WorkerJob::LoadSheet { doc_id: doc.id, sheet: state.active_sheet, row0: r0, rows: vis_r, col0: c0, cols: vis_c });
         return;
     }
     let doc_id = doc.id;
@@ -2696,24 +2362,11 @@ fn dispatch_visible_renders(
         if visible.contains(&page) {
             missing_visible = true;
         }
-        let (pw, ph) = state
-            .doc_pages
-            .get(page as usize)
-            .map(|p| (p.width, p.height))
-            .unwrap_or((612.0, 792.0));
+        let (pw, ph) = state.doc_pages.get(page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
         let scale = raster_scale_for_page(target_bucket, pw, ph);
         let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let rotation_deg = doc_page_rotation(state, page);
-        worker.send(WorkerJob::RenderPage {
-            doc_id,
-            page,
-            scale,
-            zoom_bucket: target_bucket,
-            request_id: req_id,
-            epoch,
-            kind,
-            rotation_deg,
-        });
+        worker.send(WorkerJob::RenderPage { doc_id, page, scale, zoom_bucket: target_bucket, request_id: req_id, epoch, kind, rotation_deg });
     }
     ui.set_rendering(missing_visible);
     ui.set_current_page(state.current_page as i32);
@@ -2731,23 +2384,14 @@ fn schedule_visible_renders(
     let w_t = worker.clone();
     let rc_t = req_counter.clone();
     let ui_t = ui_weak.clone();
-    state.borrow_mut().settle_render_timer.start(
-        TimerMode::SingleShot,
-        Duration::from_millis(delay_ms),
-        move || {
-            let Some(u) = ui_t.upgrade() else { return };
-            let mut s = st_t.borrow_mut();
-            dispatch_visible_renders(&u, &mut s, &w_t, &rc_t);
-        },
-    );
+    state.borrow_mut().settle_render_timer.start(TimerMode::SingleShot, Duration::from_millis(delay_ms), move || {
+        let Some(u) = ui_t.upgrade() else { return };
+        let mut s = st_t.borrow_mut();
+        dispatch_visible_renders(&u, &mut s, &w_t, &rc_t);
+    });
 }
 
-fn set_scroll_instant(
-    ui: &MainWindow,
-    state: &mut AppState,
-    nx: f32,
-    ny: f32,
-) {
+fn set_scroll_instant(ui: &MainWindow, state: &mut AppState, nx: f32, ny: f32) {
     let cx = nx.clamp(state.scroll_min_x, 0.0);
     let cy = ny.clamp(state.scroll_min_y, 0.0);
     state.scroll_active = false;
@@ -2769,35 +2413,17 @@ fn target_scroll_for_page(state: &AppState, page: u32) -> Option<(f32, f32)> {
     let vh = state.last_viewport_h.max(100.0);
     let pad = if state.view_mode == 1 { 8.0 } else { 12.0 };
     if state.view_mode == 1 {
-        let tx = if r.w < vw {
-            -((r.x + r.w * 0.5) - vw * 0.5)
-        } else {
-            -(r.x - pad)
-        };
-        let ty = if r.h < vh {
-            -((r.y + r.h * 0.5) - vh * 0.5)
-        } else {
-            -(r.y - pad)
-        };
+        let tx = if r.w < vw { -((r.x + r.w * 0.5) - vw * 0.5) } else { -(r.x - pad) };
+        let ty = if r.h < vh { -((r.y + r.h * 0.5) - vh * 0.5) } else { -(r.y - pad) };
         Some((tx.clamp(state.scroll_min_x, 0.0), ty.clamp(state.scroll_min_y, 0.0)))
     } else {
-        let tx = if r.w < vw {
-            -((r.x + r.w * 0.5) - vw * 0.5)
-        } else {
-            -(r.x - pad)
-        };
+        let tx = if r.w < vw { -((r.x + r.w * 0.5) - vw * 0.5) } else { -(r.x - pad) };
         let ty = -(r.y - pad);
         Some((tx.clamp(state.scroll_min_x, 0.0), ty.clamp(state.scroll_min_y, 0.0)))
     }
 }
 
-fn apply_zoom_anchored(
-    ui: &MainWindow,
-    state: &mut AppState,
-    new_zoom_f: f32,
-    anchor_sx: f32,
-    anchor_sy: f32,
-) -> bool {
+fn apply_zoom_anchored(ui: &MainWindow, state: &mut AppState, new_zoom_f: f32, anchor_sx: f32, anchor_sy: f32) -> bool {
     if state.active_doc.is_none() || state.doc_pages.is_empty() {
         return false;
     }
@@ -2842,13 +2468,7 @@ fn apply_zoom_anchored(
 }
 
 fn record_recent(state: &mut AppState, info: &DocumentInfo, path: &str) {
-    let (existing_pin, existing_page) = state
-        .library
-        .recents
-        .iter()
-        .find(|r| r.path == path)
-        .map(|r| (r.pinned, r.last_page))
-        .unwrap_or((false, 0));
+    let (existing_pin, existing_page) = state.library.recents.iter().find(|r| r.path == path).map(|r| (r.pinned, r.last_page)).unwrap_or((false, 0));
     state.library.recents.retain(|r| r.path != path);
     state.library.recents.insert(
         0,
@@ -2859,11 +2479,7 @@ fn record_recent(state: &mut AppState, info: &DocumentInfo, path: &str) {
             last_opened: chrono::Utc::now().timestamp_millis(),
             size_bytes: info.file_size,
             page_count: info.pages.len() as u32,
-            last_page: if state.settings.remember_last_page {
-                existing_page
-            } else {
-                0
-            },
+            last_page: if state.settings.remember_last_page { existing_page } else { 0 },
             pinned: existing_pin,
         },
     );
@@ -2874,9 +2490,7 @@ fn record_recent(state: &mut AppState, info: &DocumentInfo, path: &str) {
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
-    arboard::Clipboard::new()
-        .and_then(|mut cb| cb.set_text(text.to_string()))
-        .is_ok()
+    arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text.to_string())).is_ok()
 }
 
 fn handle_worker_event(
@@ -2905,10 +2519,7 @@ fn handle_worker_event(
         return;
     }
     if let WorkerEvent::OpenNeedsPassword { path, wrong } = ev {
-        let name = std::path::Path::new(&path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.clone());
+        let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
         state.borrow_mut().pending_password_path = Some(path);
         ui.set_password_file_name(name.into());
         ui.set_password_wrong(wrong);
@@ -2916,13 +2527,7 @@ fn handle_worker_event(
         ui.set_password_modal_open(true);
         return;
     }
-    if let WorkerEvent::ToolFinished {
-        kind: _,
-        message,
-        result_path,
-        is_dir,
-    } = ev
-    {
+    if let WorkerEvent::ToolFinished { kind: _, message, result_path, is_dir } = ev {
         ui.set_tool_running(false);
         ui.set_tool_progress_text("".into());
         ui.set_tool_progress_frac(0.0);
@@ -2963,10 +2568,7 @@ fn handle_worker_event(
             }
         }
         WorkerEvent::DialogPickedFolder(path) => {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
             let p = path.to_string_lossy().into_owned();
             if !st.library.workspaces.iter().any(|w| w.path == p) {
                 st.library.workspaces.push(PinnedWorkspace::new(name.clone(), p));
@@ -2982,22 +2584,13 @@ fn handle_worker_event(
         WorkerEvent::OpenFailed { path: _, error } => {
             show_toast(&ui, &mut st, format!("Could not open file: {error}"), true);
         }
-        WorkerEvent::FileOpened {
-            info,
-            outline,
-            comments,
-            sheets,
-            export_formats: _,
-        } => {
+        WorkerEvent::FileOpened { info, outline, comments, sheets, export_formats: _ } => {
             // PDF page pixel inversion is driven independently by worker.invert_pdf_pages
             // (synced with settings.reading_night_mode), without altering reader_dark_canvas.
             let path = info.path.clone().unwrap_or_default();
             if !path.is_empty() {
                 record_recent(&mut st, &info, &path);
-                worker.send(WorkerJob::RenderThumbnail {
-                    path: path.clone(),
-                    max_side: 320,
-                });
+                worker.send(WorkerJob::RenderThumbnail { path: path.clone(), max_side: 320 });
             }
             // Snapshot currently active document before switching to the new tab
             save_active_doc_snapshot(&ui, &mut st);
@@ -3006,9 +2599,7 @@ fn handle_worker_event(
             let default_zoom = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
             let default_vm = if st.settings.reader_horizontal { 1 } else { 0 };
             let mut open_info = info.clone();
-            let deck_session = if info.kind == DocumentKind::Slides
-                && path.to_ascii_lowercase().ends_with(".pptx")
-            {
+            let deck_session = if info.kind == DocumentKind::Slides && path.to_ascii_lowercase().ends_with(".pptx") {
                 match deck_session::DeckSession::open(&path, None) {
                     Ok(ds) => {
                         worker.set_deck_pres(info.id, Some(ds.pres()));
@@ -3067,15 +2658,7 @@ fn handle_worker_event(
             activate_doc_tab(&ui, &mut st, new_idx, worker, req_counter);
             sync_form_fields(&ui, &mut st, engine);
         }
-        WorkerEvent::PageRendered {
-            doc_id,
-            page,
-            zoom_bucket: rendered_bucket,
-            request_id: _,
-            image,
-            page_text,
-            slide_notes,
-        } => {
+        WorkerEvent::PageRendered { doc_id, page, zoom_bucket: rendered_bucket, request_id: _, image, page_text, slide_notes } => {
             st.page_cache.finish_in_flight(doc_id, page, rendered_bucket);
             let byte_size = image.rgba.len();
             let slint_img = to_slint_image(image);
@@ -3084,16 +2667,7 @@ fn handle_worker_event(
             } else {
                 (Vec::new(), Vec::new())
             };
-            st.page_cache.insert(
-                doc_id,
-                page,
-                rendered_bucket,
-                slint_img,
-                byte_size,
-                page_text.clone(),
-                slide_notes.clone(),
-                &visible,
-            );
+            st.page_cache.insert(doc_id, page, rendered_bucket, slint_img, byte_size, page_text.clone(), slide_notes.clone(), &visible);
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
@@ -3112,15 +2686,11 @@ fn handle_worker_event(
             if ui.get_page_manager_open() {
                 sync_page_manager(&ui, &mut st);
             }
-            if (st.thumb_dragging || ui.get_thumb_preview_visible())
-                && page == ui.get_thumb_preview_page().max(0) as u32
-            {
+            if (st.thumb_dragging || ui.get_thumb_preview_visible()) && page == ui.get_thumb_preview_page().max(0) as u32 {
                 sync_thumb_preview(&ui, &mut st, page);
             }
             let target_bucket = zoom_bucket(st.zoom_pct);
-            let still_missing = visible
-                .iter()
-                .any(|&p| !st.page_cache.has_exact(doc_id, p, target_bucket));
+            let still_missing = visible.iter().any(|&p| !st.page_cache.has_exact(doc_id, p, target_bucket));
             ui.set_rendering(still_missing);
             if page == st.current_page {
                 ui.set_page_text(page_text.clone().into());
@@ -3128,12 +2698,7 @@ fn handle_worker_event(
                 st.last_page_text = page_text;
             }
         }
-        WorkerEvent::PageRenderFailed {
-            doc_id,
-            page,
-            zoom_bucket: rendered_bucket,
-            error,
-        } => {
+        WorkerEvent::PageRenderFailed { doc_id, page, zoom_bucket: rendered_bucket, error } => {
             st.page_cache.finish_in_flight(doc_id, page, rendered_bucket);
             ui.set_rendering(false);
             show_toast(&ui, &mut st, format!("Render failed: {error}"), true);
@@ -3142,13 +2707,7 @@ fn handle_worker_event(
             st.thumbs.insert(path, to_slint_image(image));
             sync_dashboard(&ui, &st);
         }
-        WorkerEvent::SheetLoaded {
-            doc_id,
-            sheet,
-            info,
-            col_widths_pt,
-            cells,
-        } => {
+        WorkerEvent::SheetLoaded { doc_id, sheet, info, col_widths_pt, cells } => {
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
                 return;
             }
@@ -3168,12 +2727,7 @@ fn handle_worker_event(
             sheet_sync_formula_and_format(&ui, &mut st, engine, true);
             sheet_update_selection_stats(&ui, &mut st, engine);
         }
-        WorkerEvent::SheetSearchFinished {
-            doc_id,
-            sheet,
-            query,
-            hits,
-        } => {
+        WorkerEvent::SheetSearchFinished { doc_id, sheet, query, hits } => {
             if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
                 if tab.active_sheet == sheet {
                     tab.sheet_view.find_query = query.clone();
@@ -3227,11 +2781,7 @@ fn handle_worker_event(
                 }
             }
         }
-        WorkerEvent::DocRefreshed {
-            info,
-            outline,
-            comments,
-        } => {
+        WorkerEvent::DocRefreshed { info, outline, comments } => {
             let is_active = st.active_doc.as_ref().map(|d| d.id) == Some(info.id);
             if is_active {
                 let new_len = info.pages.len() as u32;
@@ -3252,11 +2802,7 @@ fn handle_worker_event(
             } else {
                 info.pages.clone()
             };
-            let active_rots = if is_active {
-                Some(st.word_page_rotations.clone())
-            } else {
-                None
-            };
+            let active_rots = if is_active { Some(st.word_page_rotations.clone()) } else { None };
             if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == info.id) {
                 tab.info = info.clone();
                 if let Some(rots) = active_rots {
@@ -3299,11 +2845,7 @@ fn handle_worker_event(
                 dispatch_visible_renders(&ui, &mut st, worker, req_counter);
             }
         }
-        WorkerEvent::Saved {
-            doc_id,
-            path,
-            message,
-        } => {
+        WorkerEvent::Saved { doc_id, path, message } => {
             show_toast(&ui, &mut st, message, false);
             if let Ok(mut info) = engine.document(doc_id) {
                 if let Some(tab) = st.open_docs.iter_mut().find(|t| t.info.id == doc_id) {
@@ -3338,21 +2880,14 @@ fn handle_worker_event(
         }
         WorkerEvent::MergeCompleted { out_path } => {
             show_toast(&ui, &mut st, "Merged PDF saved — opening...", false);
-            worker.send(WorkerJob::OpenFile {
-                path: out_path,
-                password: None,
-            });
+            worker.send(WorkerJob::OpenFile { path: out_path, password: None });
         }
         WorkerEvent::WordMerged { doc_id } => {
             show_toast(&ui, &mut st, "Document merged", false);
             if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
                 st.page_cache.clear_doc(doc_id);
                 let bucket = zoom_bucket(st.zoom_pct);
-                let (pw, ph) = st
-                    .doc_pages
-                    .get(st.current_page as usize)
-                    .map(|p| (p.width, p.height))
-                    .unwrap_or((612.0, 792.0));
+                let (pw, ph) = st.doc_pages.get(st.current_page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
                 let scale = raster_scale_for_page(bucket, pw, ph);
                 let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
                 let rotation_deg = doc_page_rotation(&st, st.current_page);
@@ -3371,20 +2906,13 @@ fn handle_worker_event(
         }
         WorkerEvent::ExtractCompleted { out_path } => {
             show_toast(&ui, &mut st, "Extracted pages — opening...", false);
-            worker.send(WorkerJob::OpenFile {
-                path: out_path,
-                password: None,
-            });
+            worker.send(WorkerJob::OpenFile { path: out_path, password: None });
         }
         WorkerEvent::SignatureAdded => {
             show_toast(&ui, &mut st, "Signature placed", false);
             if let Some(d) = st.active_doc.as_ref() {
                 let bucket = zoom_bucket(st.zoom_pct);
-                let (pw, ph) = st
-                    .doc_pages
-                    .get(st.current_page as usize)
-                    .map(|p| (p.width, p.height))
-                    .unwrap_or((612.0, 792.0));
+                let (pw, ph) = st.doc_pages.get(st.current_page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
                 let scale = raster_scale_for_page(bucket, pw, ph);
                 let req_id = req_counter.fetch_add(1, Ordering::Relaxed) + 1;
                 worker.send(WorkerJob::RefreshDocState {
@@ -3400,9 +2928,8 @@ fn handle_worker_event(
         WorkerEvent::SettingsExportPicked(path) => {
             match serde_json::to_vec_pretty(&st.settings)
                 .map_err(|e| format!("serialize: {e}"))
-                .and_then(|bytes| {
-                    std::fs::write(&path, bytes).map_err(|e| format!("write {}: {e}", path.display()))
-                }) {
+                .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| format!("write {}: {e}", path.display())))
+            {
                 Ok(()) => show_toast(&ui, &mut st, format!("Exported settings to {}", path.display()), false),
                 Err(e) => show_toast(&ui, &mut st, format!("Export failed: {e}"), true),
             }
@@ -3410,10 +2937,7 @@ fn handle_worker_event(
         WorkerEvent::SettingsImportPicked(path) => {
             let parsed = std::fs::read(&path)
                 .map_err(|e| format!("read {}: {e}", path.display()))
-                .and_then(|bytes| {
-                    serde_json::from_slice::<AppSettings>(&bytes)
-                        .map_err(|e| format!("invalid settings JSON: {e}"))
-                });
+                .and_then(|bytes| serde_json::from_slice::<AppSettings>(&bytes).map_err(|e| format!("invalid settings JSON: {e}")));
             match parsed {
                 Ok(imported) => {
                     st.settings = imported;
@@ -3428,11 +2952,7 @@ fn handle_worker_event(
                 Err(e) => show_toast(&ui, &mut st, format!("Import failed: {e}"), true),
             }
         }
-        WorkerEvent::ToolFilesPicked {
-            kind: _,
-            append,
-            paths,
-        } => {
+        WorkerEvent::ToolFilesPicked { kind: _, append, paths } => {
             if append {
                 for p in paths {
                     if !st.tool_files.contains(&p) {
@@ -3444,11 +2964,7 @@ fn handle_worker_event(
             }
             sync_tool_files(&ui, &st);
         }
-        WorkerEvent::ToolProgress {
-            kind: _,
-            message,
-            fraction,
-        } => {
+        WorkerEvent::ToolProgress { kind: _, message, fraction } => {
             ui.set_tool_running(true);
             ui.set_tool_progress_text(message.into());
             ui.set_tool_progress_frac(fraction);
@@ -3461,10 +2977,7 @@ fn handle_worker_event(
                 show_toast(&ui, &mut st, format!("Tool failed: {error}"), true);
             }
         }
-        WorkerEvent::ToolUnlockError {
-            needs_owner_password,
-            message,
-        } => {
+        WorkerEvent::ToolUnlockError { needs_owner_password, message } => {
             ui.set_tool_running(false);
             ui.set_tool_progress_text("".into());
             ui.set_tool_progress_frac(0.0);
@@ -3611,12 +3124,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Initialize Notes & Lists cleanly with no popup modal open on launch
     {
         let mut st = state.borrow_mut();
-        st.notes_active_list_id = st
-            .library
-            .task_lists
-            .first()
-            .map(|l| l.id.clone())
-            .unwrap_or_default();
+        st.notes_active_list_id = st.library.task_lists.first().map(|l| l.id.clone()).unwrap_or_default();
         st.inspector_kind = 0;
         st.active_task_id = None;
         st.zoom_pct = st.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
@@ -3632,15 +3140,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = slint::invoke_from_event_loop(move || {
             UI_CTX.with(|slot| {
                 if let Some(ctx) = slot.borrow().as_ref() {
-                    handle_worker_event(
-                        &ctx.ui_weak,
-                        &ctx.state,
-                        &ctx.engine,
-                        &ctx.worker,
-                        &ctx.req_counter,
-                        &ctx.backdrop_req_id,
-                        ev,
-                    );
+                    handle_worker_event(&ctx.ui_weak, &ctx.state, &ctx.engine, &ctx.worker, &ctx.req_counter, &ctx.backdrop_req_id, ev);
                 }
             });
         });
@@ -3663,10 +3163,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Queue thumbnails for existing recent files
     for r in state.borrow().library.recents.iter().take(12) {
         if std::path::Path::new(&r.path).is_file() {
-            worker.send(WorkerJob::RenderThumbnail {
-                path: r.path.clone(),
-                max_side: 320,
-            });
+            worker.send(WorkerJob::RenderThumbnail { path: r.path.clone(), max_side: 320 });
         }
     }
 
@@ -3675,10 +3172,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let p = PathBuf::from(&arg);
         if p.is_file() {
             if let Ok(abs) = std::fs::canonicalize(&p) {
-                worker.send(WorkerJob::OpenFile {
-                    path: abs.to_string_lossy().into_owned(),
-                    password: None,
-                });
+                worker.send(WorkerJob::OpenFile { path: abs.to_string_lossy().into_owned(), password: None });
             }
         }
     }
@@ -3711,10 +3205,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     activate_doc_tab(&u, &mut s, idx, &w, &rc);
                 }
             } else {
-                w.send(WorkerJob::OpenFile {
-                    path: target,
-                    password: None,
-                });
+                w.send(WorkerJob::OpenFile { path: target, password: None });
             }
         });
     }
@@ -3758,11 +3249,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(tab) = s.open_docs.get(i) else {
                     return;
                 };
-                let is_dirty = if s.active_doc_idx == Some(i) {
-                    u.get_doc_dirty()
-                } else {
-                    tab.dirty
-                };
+                let is_dirty = if s.active_doc_idx == Some(i) { u.get_doc_dirty() } else { tab.dirty };
                 if s.settings.confirm_unsaved_close && is_dirty {
                     let name = tab.info.name.clone();
                     s.pending_close_doc_idx = Some(i);
@@ -3812,12 +3299,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui_weak.clone();
         ui.on_remove_workspace(move |id| {
             let mut s = st.borrow_mut();
-            let removed_name = s
-                .library
-                .workspaces
-                .iter()
-                .find(|w| w.id == id.as_str())
-                .map(|w| w.name.clone());
+            let removed_name = s.library.workspaces.iter().find(|w| w.id == id.as_str()).map(|w| w.name.clone());
             if let Some(name) = removed_name {
                 s.library.workspaces.retain(|w| w.id != id.as_str());
                 let _ = s.paths.save_library(&s.library);
@@ -4123,16 +3605,8 @@ fn main() -> Result<(), slint::PlatformError> {
             u.set_tool_progress_text("".into());
             u.set_tool_progress_frac(0.0);
             u.set_tool_modal_open(true);
-            let folder = st
-                .borrow()
-                .active_doc_path
-                .as_ref()
-                .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
-            w.send(WorkerJob::ToolPickFiles {
-                kind: _kind,
-                append: false,
-                current_folder: folder,
-            });
+            let folder = st.borrow().active_doc_path.as_ref().and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
+            w.send(WorkerJob::ToolPickFiles { kind: _kind, append: false, current_folder: folder });
         });
     }
     {
@@ -4144,16 +3618,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(kind) = worker::ToolKind::from_id(u.get_tool_modal_kind()) else {
                 return;
             };
-            let folder = st
-                .borrow()
-                .active_doc_path
-                .as_ref()
-                .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
-            w.send(WorkerJob::ToolPickFiles {
-                kind,
-                append,
-                current_folder: folder,
-            });
+            let folder = st.borrow().active_doc_path.as_ref().and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
+            w.send(WorkerJob::ToolPickFiles { kind, append, current_folder: folder });
         });
     }
     {
@@ -4181,10 +3647,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let target = if delta < 0 {
-                if i == 0 { return; }
+                if i == 0 {
+                    return;
+                }
                 i - 1
             } else {
-                if i + 1 >= len { return; }
+                if i + 1 >= len {
+                    return;
+                }
                 i + 1
             };
             s.tool_files.swap(i, target);
@@ -4226,9 +3696,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 u.set_tool_inline_error("".into());
             }
             let (_, _, suggested) = tool_meta(kind_id);
-            let folder = paths
-                .first()
-                .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
+            let folder = paths.first().and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()));
             let dpi_val = u.get_tool_image_dpi();
             let opts = worker::ToolRunOptions {
                 kind,
@@ -4244,11 +3712,7 @@ fn main() -> Result<(), slint::PlatformError> {
             u.set_tool_running(true);
             u.set_tool_progress_text("Waiting for destination…".into());
             u.set_tool_progress_frac(0.12);
-            w.send(WorkerJob::ToolRunWithSaveDialog {
-                opts,
-                suggested_name: suggested.into(),
-                current_folder: folder,
-            });
+            w.send(WorkerJob::ToolRunWithSaveDialog { opts, suggested_name: suggested.into(), current_folder: folder });
         });
     }
     {
@@ -4284,15 +3748,9 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             let Some((path, is_dir)) = target else { return };
             if is_dir {
-                w.send(WorkerJob::OpenPathExternal {
-                    path,
-                    success_message: None,
-                });
+                w.send(WorkerJob::OpenPathExternal { path, success_message: None });
             } else {
-                w.send(WorkerJob::OpenFile {
-                    path,
-                    password: None,
-                });
+                w.send(WorkerJob::OpenFile { path, password: None });
             }
         });
     }
@@ -4420,10 +3878,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         ui.on_open_data_folder(move || {
             let dir = st.borrow().paths.data_dir.clone();
-            w.send(WorkerJob::OpenPathExternal {
-                path: dir.display().to_string(),
-                success_message: Some(format!("Opened {}", dir.display())),
-            });
+            w.send(WorkerJob::OpenPathExternal { path: dir.display().to_string(), success_message: Some(format!("Opened {}", dir.display())) });
         });
     }
     {
@@ -4431,9 +3886,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         ui.on_export_settings_backup(move || {
             let folder = Some(st.borrow().paths.config_dir.clone());
-            w.send(WorkerJob::PickExportSettings {
-                current_folder: folder,
-            });
+            w.send(WorkerJob::PickExportSettings { current_folder: folder });
         });
     }
     {
@@ -4441,9 +3894,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         ui.on_import_settings_backup(move || {
             let folder = Some(st.borrow().paths.config_dir.clone());
-            w.send(WorkerJob::PickImportSettings {
-                current_folder: folder,
-            });
+            w.send(WorkerJob::PickImportSettings { current_folder: folder });
         });
     }
     {
@@ -4490,10 +3941,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(u) = ui_w.upgrade() {
                     u.set_password_modal_open(false);
                 }
-                w.send(WorkerJob::OpenFile {
-                    path,
-                    password: Some(pw.to_string()),
-                });
+                w.send(WorkerJob::OpenFile { path, password: Some(pw.to_string()) });
             }
         });
     }
@@ -4698,12 +4146,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let mut s = st.borrow_mut();
-            let lid = if let Some(existing) = s
-                .library
-                .task_lists
-                .iter()
-                .find(|l| l.name.eq_ignore_ascii_case(trimmed))
-            {
+            let lid = if let Some(existing) = s.library.task_lists.iter().find(|l| l.name.eq_ignore_ascii_case(trimmed)) {
                 existing.id.clone()
             } else {
                 let color_idx = s.library.task_lists.len() as i32;
@@ -4735,12 +4178,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let mut s = st.borrow_mut();
-            let canonical = if let Some(existing) = s
-                .library
-                .tags
-                .iter()
-                .find(|t| t.eq_ignore_ascii_case(trimmed))
-            {
+            let canonical = if let Some(existing) = s.library.tags.iter().find(|t| t.eq_ignore_ascii_case(trimmed)) {
                 existing.clone()
             } else {
                 s.library.tags.push(trimmed.to_string());
@@ -4774,11 +4212,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let list_id = if s.notes_view_mode == 6 && !s.notes_active_list_id.is_empty() {
                 s.notes_active_list_id.clone()
             } else {
-                s.library
-                    .task_lists
-                    .first()
-                    .map(|l| l.id.clone())
-                    .unwrap_or_default()
+                s.library.task_lists.first().map(|l| l.id.clone()).unwrap_or_default()
             };
             let due_date = match s.notes_view_mode {
                 1 => today_iso(),
@@ -4808,11 +4242,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let list_id = if s.notes_view_mode == 6 && !s.notes_active_list_id.is_empty() {
                 s.notes_active_list_id.clone()
             } else {
-                s.library
-                    .task_lists
-                    .first()
-                    .map(|l| l.id.clone())
-                    .unwrap_or_default()
+                s.library.task_lists.first().map(|l| l.id.clone()).unwrap_or_default()
             };
             let due_date = match s.notes_view_mode {
                 1 => today_iso(),
@@ -4866,12 +4296,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if s.inspector_kind == 1 && s.active_task_id.as_deref() == Some(tid.as_str()) {
                         sync_active_task_collections(&u, &s);
                     }
-                    show_toast(
-                        &u,
-                        &mut s,
-                        if now_done { "Completed task" } else { "Restored task" },
-                        false,
-                    );
+                    show_toast(&u, &mut s, if now_done { "Completed task" } else { "Restored task" }, false);
                 }
             }
         });
@@ -5239,12 +4664,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_new_checklist(move || {
             {
                 let mut s = st.borrow_mut();
-                let list_id = s
-                    .library
-                    .task_lists
-                    .first()
-                    .map(|l| l.id.clone())
-                    .unwrap_or_default();
+                let list_id = s.library.task_lists.first().map(|l| l.id.clone()).unwrap_or_default();
                 let task = TaskItem::new("", list_id, today_iso());
                 let tid = task.id.clone();
                 s.library.tasks.insert(0, task);
@@ -5277,23 +4697,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 } else if let Some(pos) = s.library.notes.iter().position(|n| n.id == id_str && n.kind == NoteKind::List) {
                     // Convert legacy NoteKind::List checklist into a TaskItem with live subtask checkboxes.
                     let note = s.library.notes.remove(pos);
-                    let list_id = s
-                        .library
-                        .task_lists
-                        .first()
-                        .map(|l| l.id.clone())
-                        .unwrap_or_default();
+                    let list_id = s.library.task_lists.first().map(|l| l.id.clone()).unwrap_or_default();
                     let mut task = TaskItem::new(note.title, list_id, today_iso());
                     task.description = note.body;
-                    task.subtasks = note
-                        .items
-                        .into_iter()
-                        .map(|it| SubTask {
-                            id: it.id,
-                            text: it.text,
-                            done: it.done,
-                        })
-                        .collect();
+                    task.subtasks = note.items.into_iter().map(|it| SubTask { id: it.id, text: it.text, done: it.done }).collect();
                     let tid = task.id.clone();
                     s.library.tasks.insert(0, task);
                     s.active_task_id = Some(tid);
@@ -5302,13 +4709,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.inspector_kind = 1;
                     let _ = s.paths.save_library(&s.library);
                 } else {
-                    let is_sticky = s
-                        .library
-                        .notes
-                        .iter()
-                        .find(|n| n.id == id_str)
-                        .map(|n| n.is_sticky)
-                        .unwrap_or(false);
+                    let is_sticky = s.library.notes.iter().find(|n| n.id == id_str).map(|n| n.is_sticky).unwrap_or(false);
                     s.active_note_id = Some(id_str.to_string());
                     s.inspector_kind = 2;
                     s.notes_view_mode = if is_sticky { 3 } else { 4 };
@@ -5499,45 +4900,41 @@ fn main() -> Result<(), slint::PlatformError> {
             let w_t = w.clone();
             let rc_t = rc.clone();
             let ui_t = ui_w.clone();
-            st.borrow_mut().scroll_timer.start(
-                TimerMode::Repeated,
-                Duration::from_millis(16),
-                move || {
-                    let Some(u_b) = ui_t.upgrade() else { return };
-                    let mut st_b = st_t.borrow_mut();
-                    if !st_b.scroll_active {
-                        st_b.scroll_timer.stop();
-                        return;
-                    }
-                    let cx = u_b.get_doc_content_x();
-                    let cy = u_b.get_doc_content_y();
-                    let rem_x = st_b.scroll_target_x - cx;
-                    let rem_y = st_b.scroll_target_y - cy;
-                    if rem_x.abs() < 0.6 && rem_y.abs() < 0.6 {
-                        let tx = st_b.scroll_target_x;
-                        let ty = st_b.scroll_target_y;
-                        u_b.set_doc_content_x(tx);
-                        u_b.set_doc_content_y(ty);
-                        st_b.scroll_last_x = tx;
-                        st_b.scroll_last_y = ty;
-                        st_b.scroll_active = false;
-                        st_b.scroll_timer.stop();
-                        sync_current_page_from_scroll(&u_b, &mut st_b, tx, ty);
-                        sync_visible_slices(&u_b, &mut st_b, false);
-                        dispatch_visible_renders(&u_b, &mut st_b, &w_t, &rc_t);
-                    } else {
-                        let alpha = 0.32_f32;
-                        let nx = (cx + rem_x * alpha).clamp(st_b.scroll_min_x, 0.0);
-                        let ny = (cy + rem_y * alpha).clamp(st_b.scroll_min_y, 0.0);
-                        u_b.set_doc_content_x(nx);
-                        u_b.set_doc_content_y(ny);
-                        st_b.scroll_last_x = nx;
-                        st_b.scroll_last_y = ny;
-                        sync_current_page_from_scroll(&u_b, &mut st_b, nx, ny);
-                        sync_visible_slices(&u_b, &mut st_b, false);
-                    }
-                },
-            );
+            st.borrow_mut().scroll_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                let Some(u_b) = ui_t.upgrade() else { return };
+                let mut st_b = st_t.borrow_mut();
+                if !st_b.scroll_active {
+                    st_b.scroll_timer.stop();
+                    return;
+                }
+                let cx = u_b.get_doc_content_x();
+                let cy = u_b.get_doc_content_y();
+                let rem_x = st_b.scroll_target_x - cx;
+                let rem_y = st_b.scroll_target_y - cy;
+                if rem_x.abs() < 0.6 && rem_y.abs() < 0.6 {
+                    let tx = st_b.scroll_target_x;
+                    let ty = st_b.scroll_target_y;
+                    u_b.set_doc_content_x(tx);
+                    u_b.set_doc_content_y(ty);
+                    st_b.scroll_last_x = tx;
+                    st_b.scroll_last_y = ty;
+                    st_b.scroll_active = false;
+                    st_b.scroll_timer.stop();
+                    sync_current_page_from_scroll(&u_b, &mut st_b, tx, ty);
+                    sync_visible_slices(&u_b, &mut st_b, false);
+                    dispatch_visible_renders(&u_b, &mut st_b, &w_t, &rc_t);
+                } else {
+                    let alpha = 0.32_f32;
+                    let nx = (cx + rem_x * alpha).clamp(st_b.scroll_min_x, 0.0);
+                    let ny = (cy + rem_y * alpha).clamp(st_b.scroll_min_y, 0.0);
+                    u_b.set_doc_content_x(nx);
+                    u_b.set_doc_content_y(ny);
+                    st_b.scroll_last_x = nx;
+                    st_b.scroll_last_y = ny;
+                    sync_current_page_from_scroll(&u_b, &mut st_b, nx, ny);
+                    sync_visible_slices(&u_b, &mut st_b, false);
+                }
+            });
         })
     };
 
@@ -5990,13 +5387,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 reveal_pill(&u, &mut s);
                 let doc_info = s.active_doc.as_ref().map(|d| (d.id, d.kind));
                 if let Some((doc_id, doc_kind)) = doc_info {
-                    if !s.page_cache.has_exact(doc_id, page, 50)
-                        && s.page_cache.best_image(doc_id, page, 50).is_none()
-                    {
+                    if !s.page_cache.has_exact(doc_id, page, 50) && s.page_cache.best_image(doc_id, page, 50).is_none() {
                         let rot = doc_page_rotation(&s, page);
-                        s.doc_pages
-                            .get(page as usize)
-                            .map(|p| (doc_id, doc_kind, page, p.width, p.height, rot))
+                        s.doc_pages.get(page as usize).map(|p| (doc_id, doc_kind, page, p.width, p.height, rot))
                     } else {
                         None
                     }
@@ -6008,16 +5401,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let scale = raster_scale_for_page(50, pw, ph).min(0.45);
                 let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
                 let epoch = w.bump_render_epoch();
-                w.send(WorkerJob::RenderPage {
-                    doc_id,
-                    page,
-                    scale,
-                    zoom_bucket: 50,
-                    request_id: req_id,
-                    epoch,
-                    kind,
-                    rotation_deg,
-                });
+                w.send(WorkerJob::RenderPage { doc_id, page, scale, zoom_bucket: 50, request_id: req_id, epoch, kind, rotation_deg });
             }
             schedule_visible_renders(&ui_w, &st, &w, &rc, 60);
         });
@@ -6033,19 +5417,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.thumb_dragging = false;
                 let weak_p = u.as_weak();
-                s.thumb_preview_timer
-                    .start(TimerMode::SingleShot, Duration::from_millis(400), move || {
-                        if let Some(w_ui) = weak_p.upgrade() {
-                            UI_CTX.with(|slot| {
-                                if let Some(ctx) = slot.borrow().as_ref() {
-                                    if ctx.state.borrow().thumb_dragging {
-                                        return;
-                                    }
+                s.thumb_preview_timer.start(TimerMode::SingleShot, Duration::from_millis(400), move || {
+                    if let Some(w_ui) = weak_p.upgrade() {
+                        UI_CTX.with(|slot| {
+                            if let Some(ctx) = slot.borrow().as_ref() {
+                                if ctx.state.borrow().thumb_dragging {
+                                    return;
                                 }
-                                w_ui.set_thumb_preview_visible(false);
-                            });
-                        }
-                    });
+                            }
+                            w_ui.set_thumb_preview_visible(false);
+                        });
+                    }
+                });
                 reveal_thumb(&u, &mut s);
             }
             schedule_visible_renders(&ui_w, &st, &w, &rc, 30);
@@ -6073,13 +5456,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_key_nav(move |key, shift| {
             let (mode, vh, cur, max, can_pan_x) = {
                 let s = st.borrow();
-                (
-                    s.view_mode,
-                    s.last_viewport_h.max(200.0),
-                    s.current_page,
-                    s.doc_pages.len() as u32,
-                    s.scroll_min_x < -1.0,
-                )
+                (s.view_mode, s.last_viewport_h.max(200.0), s.current_page, s.doc_pages.len() as u32, s.scroll_min_x < -1.0)
             };
             match key.as_str() {
                 "up" => kick(0.0, 110.0),
@@ -6161,11 +5538,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let s = st.borrow();
             if let Some(doc) = s.active_doc.as_ref() {
                 let bucket = zoom_bucket(s.zoom_pct);
-                let (pw, ph) = s
-                    .doc_pages
-                    .get(s.current_page as usize)
-                    .map(|p| (p.width, p.height))
-                    .unwrap_or((612.0, 792.0));
+                let (pw, ph) = s.doc_pages.get(s.current_page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
                 let scale = raster_scale_for_page(bucket, pw, ph);
                 let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
                 let rotation_deg = doc_page_rotation(&s, s.current_page);
@@ -6337,21 +5710,11 @@ fn main() -> Result<(), slint::PlatformError> {
                             sync_page_manager(&u, &mut s);
                         }
                         dispatch_visible_renders(&u, &mut s, &w, &rc);
-                        show_toast(
-                            &u,
-                            &mut s,
-                            "Toggled page orientation (Portrait / Landscape)",
-                            false,
-                        );
+                        show_toast(&u, &mut s, "Toggled page orientation (Portrait / Landscape)", false);
                     } else {
                         st.borrow_mut().page_cache.clear_doc(doc_id);
                         rf();
-                        show_toast(
-                            &u,
-                            &mut st.borrow_mut(),
-                            "Toggled page orientation (Portrait / Landscape)",
-                            false,
-                        );
+                        show_toast(&u, &mut st.borrow_mut(), "Toggled page orientation (Portrait / Landscape)", false);
                     }
                 }
                 Err(e) => {
@@ -6392,11 +5755,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
-            let res = if kind == DocumentKind::Word {
-                eng.word_duplicate_page(doc_id, p.saturating_sub(1))
-            } else {
-                eng.duplicate_page(doc_id, p)
-            };
+            let res = if kind == DocumentKind::Word { eng.word_duplicate_page(doc_id, p.saturating_sub(1)) } else { eng.duplicate_page(doc_id, p) };
             match res {
                 Ok(_) => {
                     rf();
@@ -6423,11 +5782,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let (doc_id, kind, page_0, pw, ph) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                let (w, h) = s
-                    .doc_pages
-                    .get(s.current_page as usize)
-                    .map(|p| (p.width, p.height))
-                    .unwrap_or((612.0, 792.0));
+                let (w, h) = s.doc_pages.get(s.current_page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
                 (d.id, d.kind, s.current_page, w, h)
             };
             if kind == DocumentKind::Slides {
@@ -6475,12 +5830,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let should_open = {
                 let mut s = st.borrow_mut();
                 if s.active_doc.as_ref().is_some_and(|d| d.kind == DocumentKind::Slides) {
-                    show_toast(
-                        &u,
-                        &mut s,
-                        "Slide organizing isn't supported for .pptx yet — Export PDF to organize",
-                        true,
-                    );
+                    show_toast(&u, &mut s, "Slide organizing isn't supported for .pptx yet — Export PDF to organize", true);
                     false
                 } else if s.doc_pages.len() <= 1 {
                     show_toast(&u, &mut s, "Cannot delete the only page", true);
@@ -6577,11 +5927,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
-            let res = if kind == DocumentKind::Word {
-                eng.word_delete_pages(doc_id, &pages_0based)
-            } else {
-                eng.delete_pages(doc_id, &pages_1based)
-            };
+            let res = if kind == DocumentKind::Word { eng.word_delete_pages(doc_id, &pages_0based) } else { eng.delete_pages(doc_id, &pages_1based) };
             match res {
                 Ok(_) => {
                     if kind == DocumentKind::Word {
@@ -6589,12 +5935,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     u.set_page_manager_open(false);
                     rf();
-                    show_toast(
-                        &u,
-                        &mut st.borrow_mut(),
-                        format!("Deleted {count} page(s)"),
-                        false,
-                    );
+                    show_toast(&u, &mut st.borrow_mut(), format!("Deleted {count} page(s)"), false);
                 }
                 Err(e) => {
                     show_toast(&u, &mut st.borrow_mut(), e.to_string(), true);
@@ -6616,7 +5957,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some((doc_id, kind)) = s.active_doc.as_ref().map(|d| (d.id, d.kind)) else { return };
                 let mut p0: Vec<u32> = s.page_manager_selected.iter().copied().collect();
                 p0.sort_unstable();
-                if p0.is_empty() { return; }
+                if p0.is_empty() {
+                    return;
+                }
                 let p1: Vec<u32> = p0.iter().map(|&p| p + 1).collect();
                 (doc_id, kind, p0, p1)
             };
@@ -6649,25 +5992,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let epoch = w.current_render_epoch();
                 for &p in &pages_0based {
                     let target_bucket = zoom_bucket(s.zoom_pct);
-                    if s.page_cache.has_exact(doc_id, p, target_bucket)
-                        || s.page_cache.has_exact(doc_id, p, 50)
-                    {
+                    if s.page_cache.has_exact(doc_id, p, target_bucket) || s.page_cache.has_exact(doc_id, p, 50) {
                         continue;
                     }
                     if let Some(info) = s.doc_pages.get(p as usize) {
                         let scale = raster_scale_for_page(50, info.width, info.height).min(0.5);
                         let req_id = rc.fetch_add(1, Ordering::Relaxed) + 1;
                         let rot = doc_page_rotation(&s, p);
-                        w.send(WorkerJob::RenderPage {
-                            doc_id,
-                            page: p,
-                            scale,
-                            zoom_bucket: 50,
-                            request_id: req_id,
-                            epoch,
-                            kind,
-                            rotation_deg: rot,
-                        });
+                        w.send(WorkerJob::RenderPage { doc_id, page: p, scale, zoom_bucket: 50, request_id: req_id, epoch, kind, rotation_deg: rot });
                     }
                 }
                 show_toast(&u, &mut s, format!("Rotated {} page(s)", pages_0based.len()), false);
@@ -6703,15 +6035,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 let (Some(&first_p), Some(&last_p)) = (pages.first(), pages.last()) else {
                     return;
                 };
-                if total <= 1 { return; }
+                if total <= 1 {
+                    return;
+                }
                 let first = first_p as usize;
                 let last = last_p as usize;
                 let k = pages.len();
                 let insert_pos = if delta < 0 {
-                    if first <= 1 { return; }
+                    if first <= 1 {
+                        return;
+                    }
                     first - 2
                 } else {
-                    if last >= total { return; }
+                    if last >= total {
+                        return;
+                    }
                     first.min(total - k)
                 };
                 let target = (insert_pos + 1) as u32;
@@ -6823,10 +6161,7 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if kind == DocumentKind::Slides {
                 let mut s = st.borrow_mut();
-                let res = s
-                    .deck_session
-                    .as_mut()
-                    .map(|ds| ds.drag_move_slide((from_1 - 1) as usize, (to_1 - 1) as usize));
+                let res = s.deck_session.as_mut().map(|ds| ds.drag_move_slide((from_1 - 1) as usize, (to_1 - 1) as usize));
                 match res {
                     Some(Ok(())) => {
                         s.page_manager_selected.clear();
@@ -6838,21 +6173,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return;
             }
-            let res = if kind == DocumentKind::Word {
-                eng.word_move_page(doc_id, from_1 - 1, to_1 - 1)
-            } else {
-                eng.move_pages(doc_id, &[from_1], to_1)
-            };
+            let res =
+                if kind == DocumentKind::Word { eng.word_move_page(doc_id, from_1 - 1, to_1 - 1) } else { eng.move_pages(doc_id, &[from_1], to_1) };
             match res {
                 Ok(_) => {
                     if let Ok(info) = eng.document(doc_id) {
                         let mut s = st.borrow_mut();
                         if kind == DocumentKind::Word {
-                            remap_word_rotations_move(
-                                &mut s.word_page_rotations,
-                                (from_1 - 1) as usize,
-                                (to_1 - 1) as usize,
-                            );
+                            remap_word_rotations_move(&mut s.word_page_rotations, (from_1 - 1) as usize, (to_1 - 1) as usize);
                             s.doc_pages = apply_word_rotations(&info.pages, &s.word_page_rotations);
                         } else {
                             s.doc_pages = info.pages.clone();
@@ -6861,12 +6189,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         s.page_cache.clear_doc(doc_id);
                         s.page_manager_selected.clear();
                         sync_page_manager(&u, &mut s);
-                        show_toast(
-                            &u,
-                            &mut s,
-                            format!("Moved page {} to position {}", from_1, to_1),
-                            false,
-                        );
+                        show_toast(&u, &mut s, format!("Moved page {} to position {}", from_1, to_1), false);
                     }
                     rf();
                 }
@@ -6882,7 +6205,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(d) = s.active_doc.as_ref() else { return };
             let mut pages: Vec<u32> = s.page_manager_selected.iter().map(|&p| p + 1).collect();
             pages.sort_unstable();
-            if pages.is_empty() { return; }
+            if pages.is_empty() {
+                return;
+            }
             let stem = doc_stem(&d.name);
             let is_word = d.kind == DocumentKind::Word;
             let ext = if is_word { "docx" } else { "pdf" };
@@ -6907,44 +6232,24 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 if d.kind == DocumentKind::Slides {
                     drop(s);
-                    show_toast(
-                        &u,
-                        &mut st.borrow_mut(),
-                        "Merging isn't supported for .pptx yet — Export PDF to merge",
-                        true,
-                    );
+                    show_toast(&u, &mut st.borrow_mut(), "Merging isn't supported for .pptx yet — Export PDF to merge", true);
                     return;
                 }
                 if d.kind == DocumentKind::Word {
                     let folder = doc_preferred_folder(&s);
                     let doc_id = d.id;
                     drop(s);
-                    w.send(WorkerJob::PickMergeWord {
-                        doc_id,
-                        current_folder: folder,
-                    });
+                    w.send(WorkerJob::PickMergeWord { doc_id, current_folder: folder });
                     return;
                 }
-                let base_path = s
-                    .active_doc_path
-                    .clone()
-                    .or_else(|| d.path.clone())
-                    .unwrap_or_default();
-                if base_path.is_empty() {
-                    None
-                } else {
-                    Some((base_path, doc_stem(&d.name), doc_preferred_folder(&s)))
-                }
+                let base_path = s.active_doc_path.clone().or_else(|| d.path.clone()).unwrap_or_default();
+                if base_path.is_empty() { None } else { Some((base_path, doc_stem(&d.name), doc_preferred_folder(&s))) }
             };
             let Some((base_path, base_stem, folder)) = merge_args else {
                 show_toast(&u, &mut st.borrow_mut(), "Save this PDF first before merging", true);
                 return;
             };
-            w.send(WorkerJob::PickMergeDocuments {
-                base_path,
-                base_stem,
-                current_folder: folder,
-            });
+            w.send(WorkerJob::PickMergeDocuments { base_path, base_stem, current_folder: folder });
         });
     }
     {
@@ -6961,10 +6266,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         ui.on_viewer_run_split(move |every| {
             let Some(doc_id) = st.borrow().active_doc.as_ref().map(|d| d.id) else { return };
-            w.send(WorkerJob::PickSplitFolder {
-                doc_id,
-                every: every.max(1) as u32,
-            });
+            w.send(WorkerJob::PickSplitFolder { doc_id, every: every.max(1) as u32 });
         });
     }
     // ---- On-Canvas Text Selection & Markup ----
@@ -7047,12 +6349,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let ok = copy_to_clipboard(&s.sel_text);
-            show_toast(
-                &u,
-                &mut s,
-                if ok { "Copied selected text" } else { "Clipboard unavailable" },
-                !ok,
-            );
+            show_toast(&u, &mut s, if ok { "Copied selected text" } else { "Clipboard unavailable" }, !ok);
         });
     }
     {
@@ -7063,10 +6360,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let path = {
                 let s = st.borrow();
-                s.active_doc_path
-                    .clone()
-                    .or_else(|| s.active_doc.as_ref().and_then(|d| d.path.clone()))
-                    .unwrap_or_default()
+                s.active_doc_path.clone().or_else(|| s.active_doc.as_ref().and_then(|d| d.path.clone())).unwrap_or_default()
             };
             if path.is_empty() {
                 show_toast(&u, &mut st.borrow_mut(), "Save this document first to share", true);
@@ -7101,15 +6395,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 }
-                (
-                    d.id,
-                    d.kind,
-                    page,
-                    page + 1,
-                    s.sel_rects.clone(),
-                    s.sel_word_anchor,
-                    s.sel_word_focus,
-                )
+                (d.id, d.kind, page, page + 1, s.sel_rects.clone(), s.sel_word_anchor, s.sel_word_focus)
             };
             let hl_idx = u.get_highlight_color_idx();
             if target.1 == DocumentKind::Slides {
@@ -7117,15 +6403,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let color_rgb = (kind.as_str() == "highlight").then(|| highlight_color_rgb(hl_idx));
                 let res = {
                     let mut s = st.borrow_mut();
-                    s.deck_session.as_mut().map(|ds| {
-                        ds.markup_slide_selection(
-                            target.2 as usize,
-                            &target.4,
-                            &sel_text,
-                            kind.as_str(),
-                            color_rgb,
-                        )
-                    })
+                    s.deck_session.as_mut().map(|ds| ds.markup_slide_selection(target.2 as usize, &target.4, &sel_text, kind.as_str(), color_rgb))
                 };
                 match res {
                     Some(Ok(_)) => {
@@ -7140,8 +6418,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 }
                                 _ => *r,
                             };
-                            s.pending_markups
-                                .push((target.0, target.2, overlay_rect, overlay_tint));
+                            s.pending_markups.push((target.0, target.2, overlay_rect, overlay_tint));
                         }
                         clear_selection(&u, &mut s);
                         sync_deck_state(&u, &mut s, &w, &rc, Some(target.2));
@@ -7162,13 +6439,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     show_toast(&u, &mut st.borrow_mut(), "Select text on the page first", true);
                     return;
                 };
-                eng.word_markup_selection(
-                    target.0,
-                    anchor,
-                    focus,
-                    kind.as_str(),
-                    word_highlight_color(hl_idx),
-                )
+                eng.word_markup_selection(target.0, anchor, focus, kind.as_str(), word_highlight_color(hl_idx))
             } else {
                 let color = match kind.as_str() {
                     "underline" => "#2563EB",
@@ -7191,8 +6462,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 }
                                 _ => *r,
                             };
-                            s.pending_markups
-                                .push((target.0, target.2, overlay_rect, overlay_tint));
+                            s.pending_markups.push((target.0, target.2, overlay_rect, overlay_tint));
                         }
                         s.page_cache.invalidate_keep_stale(target.0, Some(target.2));
                         clear_selection(&u, &mut s);
@@ -7237,11 +6507,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let vy = u.get_doc_content_y();
             if let Some((page, px, py)) = screen_to_page_pt(&s, vx, vy, sx, sy) {
                 if page == ink_page {
-                    let far_enough = s
-                        .ink_stroke
-                        .last()
-                        .map(|last| (px - last[0]).hypot(py - last[1]) >= 1.5)
-                        .unwrap_or(true);
+                    let far_enough = s.ink_stroke.last().map(|last| (px - last[0]).hypot(py - last[1]) >= 1.5).unwrap_or(true);
                     if far_enough {
                         s.ink_stroke.push([px, py]);
                         sync_visible_slices(&u, &mut s, true);
@@ -7342,12 +6608,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     u.set_pdf_text_edit_index(-1);
                     let mut s = st.borrow_mut();
                     sync_added_text_items(&u, &mut s, &eng);
-                    show_toast(
-                        &u,
-                        &mut s,
-                        if edit_idx > 0 { "Text updated" } else { "Text added" },
-                        false,
-                    );
+                    show_toast(&u, &mut s, if edit_idx > 0 { "Text updated" } else { "Text added" }, false);
                     drop(s);
                     rf();
                 }
@@ -7482,22 +6743,13 @@ fn main() -> Result<(), slint::PlatformError> {
             let (doc_id, page_1based, strokes) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                let (pw, ph) = s
-                    .doc_pages
-                    .get(s.current_page as usize)
-                    .map(|p| (p.width, p.height))
-                    .unwrap_or((612.0, 792.0));
+                let (pw, ph) = s.doc_pages.get(s.current_page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
                 let [x0, y0, x1, y1] = sig_placement_rect(pw, ph, placement);
                 let mapped: Vec<Vec<[f32; 2]>> = s
                     .sig_strokes
                     .iter()
                     .filter(|st_pts| st_pts.len() >= 2)
-                    .map(|st_pts| {
-                        st_pts
-                            .iter()
-                            .map(|&[nx, ny]| [x0 + nx * (x1 - x0), y0 + ny * (y1 - y0)])
-                            .collect()
-                    })
+                    .map(|st_pts| st_pts.iter().map(|&[nx, ny]| [x0 + nx * (x1 - x0), y0 + ny * (y1 - y0)]).collect())
                     .collect();
                 if mapped.is_empty() {
                     return;
@@ -7531,11 +6783,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let (doc_id, page_1based, rect) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                let (pw, ph) = s
-                    .doc_pages
-                    .get(s.current_page as usize)
-                    .map(|p| (p.width, p.height))
-                    .unwrap_or((612.0, 792.0));
+                let (pw, ph) = s.doc_pages.get(s.current_page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
                 (d.id, s.current_page + 1, sig_placement_rect(pw, ph, placement))
             };
             match eng.add_text_signature(doc_id, page_1based, trimmed, rect, 22.0) {
@@ -7558,18 +6806,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let (doc_id, page_1based, rect) = {
                 let s = st.borrow();
                 let Some(d) = s.active_doc.as_ref() else { return };
-                let (pw, ph) = s
-                    .doc_pages
-                    .get(s.current_page as usize)
-                    .map(|p| (p.width, p.height))
-                    .unwrap_or((612.0, 792.0));
+                let (pw, ph) = s.doc_pages.get(s.current_page as usize).map(|p| (p.width, p.height)).unwrap_or((612.0, 792.0));
                 (d.id, s.current_page + 1, sig_placement_rect(pw, ph, placement))
             };
-            w.send(WorkerJob::PickSignatureImage {
-                doc_id,
-                page_1based,
-                rect,
-            });
+            w.send(WorkerJob::PickSignatureImage { doc_id, page_1based, rect });
         });
     }
     // ---- Interactive PDF Form Filling ----
@@ -7741,11 +6981,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .map(|e| e.to_string())
                     .or_else(|| (d.kind == DocumentKind::Slides).then(|| "pptx".to_string()));
                 w.send(WorkerJob::PickSaveDocument {
-                    title: if d.kind == DocumentKind::Slides {
-                        "Save Presentation".into()
-                    } else {
-                        "Save Document".into()
-                    },
+                    title: if d.kind == DocumentKind::Slides { "Save Presentation".into() } else { "Save Document".into() },
                     suggested_name: d.name.clone(),
                     preferred_folder: doc_preferred_folder(&s),
                     extension: ext,
@@ -7754,12 +6990,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     export_format: (d.kind == DocumentKind::Slides).then(|| "pptx".to_string()),
                 });
             } else {
-                w.send(WorkerJob::RunSave {
-                    doc_id: d.id,
-                    kind: d.kind,
-                    path,
-                    save_as: false,
-                });
+                w.send(WorkerJob::RunSave { doc_id: d.id, kind: d.kind, path, save_as: false });
             }
         });
     }
@@ -7769,10 +7000,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_viewer_save_as(move || {
             let s = st.borrow();
             let Some(d) = s.active_doc.as_ref() else { return };
-            let ext = std::path::Path::new(&d.name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_string());
+            let ext = std::path::Path::new(&d.name).extension().and_then(|e| e.to_str()).map(|e| e.to_string());
             w.send(WorkerJob::PickSaveDocument {
                 title: "Save Copy As".into(),
                 suggested_name: d.name.clone(),
@@ -7845,12 +7073,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = st.borrow_mut();
             let ok = copy_to_clipboard(&s.last_page_text);
             if let Some(u) = ui_w.upgrade() {
-                show_toast(
-                    &u,
-                    &mut s,
-                    if ok { "Copied page text" } else { "Clipboard unavailable" },
-                    !ok,
-                );
+                show_toast(&u, &mut s, if ok { "Copied page text" } else { "Clipboard unavailable" }, !ok);
             }
         });
     }
@@ -7861,12 +7084,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = st.borrow_mut();
             let ok = copy_to_clipboard(text.as_str());
             if let Some(u) = ui_w.upgrade() {
-                show_toast(
-                    &u,
-                    &mut s,
-                    if ok { "Copied to clipboard" } else { "Clipboard unavailable" },
-                    !ok,
-                );
+                show_toast(&u, &mut s, if ok { "Copied to clipboard" } else { "Clipboard unavailable" }, !ok);
             }
         });
     }
@@ -7968,11 +7186,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if len == 0 {
                         return;
                     }
-                    let next = if s.sheet_view.find_active_idx <= 0 {
-                        len - 1
-                    } else {
-                        s.sheet_view.find_active_idx - 1
-                    };
+                    let next = if s.sheet_view.find_active_idx <= 0 { len - 1 } else { s.sheet_view.find_active_idx - 1 };
                     s.sheet_view.find_active_idx = next;
                     let h = s.sheet_view.find_hits[next as usize];
                     s.sheet_view.sel_row = h.row0;
@@ -7991,11 +7205,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if len == 0 {
                     return;
                 }
-                let next = if s.active_hit_idx <= 0 {
-                    len - 1
-                } else {
-                    s.active_hit_idx - 1
-                };
+                let next = if s.active_hit_idx <= 0 { len - 1 } else { s.active_hit_idx - 1 };
                 s.active_hit_idx = next;
                 if let Some(ti) = s.active_doc_idx {
                     if let Some(tab) = s.open_docs.get_mut(ti) {
@@ -8062,11 +7272,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if len == 0 {
                     return;
                 }
-                let next = if s.active_hit_idx < 0 || s.active_hit_idx + 1 >= len {
-                    0
-                } else {
-                    s.active_hit_idx + 1
-                };
+                let next = if s.active_hit_idx < 0 || s.active_hit_idx + 1 >= len { 0 } else { s.active_hit_idx + 1 };
                 s.active_hit_idx = next;
                 if let Some(ti) = s.active_doc_idx {
                     if let Some(tab) = s.open_docs.get_mut(ti) {
@@ -8110,9 +7316,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let slide_idx = (target.2 - 1) as usize;
                 let res = {
                     let mut s = st.borrow_mut();
-                    s.deck_session.as_mut().map(|ds| {
-                        ds.markup_slide_selection(slide_idx, &[target.3], "", "highlight", color_rgb)
-                    })
+                    s.deck_session.as_mut().map(|ds| ds.markup_slide_selection(slide_idx, &[target.3], "", "highlight", color_rgb))
                 };
                 match res {
                     Some(Ok(_)) => {
@@ -8130,13 +7334,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let res = if target.1 == DocumentKind::Word {
                 let r = target.3;
                 let cy = (r[1] + r[3]) * 0.5;
-                eng.word_markup_selection(
-                    target.0,
-                    (target.2 - 1, r[0], cy),
-                    (target.2 - 1, r[2], cy),
-                    "highlight",
-                    word_highlight_color(hl_idx),
-                )
+                eng.word_markup_selection(target.0, (target.2 - 1, r[0], cy), (target.2 - 1, r[2], cy), "highlight", word_highlight_color(hl_idx))
             } else {
                 let color = highlight_color_hex(hl_idx);
                 eng.add_highlight_on_search(target.0, target.2, target.3, color)
@@ -8146,8 +7344,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let tint = markup_overlay_color(hl_idx, "highlight");
                     {
                         let mut s = st.borrow_mut();
-                        s.pending_markups
-                            .push((target.0, target.2 - 1, target.3, tint));
+                        s.pending_markups.push((target.0, target.2 - 1, target.3, tint));
                         s.page_cache.invalidate_keep_stale(target.0, Some(target.2 - 1));
                         sync_visible_slices(&u, &mut s, true);
                     }
@@ -8199,10 +7396,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(d) = s.active_doc.as_ref() else { return };
                 d.id
             };
-            let color = ui_w
-                .upgrade()
-                .map(|u| highlight_color_hex(u.get_highlight_color_idx()))
-                .unwrap_or(HIGHLIGHT_HEX[0]);
+            let color = ui_w.upgrade().map(|u| highlight_color_hex(u.get_highlight_color_idx())).unwrap_or(HIGHLIGHT_HEX[0]);
             match eng.add_highlight_on_search(doc_id, page as u32 + 1, [x0, y0, x1, y1], color) {
                 Ok(_) => {
                     rf();
@@ -8293,14 +7487,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let vh = s.sheet_view.viewport_h.max(80.0);
             let vis_r = ((vh / SHEET_ROW_H).ceil() as u32 + 4).min(80);
             let vis_c = ((vw / SHEET_DEFAULT_COL_W).ceil() as u32 + 4).min(48);
-            w.send(WorkerJob::LoadSheet {
-                doc_id,
-                sheet: s.active_sheet,
-                row0: 0,
-                rows: vis_r,
-                col0: 0,
-                cols: vis_c,
-            });
+            w.send(WorkerJob::LoadSheet { doc_id, sheet: s.active_sheet, row0: 0, rows: vis_r, col0: 0, cols: vis_c });
         });
     }
     {
@@ -8675,10 +7862,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.sheet_view.formula_dirty = false;
             u.set_sheet_editing(false);
             let text = val.to_string();
-            let changed = eng
-                .sheet_input(doc_id, s.active_sheet, r, c)
-                .map(|cur| text != cur)
-                .unwrap_or(text != original);
+            let changed = eng.sheet_input(doc_id, s.active_sheet, r, c).map(|cur| text != cur).unwrap_or(text != original);
             if was_editing && changed {
                 if let Err(e) = eng.sheet_set_cell(doc_id, s.active_sheet, r, c, &text) {
                     show_toast(&u, &mut s, e.to_string(), true);
@@ -8829,18 +8013,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let span = s.sheet_view.selection_span();
             let col_l = col_label(s.sheet_view.sel_col);
             let (cmd, params, msg, reload_axes) = match action.as_str() {
-                "insert_row" => (
-                    "home.insertRows",
-                    serde_json::json!({ "rows": format!("{}:{}", span.row0 + 1, span.row1 + 1) }),
-                    "Inserted row(s)",
-                    false,
-                ),
-                "delete_row" => (
-                    "home.deleteRows",
-                    serde_json::json!({ "rows": format!("{}:{}", span.row0 + 1, span.row1 + 1) }),
-                    "Deleted row(s)",
-                    false,
-                ),
+                "insert_row" => {
+                    ("home.insertRows", serde_json::json!({ "rows": format!("{}:{}", span.row0 + 1, span.row1 + 1) }), "Inserted row(s)", false)
+                }
+                "delete_row" => {
+                    ("home.deleteRows", serde_json::json!({ "rows": format!("{}:{}", span.row0 + 1, span.row1 + 1) }), "Deleted row(s)", false)
+                }
                 "insert_col" => (
                     "home.insertColumns",
                     serde_json::json!({ "cols": format!("{}:{}", col_label(span.col0), col_label(span.col1)) }),
@@ -8853,18 +8031,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     "Deleted column(s)",
                     true,
                 ),
-                "sort_asc" => (
-                    "data.sortAscending",
-                    serde_json::json!({ "column": col_l }),
-                    "Sorted column A → Z",
-                    false,
-                ),
-                "sort_desc" => (
-                    "data.sortDescending",
-                    serde_json::json!({ "column": col_l }),
-                    "Sorted column Z → A",
-                    false,
-                ),
+                "sort_asc" => ("data.sortAscending", serde_json::json!({ "column": col_l }), "Sorted column A → Z", false),
+                "sort_desc" => ("data.sortDescending", serde_json::json!({ "column": col_l }), "Sorted column Z → A", false),
                 _ => return,
             };
             match eng.sheet_command(doc_id, s.active_sheet, span, cmd, params) {
@@ -8885,10 +8053,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.window().on_winit_window_event(move |_win, event| match event {
             WindowEvent::HoveredFile(path) => {
                 if let Some(u) = ui_w.upgrade() {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     u.set_drag_overlay_text(name.into());
                     u.set_drag_overlay_visible(true);
                 }
@@ -8905,10 +8070,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     u.set_drag_overlay_visible(false);
                     if path.is_file() {
                         let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-                        w.send(WorkerJob::OpenFile {
-                            path: abs.to_string_lossy().into_owned(),
-                            password: None,
-                        });
+                        w.send(WorkerJob::OpenFile { path: abs.to_string_lossy().into_owned(), password: None });
                     } else {
                         show_toast(&u, &mut st.borrow_mut(), "Please drop a file, not a folder", true);
                     }
@@ -8921,8 +8083,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Native Wayland two-finger pinch-to-zoom (`zwp_pointer_gestures_v1`) on a dedicated
     // EventQueue polled non-blockingly on the UI thread (graceful no-op on X11 or unsupported compositors).
-    let wayland_pinch: Rc<RefCell<Option<wayland_gestures::WaylandPinch>>> =
-        Rc::new(RefCell::new(None));
+    let wayland_pinch: Rc<RefCell<Option<wayland_gestures::WaylandPinch>>> = Rc::new(RefCell::new(None));
     let wayland_poll_timer = Timer::default();
     let wayland_attach_timer = Timer::default();
     {
@@ -8947,8 +8108,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(Some((wl_display, wl_surface))) = handles else {
                 return;
             };
-            let attached =
-                unsafe { wayland_gestures::WaylandPinch::from_raw_wayland(wl_display, wl_surface) };
+            let attached = unsafe { wayland_gestures::WaylandPinch::from_raw_wayland(wl_display, wl_surface) };
             *wp_slot.borrow_mut() = attached;
             let _ = (&st, &w, &rc);
         });
@@ -8988,15 +8148,9 @@ fn main() -> Result<(), slint::PlatformError> {
                             if !s.pinch_active {
                                 false
                             } else {
-                                let target = (s.pinch_start_zoom * scale)
-                                    .round()
-                                    .clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
-                                let ax = s
-                                    .last_cursor_canvas_x
-                                    .clamp(0.0, s.last_viewport_w.max(100.0));
-                                let ay = s
-                                    .last_cursor_canvas_y
-                                    .clamp(0.0, s.last_viewport_h.max(100.0));
+                                let target = (s.pinch_start_zoom * scale).round().clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                                let ax = s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0));
+                                let ay = s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0));
                                 reveal_pill(&u, &mut s);
                                 apply_zoom_anchored(&u, &mut s, target, ax, ay)
                             }
@@ -9014,12 +8168,8 @@ fn main() -> Result<(), slint::PlatformError> {
                                 s.pinch_active = false;
                                 if cancelled {
                                     let prev = s.pinch_start_zoom;
-                                    let ax = s
-                                        .last_cursor_canvas_x
-                                        .clamp(0.0, s.last_viewport_w.max(100.0));
-                                    let ay = s
-                                        .last_cursor_canvas_y
-                                        .clamp(0.0, s.last_viewport_h.max(100.0));
+                                    let ax = s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0));
+                                    let ay = s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0));
                                     Some((prev, ax, ay))
                                 } else {
                                     None
@@ -9049,12 +8199,7 @@ fn main() -> Result<(), slint::PlatformError> {
     Ok(())
 }
 
-fn wire_modal_backdrop(
-    ui: &MainWindow,
-    ui_weak: &Weak<MainWindow>,
-    worker: &Arc<WorkerPool>,
-    backdrop_req_id: &Arc<AtomicU64>,
-) {
+fn wire_modal_backdrop(ui: &MainWindow, ui_weak: &Weak<MainWindow>, worker: &Arc<WorkerPool>, backdrop_req_id: &Arc<AtomicU64>) {
     {
         let bri = backdrop_req_id.clone();
         let w = worker.clone();
@@ -9080,11 +8225,7 @@ fn wire_modal_backdrop(
                         .and_then(|px| px.checked_mul(4))
                         .is_some_and(|need| need > 0 && bytes.len() >= need);
                     if valid {
-                        let image = artefact::RenderedImage {
-                            width: buf.width(),
-                            height: buf.height(),
-                            rgba: bytes.to_vec(),
-                        };
+                        let image = artefact::RenderedImage { width: buf.width(), height: buf.height(), rgba: bytes.to_vec() };
                         w.send(WorkerJob::BlurBackdrop { image, request_id: req_id });
                     }
                 }
@@ -9114,12 +8255,7 @@ mod tests {
     use std::path::Path;
 
     fn make_temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "{}_test_{}_{}",
-            models::APP_ID,
-            label,
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("{}_test_{}_{}", models::APP_ID, label, uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
         dir
     }
@@ -9213,24 +8349,14 @@ mod tests {
     <w:p><w:r><w:t>Hello Artefact DOCX</w:t></w:r></w:p>
   </w:body>
 </w:document>"#;
-        write_stored_zip(
-            path,
-            &[
-                ("[Content_Types].xml", content_types),
-                ("_rels/.rels", rels),
-                ("word/document.xml", doc),
-            ],
-        )
-        .expect("write minimal docx");
+        write_stored_zip(path, &[("[Content_Types].xml", content_types), ("_rels/.rels", rels), ("word/document.xml", doc)])
+            .expect("write minimal docx");
     }
 
     fn make_minimal_pptx(path: &Path) {
         let mut pres = deckcraft_model::Presentation::default();
         let new_id = deckcraft_model::SlideId(pres.alloc_id().expect("slide id"));
-        pres.slides.push(Arc::new(deckcraft_model::Slide {
-            id: new_id,
-            ..deckcraft_model::Slide::default()
-        }));
+        pres.slides.push(Arc::new(deckcraft_model::Slide { id: new_id, ..deckcraft_model::Slide::default() }));
         let bytes = deckcraft_pptx::export(&pres).expect("export minimal pptx");
         std::fs::write(path, bytes).expect("write minimal pptx");
     }
@@ -9460,25 +8586,14 @@ mod tests {
                 ui.set_dark_mode(dark);
                 for tab in [0, 2, 3, 4] {
                     ui.set_active_tab(tab);
-                    let rects: Vec<_> =
-                        i_slint_backend_testing::ElementHandle::find_by_element_type_name(
-                            &ui, "Rectangle",
-                        )
-                        .collect();
+                    let rects: Vec<_> = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&ui, "Rectangle").collect();
                     assert!(
                         rects.iter().any(|r| r.size().height > 100.0),
                         "expected non-zero container height on tab {tab} (dark={dark}, clean={clean})"
                     );
                     let visible_texts =
-                        i_slint_backend_testing::ElementHandle::find_by_element_type_name(
-                            &ui, "Text",
-                        )
-                        .filter(|t| t.size().height > 0.0)
-                        .count();
-                    assert!(
-                        visible_texts >= 4,
-                        "expected >=4 visible text rows on tab {tab} (got {visible_texts}, dark={dark}, clean={clean})"
-                    );
+                        i_slint_backend_testing::ElementHandle::find_by_element_type_name(&ui, "Text").filter(|t| t.size().height > 0.0).count();
+                    assert!(visible_texts >= 4, "expected >=4 visible text rows on tab {tab} (got {visible_texts}, dark={dark}, clean={clean})");
                 }
 
                 // Desk must have recent + note cards
@@ -9488,48 +8603,27 @@ mod tests {
 
                 // Notes two-pane layout must have populated lists/views
                 ui.set_active_tab(2);
-                let note_panels = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
-                    &ui, "Rectangle",
-                )
-                .filter(|r| r.size().height > 200.0 && r.size().width > 160.0)
-                .count();
+                let note_panels = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&ui, "Rectangle")
+                    .filter(|r| r.size().height > 200.0 && r.size().width > 160.0)
+                    .count();
                 assert!(note_panels >= 2, "Notes must render two non-collapsed panes (got {note_panels})");
 
                 // Tools must render all 7 mixed-size bento tiles and omit removed Desk/Notes tiles
                 ui.set_active_tab(3);
-                let tool_labels: Vec<String> = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
-                    &ui, "Text",
-                )
-                .filter(|t| t.size().height > 0.0)
-                .filter_map(|t| t.accessible_label().map(|s| s.to_string()))
-                .collect();
+                let tool_labels: Vec<String> = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&ui, "Text")
+                    .filter(|t| t.size().height > 0.0)
+                    .filter_map(|t| t.accessible_label().map(|s| s.to_string()))
+                    .collect();
                 assert!(tool_labels.len() >= 14, "Tools must render all 7 bento tool tiles (got {})", tool_labels.len());
                 for removed in ["Desk Notes", "Pin Workspace", "Checklists"] {
-                    assert!(
-                        !tool_labels.iter().any(|l| l == removed),
-                        "removed tile '{removed}' should not appear on Tools page"
-                    );
+                    assert!(!tool_labels.iter().any(|l| l == removed), "removed tile '{removed}' should not appear on Tools page");
                 }
 
                 // Settings two-panel layout: verify non-zero panel & detail heights + row counts in EVERY section
                 ui.set_active_tab(4);
-                assert!(
-                    ui.get_settings_nav_height() > 100.0,
-                    "Settings nav panel collapsed (dark={dark}, clean={clean})"
-                );
-                assert!(
-                    ui.get_settings_content_height() > 100.0,
-                    "Settings content panel collapsed (dark={dark}, clean={clean})"
-                );
-                let expected_sections = [
-                    (0, false, 7),
-                    (1, false, 3),
-                    (2, false, 2),
-                    (3, false, 3),
-                    (4, false, 10),
-                    (5, false, 6),
-                    (5, true, 1),
-                ];
+                assert!(ui.get_settings_nav_height() > 100.0, "Settings nav panel collapsed (dark={dark}, clean={clean})");
+                assert!(ui.get_settings_content_height() > 100.0, "Settings content panel collapsed (dark={dark}, clean={clean})");
+                let expected_sections = [(0, false, 5), (1, false, 3), (2, false, 2), (3, false, 3), (4, false, 10), (5, false, 6), (5, true, 1)];
                 for (sec, licenses, expected_rows) in expected_sections {
                     ui.set_settings_section(sec);
                     ui.set_settings_show_licenses(licenses);
@@ -9543,11 +8637,8 @@ mod tests {
                         "Settings section {sec} (licenses={licenses}) collapsed to {}px (dark={dark}, clean={clean})",
                         ui.get_settings_detail_height()
                     );
-                    let sec_texts = i_slint_backend_testing::ElementHandle::find_by_element_type_name(
-                        &ui, "Text",
-                    )
-                    .filter(|t| t.size().height > 0.0)
-                    .count();
+                    let sec_texts =
+                        i_slint_backend_testing::ElementHandle::find_by_element_type_name(&ui, "Text").filter(|t| t.size().height > 0.0).count();
                     assert!(
                         sec_texts >= expected_rows as usize,
                         "Settings section {sec} (licenses={licenses}) missing rendered text rows (got {sec_texts}, expected >= {expected_rows})"
@@ -9639,12 +8730,18 @@ mod tests {
                 let mut s = st.borrow_mut();
                 let len = s.tool_files.len();
                 let i = idx.max(0) as usize;
-                if i >= len || len < 2 { return; }
+                if i >= len || len < 2 {
+                    return;
+                }
                 let target = if delta < 0 {
-                    if i == 0 { return; }
+                    if i == 0 {
+                        return;
+                    }
                     i - 1
                 } else {
-                    if i + 1 >= len { return; }
+                    if i + 1 >= len {
+                        return;
+                    }
                     i + 1
                 };
                 s.tool_files.swap(i, target);
@@ -9669,11 +8766,7 @@ mod tests {
                 &worker,
                 &req_counter,
                 &backdrop_req_id,
-                WorkerEvent::ToolFilesPicked {
-                    kind: kind.clone(),
-                    append: false,
-                    paths: vec!["/tmp/a.pdf".into(), "/tmp/b.pdf".into()],
-                },
+                WorkerEvent::ToolFilesPicked { kind: kind.clone(), append: false, paths: vec!["/tmp/a.pdf".into(), "/tmp/b.pdf".into()] },
             );
             assert_eq!(ui.get_tool_files().row_count(), 2);
             ui.invoke_tool_move_file(0, 1);
@@ -9689,11 +8782,7 @@ mod tests {
                 &worker,
                 &req_counter,
                 &backdrop_req_id,
-                WorkerEvent::ToolProgress {
-                    kind: kind.clone(),
-                    message: "Working…".into(),
-                    fraction: 0.5,
-                },
+                WorkerEvent::ToolProgress { kind: kind.clone(), message: "Working…".into(), fraction: 0.5 },
             );
             assert!(ui.get_tool_running());
             handle_worker_event(
@@ -9703,12 +8792,7 @@ mod tests {
                 &worker,
                 &req_counter,
                 &backdrop_req_id,
-                WorkerEvent::ToolFinished {
-                    kind,
-                    message: "Done".into(),
-                    result_path: "/tmp/out.pdf".into(),
-                    is_dir: kind_id == 2,
-                },
+                WorkerEvent::ToolFinished { kind, message: "Done".into(), result_path: "/tmp/out.pdf".into(), is_dir: kind_id == 2 },
             );
             assert!(!ui.get_tool_modal_open());
             assert!(ui.get_toast_visible());
@@ -9724,10 +8808,7 @@ mod tests {
         }
 
         // Verify Protect/Unlock subtitles, show/hide toggle, and inline-only errors (no toasts)
-        assert_eq!(
-            tool_meta(5).1,
-            "Lock a PDF with a password so only people who know it can open it."
-        );
+        assert_eq!(tool_meta(5).1, "Lock a PDF with a password so only people who know it can open it.");
         assert_eq!(tool_meta(6).1, "Save a copy of this PDF without a password.");
         ui.set_toast_visible(false);
         ui.set_toast_has_result(false);
@@ -9745,10 +8826,7 @@ mod tests {
             &worker,
             &req_counter,
             &backdrop_req_id,
-            WorkerEvent::ToolUnlockError {
-                needs_owner_password: false,
-                message: "Incorrect password. Please try again.".into(),
-            },
+            WorkerEvent::ToolUnlockError { needs_owner_password: false, message: "Incorrect password. Please try again.".into() },
         );
         assert!(ui.get_tool_modal_open());
         assert!(!ui.get_tool_needs_owner_pw());
@@ -9769,10 +8847,7 @@ mod tests {
         assert!(ui.get_tool_modal_open());
         assert!(ui.get_tool_needs_owner_pw());
         assert!(!ui.get_toast_visible(), "owner password prompt must stay inline with no toast");
-        assert_eq!(
-            ui.get_tool_inline_error(),
-            "This file has extra restrictions. Enter its owner password too."
-        );
+        assert_eq!(ui.get_tool_inline_error(), "This file has extra restrictions. Enter its owner password too.");
         ui.invoke_tool_close();
         assert!(!ui.get_tool_modal_open());
         assert!(!ui.get_tool_needs_owner_pw());
@@ -9900,11 +8975,7 @@ mod tests {
         ui.invoke_modal_backdrop_clear();
         let cleared_id = backdrop_req_id.load(Ordering::Acquire);
         assert_ne!(open_id, cleared_id, "closing modal must invalidate backdrop_req_id");
-        let sample = artefact::RenderedImage {
-            width: 4,
-            height: 4,
-            rgba: vec![200u8; 4 * 4 * 4],
-        };
+        let sample = artefact::RenderedImage { width: 4, height: 4, rgba: vec![200u8; 4 * 4 * 4] };
         handle_worker_event(
             &ui_weak,
             &state,
@@ -9912,10 +8983,7 @@ mod tests {
             &worker,
             &req_counter,
             &backdrop_req_id,
-            WorkerEvent::ModalBackdropReady {
-                image: sample.clone(),
-                request_id: open_id,
-            },
+            WorkerEvent::ModalBackdropReady { image: sample.clone(), request_id: open_id },
         );
         assert!(!ui.get_modal_backdrop_ready(), "stale blur must be ignored");
 
@@ -9931,10 +8999,7 @@ mod tests {
             &worker,
             &req_counter,
             &backdrop_req_id,
-            WorkerEvent::ModalBackdropReady {
-                image: sample,
-                request_id: live_id,
-            },
+            WorkerEvent::ModalBackdropReady { image: sample, request_id: live_id },
         );
         assert!(ui.get_modal_backdrop_ready(), "fresh blur must apply while open");
         ui.set_shortcuts_modal_open(false);
@@ -9976,9 +9041,7 @@ mod tests {
 
         for (ext, path, expected_kind) in cases {
             let path_str = path.to_string_lossy().into_owned();
-            let info = engine
-                .open(&path_str, None)
-                .unwrap_or_else(|e| panic!("failed to open {ext} ({path_str}): {e}"));
+            let info = engine.open(&path_str, None).unwrap_or_else(|e| panic!("failed to open {ext} ({path_str}): {e}"));
             assert_eq!(info.kind, expected_kind, "unexpected kind for {ext}");
             assert!(!info.pages.is_empty(), "{ext} reported 0 pages");
             let _ = engine.close(info.id, true);
@@ -9991,29 +9054,17 @@ mod tests {
 
     #[test]
     fn worker_blur_handles_valid_and_invalid_dimensions() {
-        let valid = artefact::RenderedImage {
-            width: 32,
-            height: 24,
-            rgba: vec![120u8; 32 * 24 * 4],
-        };
+        let valid = artefact::RenderedImage { width: 32, height: 24, rgba: vec![120u8; 32 * 24 * 4] };
         let out = worker::blur_rgba_downsampled(&valid, 4, 3);
         assert_eq!(out.width, 8);
         assert_eq!(out.height, 6);
         assert_eq!(out.rgba.len(), 8 * 6 * 4);
 
-        let empty = artefact::RenderedImage {
-            width: 0,
-            height: 0,
-            rgba: Vec::new(),
-        };
+        let empty = artefact::RenderedImage { width: 0, height: 0, rgba: Vec::new() };
         let out_empty = worker::blur_rgba_downsampled(&empty, 4, 3);
         assert_eq!(out_empty.width, 1);
 
-        let huge = artefact::RenderedImage {
-            width: u32::MAX,
-            height: u32::MAX,
-            rgba: vec![0u8; 4],
-        };
+        let huge = artefact::RenderedImage { width: u32::MAX, height: u32::MAX, rgba: vec![0u8; 4] };
         let out_huge = worker::blur_rgba_downsampled(&huge, 4, 3);
         assert_eq!(out_huge.width, 1);
     }
@@ -10133,15 +9184,8 @@ mod tests {
         // 1. Merge PDFs
         let merged = tmp.join("merged.pdf");
         let merged_str = merged.to_string_lossy().into_owned();
-        worker::run_tool_job(
-            &engine,
-            &base_opts(
-                worker::ToolKind::MergePdfs,
-                vec![sample_pdf_str.clone(), sample_pdf_str.clone()],
-            ),
-            &merged_str,
-        )
-        .expect("merge pdfs");
+        worker::run_tool_job(&engine, &base_opts(worker::ToolKind::MergePdfs, vec![sample_pdf_str.clone(), sample_pdf_str.clone()]), &merged_str)
+            .expect("merge pdfs");
         let m_info = engine.open(&merged_str, None).expect("open merged pdf");
         assert_eq!(m_info.pages.len(), base_pages * 2);
         let _ = engine.close(m_info.id, true);
@@ -10149,12 +9193,8 @@ mod tests {
         // 2. Split PDF
         let split_dir = tmp.join("split");
         std::fs::create_dir_all(&split_dir).expect("create split dir");
-        worker::run_tool_job(
-            &engine,
-            &base_opts(worker::ToolKind::SplitPdf, vec![merged_str.clone()]),
-            &split_dir.to_string_lossy(),
-        )
-        .expect("split pdf");
+        worker::run_tool_job(&engine, &base_opts(worker::ToolKind::SplitPdf, vec![merged_str.clone()]), &split_dir.to_string_lossy())
+            .expect("split pdf");
         let split_count = std::fs::read_dir(&split_dir)
             .expect("read split dir")
             .filter_map(Result::ok)
@@ -10165,15 +9205,8 @@ mod tests {
         // 3. Images to PDF
         let from_img = tmp.join("from_img.pdf");
         let from_img_str = from_img.to_string_lossy().into_owned();
-        worker::run_tool_job(
-            &engine,
-            &base_opts(
-                worker::ToolKind::ImagesToPdf,
-                vec![sample_png.to_string_lossy().into_owned()],
-            ),
-            &from_img_str,
-        )
-        .expect("images to pdf");
+        worker::run_tool_job(&engine, &base_opts(worker::ToolKind::ImagesToPdf, vec![sample_png.to_string_lossy().into_owned()]), &from_img_str)
+            .expect("images to pdf");
         let i_info = engine.open(&from_img_str, None).expect("open image pdf");
         assert_eq!(i_info.pages.len(), 1);
         let _ = engine.close(i_info.id, true);
@@ -10181,15 +9214,8 @@ mod tests {
         // 4. Export Office to PDF (.docx)
         let from_docx = tmp.join("from_docx.pdf");
         let from_docx_str = from_docx.to_string_lossy().into_owned();
-        worker::run_tool_job(
-            &engine,
-            &base_opts(
-                worker::ToolKind::OfficeToPdf,
-                vec![sample_docx.to_string_lossy().into_owned()],
-            ),
-            &from_docx_str,
-        )
-        .expect("office to pdf");
+        worker::run_tool_job(&engine, &base_opts(worker::ToolKind::OfficeToPdf, vec![sample_docx.to_string_lossy().into_owned()]), &from_docx_str)
+            .expect("office to pdf");
         let d_info = engine.open(&from_docx_str, None).expect("open docx pdf");
         assert!(!d_info.pages.is_empty());
         let _ = engine.close(d_info.id, true);
@@ -10201,17 +9227,9 @@ mod tests {
         prot_opts.open_password = "open-pw".into();
         worker::run_tool_job(&engine, &prot_opts, &protected_str).expect("protect pdf");
         assert!(engine.open(&protected_str, None).is_err(), "protected pdf must require password");
-        assert_eq!(
-            engine.probe_unlock(&protected_str, Some("wrong-pw"), None),
-            Err(engine_bridge::UnlockError::WrongPassword)
-        );
-        assert_eq!(
-            engine.probe_unlock(&protected_str, Some("open-pw"), None),
-            Ok(())
-        );
-        let p_info = engine
-            .open(&protected_str, Some("open-pw"))
-            .expect("open protected pdf with password");
+        assert_eq!(engine.probe_unlock(&protected_str, Some("wrong-pw"), None), Err(engine_bridge::UnlockError::WrongPassword));
+        assert_eq!(engine.probe_unlock(&protected_str, Some("open-pw"), None), Ok(()));
+        let p_info = engine.open(&protected_str, Some("open-pw")).expect("open protected pdf with password");
         let _ = engine.close(p_info.id, true);
 
         // 6. Unlock PDF (single open password)
@@ -10239,37 +9257,22 @@ mod tests {
                 }),
             )
             .expect("protect pdf with owner password");
-        engine
-            .save_pdf(o_info.id, Some(&owner_protected_str))
-            .expect("save owner-protected pdf");
+        engine.save_pdf(o_info.id, Some(&owner_protected_str)).expect("save owner-protected pdf");
         let _ = engine.close(o_info.id, true);
-        assert_eq!(
-            engine.probe_unlock(&owner_protected_str, Some("wrong-pw"), None),
-            Err(engine_bridge::UnlockError::WrongPassword)
-        );
-        assert_eq!(
-            engine.probe_unlock(&owner_protected_str, Some("user-pw"), None),
-            Err(engine_bridge::UnlockError::NeedsOwnerPassword)
-        );
+        assert_eq!(engine.probe_unlock(&owner_protected_str, Some("wrong-pw"), None), Err(engine_bridge::UnlockError::WrongPassword));
+        assert_eq!(engine.probe_unlock(&owner_protected_str, Some("user-pw"), None), Err(engine_bridge::UnlockError::NeedsOwnerPassword));
         assert_eq!(
             engine.probe_unlock(&owner_protected_str, Some("user-pw"), Some("bad-owner")),
             Err(engine_bridge::UnlockError::WrongOwnerPassword)
         );
-        assert_eq!(
-            engine.probe_unlock(&owner_protected_str, Some("user-pw"), Some("owner-pw")),
-            Ok(())
-        );
+        assert_eq!(engine.probe_unlock(&owner_protected_str, Some("user-pw"), Some("owner-pw")), Ok(()));
         let owner_unlocked = tmp.join("owner_unlocked.pdf");
         let owner_unlocked_str = owner_unlocked.to_string_lossy().into_owned();
-        let mut owner_unlock_opts =
-            base_opts(worker::ToolKind::UnlockPdf, vec![owner_protected_str]);
+        let mut owner_unlock_opts = base_opts(worker::ToolKind::UnlockPdf, vec![owner_protected_str]);
         owner_unlock_opts.open_password = "user-pw".into();
         owner_unlock_opts.owner_password = "owner-pw".into();
-        worker::run_tool_job(&engine, &owner_unlock_opts, &owner_unlocked_str)
-            .expect("unlock owner-protected pdf");
-        let ou_info = engine
-            .open(&owner_unlocked_str, None)
-            .expect("open owner-unlocked pdf without password");
+        worker::run_tool_job(&engine, &owner_unlock_opts, &owner_unlocked_str).expect("unlock owner-protected pdf");
+        let ou_info = engine.open(&owner_unlocked_str, None).expect("open owner-unlocked pdf without password");
         let _ = engine.close(ou_info.id, true);
 
         // 7. Rotate / Extract PDF

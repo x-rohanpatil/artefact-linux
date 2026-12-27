@@ -12,9 +12,7 @@ use std::ffi::c_void;
 use wayland_client::backend::Backend;
 use wayland_client::protocol::{wl_pointer, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
-use wayland_protocols::wp::pointer_gestures::zv1::client::{
-    zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
-};
+use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1};
 
 #[derive(Clone, Copy, Debug)]
 pub enum PinchEvent {
@@ -56,10 +54,7 @@ impl WaylandPinch {
     /// # Safety
     /// `wl_display` must be a valid live `wl_display*` that outlives the returned `WaylandPinch`,
     /// and `wl_surface` (when provided) must be the window's `wl_surface*`.
-    pub unsafe fn from_raw_wayland(
-        wl_display: *mut c_void,
-        wl_surface: Option<*mut c_void>,
-    ) -> Option<Self> {
+    pub unsafe fn from_raw_wayland(wl_display: *mut c_void, wl_surface: Option<*mut c_void>) -> Option<Self> {
         if wl_display.is_null() {
             return None;
         }
@@ -99,20 +94,8 @@ impl WaylandPinch {
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for PinchState {
-    fn event(
-        state: &mut Self,
-        registry: &wl_registry::WlRegistry,
-        event: wl_registry::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        if let wl_registry::Event::Global {
-            name,
-            interface,
-            version,
-        } = event
-        {
+    fn event(state: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
             match interface.as_str() {
                 "wl_seat" if state.seat.is_none() => {
                     let v = version.clamp(1, 5);
@@ -121,10 +104,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for PinchState {
                 }
                 "zwp_pointer_gestures_v1" if state.gestures.is_none() => {
                     let v = version.clamp(1, 3);
-                    let g = registry
-                        .bind::<zwp_pointer_gestures_v1::ZwpPointerGesturesV1, _, _>(
-                            name, v, qh, (),
-                        );
+                    let g = registry.bind::<zwp_pointer_gestures_v1::ZwpPointerGesturesV1, _, _>(name, v, qh, ());
                     state.gestures = Some(g);
                     state.try_bind_pinch(qh);
                 }
@@ -135,18 +115,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for PinchState {
 }
 
 impl Dispatch<wl_seat::WlSeat, ()> for PinchState {
-    fn event(
-        state: &mut Self,
-        seat: &wl_seat::WlSeat,
-        event: wl_seat::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        if let wl_seat::Event::Capabilities {
-            capabilities: WEnum::Value(caps),
-        } = event
-        {
+    fn event(state: &mut Self, seat: &wl_seat::WlSeat, event: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
             if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
                 let ptr = seat.get_pointer(qh, ());
                 state.pointer = Some(ptr);
@@ -157,14 +127,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for PinchState {
 }
 
 impl Dispatch<wl_pointer::WlPointer, ()> for PinchState {
-    fn event(
-        _: &mut Self,
-        _: &wl_pointer::WlPointer,
-        _: wl_pointer::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
+    fn event(_: &mut Self, _: &wl_pointer::WlPointer, _: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         // Pointer motion/button/scroll events are handled directly by winit/Slint.
     }
 }
@@ -191,9 +154,7 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Pi
         _: &QueueHandle<Self>,
     ) {
         match event {
-            zwp_pointer_gesture_pinch_v1::Event::Begin {
-                surface, fingers, ..
-            } => {
+            zwp_pointer_gesture_pinch_v1::Event::Begin { surface, fingers, .. } => {
                 let matches_window = match state.window_surface {
                     Some(expected) => surface.id().as_ptr().cast::<c_void>() == expected,
                     None => true,
@@ -207,17 +168,13 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Pi
             }
             zwp_pointer_gesture_pinch_v1::Event::Update { scale, .. } => {
                 if state.active_on_window && scale.is_finite() && scale > 0.0 {
-                    state.pending.push(PinchEvent::Update {
-                        scale: scale as f32,
-                    });
+                    state.pending.push(PinchEvent::Update { scale: scale as f32 });
                 }
             }
             zwp_pointer_gesture_pinch_v1::Event::End { cancelled, .. } => {
                 if state.active_on_window {
                     state.active_on_window = false;
-                    state.pending.push(PinchEvent::End {
-                        cancelled: cancelled != 0,
-                    });
+                    state.pending.push(PinchEvent::End { cancelled: cancelled != 0 });
                 }
             }
             _ => {}

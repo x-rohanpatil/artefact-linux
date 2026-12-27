@@ -109,12 +109,7 @@ impl PinnedWorkspace {
     pub fn new(name: String, path: String) -> Self {
         let palette = ["#0A84FF", "#5E5CE6", "#00BFB3", "#FF9F0A", "#FF4F8B", "#34C759"];
         let idx = name.len() % palette.len();
-        Self {
-            id: Uuid::new_v4().to_string(),
-            name,
-            path,
-            accent_hex: palette.get(idx).copied().unwrap_or("#0A84FF").into(),
-        }
+        Self { id: Uuid::new_v4().to_string(), name, path, accent_hex: palette.get(idx).copied().unwrap_or("#0A84FF").into() }
     }
 }
 
@@ -137,21 +132,12 @@ pub struct CheckItem {
 
 impl CheckItem {
     pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            id: Uuid::new_v4().to_string(),
-            text: text.into(),
-            done: false,
-            completed_at: None,
-        }
+        Self { id: Uuid::new_v4().to_string(), text: text.into(), done: false, completed_at: None }
     }
 
     pub fn toggle(&mut self) {
         self.done = !self.done;
-        self.completed_at = if self.done {
-            Some(chrono::Utc::now().timestamp_millis())
-        } else {
-            None
-        };
+        self.completed_at = if self.done { Some(chrono::Utc::now().timestamp_millis()) } else { None };
     }
 }
 
@@ -260,12 +246,7 @@ impl Note {
     pub fn summary(&self) -> String {
         match self.kind {
             NoteKind::Text => {
-                let first = self
-                    .body
-                    .lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("Empty note");
+                let first = self.body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Empty note");
                 first.trim_start_matches('#').trim().to_string()
             }
             NoteKind::List => {
@@ -286,11 +267,7 @@ pub struct SubTask {
 
 impl SubTask {
     pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            id: Uuid::new_v4().to_string(),
-            text: text.into(),
-            done: false,
-        }
+        Self { id: Uuid::new_v4().to_string(), text: text.into(), done: false }
     }
 }
 
@@ -305,11 +282,7 @@ pub struct TaskList {
 
 impl TaskList {
     pub fn new(name: impl Into<String>, color_idx: i32) -> Self {
-        Self {
-            id: Uuid::new_v4().to_string(),
-            name: name.into(),
-            color_idx: color_idx.rem_euclid(7),
-        }
+        Self { id: Uuid::new_v4().to_string(), name: name.into(), color_idx: color_idx.rem_euclid(7) }
     }
 }
 

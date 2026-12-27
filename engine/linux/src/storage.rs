@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::models::{AppSettings, LibraryData, Note, SubTask, TaskItem, TaskList, APP_ID, APP_NAME};
+use crate::models::{APP_ID, APP_NAME, AppSettings, LibraryData, Note, SubTask, TaskItem, TaskList};
 
 const LEGACY_APP_ID: &str = "artefact";
 
@@ -40,13 +40,7 @@ impl AppPaths {
         let _ = fs::create_dir_all(&config_dir);
         let _ = fs::create_dir_all(&data_dir);
         let _ = fs::create_dir_all(&cache_dir);
-        Self {
-            settings_file: config_dir.join("settings.json"),
-            library_file: data_dir.join("library.json"),
-            config_dir,
-            data_dir,
-            cache_dir,
-        }
+        Self { settings_file: config_dir.join("settings.json"), library_file: data_dir.join("library.json"), config_dir, data_dir, cache_dir }
     }
 
     pub fn load_settings(&self) -> AppSettings {
@@ -98,10 +92,7 @@ fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), 
     let parent = path.parent().ok_or("invalid path")?;
     fs::create_dir_all(parent).map_err(|e| format!("create dir {}: {e}", parent.display()))?;
     let json = serde_json::to_vec_pretty(value).map_err(|e| format!("serialize: {e}"))?;
-    let tmp = parent.join(format!(
-        ".{}.tmp",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("data")
-    ));
+    let tmp = parent.join(format!(".{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("data")));
     {
         let mut f = fs::File::create(&tmp).map_err(|e| format!("create tmp: {e}"))?;
         f.write_all(&json).map_err(|e| format!("write tmp: {e}"))?;
@@ -129,9 +120,7 @@ fn ensure_default_lists(lib: &mut LibraryData) {
 /// First-run welcome notes, sticky wall cards, lists, and tasks.
 fn seed_welcome_library() -> LibraryData {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let tomorrow = (chrono::Local::now() + chrono::Duration::days(1))
-        .format("%Y-%m-%d")
-        .to_string();
+    let tomorrow = (chrono::Local::now() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
 
     let personal = TaskList::new("Personal", 0);
     let work = TaskList::new("Work", 4);
@@ -140,10 +129,7 @@ fn seed_welcome_library() -> LibraryData {
     let mut t1 = TaskItem::new("Open a PDF and try Ctrl+scroll zoom", personal.id.clone(), today.clone());
     t1.description = "Zoom smoothly up to 500% anchored right under the cursor.".into();
     t1.tags = vec!["Reading".into()];
-    t1.subtasks = vec![
-        SubTask::new("Try Vertical Continuous mode"),
-        SubTask::new("Switch to Horizontal with Ctrl+M"),
-    ];
+    t1.subtasks = vec![SubTask::new("Try Vertical Continuous mode"), SubTask::new("Switch to Horizontal with Ctrl+M")];
 
     let mut t2 = TaskItem::new("Pin your Downloads or project folder", work.id.clone(), today);
     t2.tags = vec!["Priority".into()];

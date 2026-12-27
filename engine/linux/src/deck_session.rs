@@ -45,22 +45,14 @@ impl DeckSession {
         let bytes = std::fs::read(path).map_err(|e| format!("Could not read presentation: {e}"))?;
         let pres = if deckcraft_pptx::is_encrypted(&bytes) {
             let pw = password.ok_or_else(|| "Presentation is password protected".to_string())?;
-            let package = gridcraft_xlsx::decrypt(&bytes, pw)
-                .map_err(|e| format!("Could not decrypt presentation: {e}"))?;
+            let package = gridcraft_xlsx::decrypt(&bytes, pw).map_err(|e| format!("Could not decrypt presentation: {e}"))?;
             deckcraft_pptx::import(&package).map_err(|e| format!("Could not open .pptx: {e}"))?
         } else {
             deckcraft_pptx::import(&bytes).map_err(|e| format!("Could not open .pptx: {e}"))?
         };
         ensure_fonts();
         let n = pres.slides.len();
-        Ok(Self {
-            pres: Arc::new(pres),
-            rotations: vec![0; n],
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
-            path: path.to_string(),
-            dirty: false,
-        })
+        Ok(Self { pres: Arc::new(pres), rotations: vec![0; n], undo_stack: Vec::new(), redo_stack: Vec::new(), path: path.to_string(), dirty: false })
     }
 
     pub fn pres(&self) -> Arc<Presentation> {
@@ -97,12 +89,7 @@ impl DeckSession {
             .map(|i| {
                 let rot = self.rotation_of(i);
                 let (pw, ph) = if rot == 90 || rot == 270 { (h, w) } else { (w, h) };
-                PageInfo {
-                    width: pw,
-                    height: ph,
-                    label: (i + 1).to_string(),
-                    rotation: rot as u16,
-                }
+                PageInfo { width: pw, height: ph, label: (i + 1).to_string(), rotation: rot as u16 }
             })
             .collect()
     }
@@ -111,10 +98,7 @@ impl DeckSession {
         if self.undo_stack.len() >= MAX_UNDO_STEPS {
             self.undo_stack.remove(0);
         }
-        self.undo_stack.push(DeckSnapshot {
-            pres: Arc::clone(&self.pres),
-            rotations: self.rotations.clone(),
-        });
+        self.undo_stack.push(DeckSnapshot { pres: Arc::clone(&self.pres), rotations: self.rotations.clone() });
         self.redo_stack.clear();
         self.dirty = true;
     }
@@ -123,10 +107,7 @@ impl DeckSession {
         let Some(prev) = self.undo_stack.pop() else {
             return false;
         };
-        self.redo_stack.push(DeckSnapshot {
-            pres: Arc::clone(&self.pres),
-            rotations: self.rotations.clone(),
-        });
+        self.redo_stack.push(DeckSnapshot { pres: Arc::clone(&self.pres), rotations: self.rotations.clone() });
         self.pres = prev.pres;
         self.rotations = prev.rotations;
         self.dirty = !self.undo_stack.is_empty();
@@ -137,10 +118,7 @@ impl DeckSession {
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        self.undo_stack.push(DeckSnapshot {
-            pres: Arc::clone(&self.pres),
-            rotations: self.rotations.clone(),
-        });
+        self.undo_stack.push(DeckSnapshot { pres: Arc::clone(&self.pres), rotations: self.rotations.clone() });
         self.pres = next.pres;
         self.rotations = next.rotations;
         self.dirty = true;
@@ -180,11 +158,7 @@ impl DeckSession {
             .or_else(|| pres.slides.get(after_idx).map(|s| s.layout))
             .or_else(|| pres.masters.first().and_then(|m| m.layouts.first().map(|l| l.id)))
             .unwrap_or_default();
-        let slide = Slide {
-            id: new_id,
-            layout: layout_id,
-            ..Slide::default()
-        };
+        let slide = Slide { id: new_id, layout: layout_id, ..Slide::default() };
         let insert_at = (after_idx + 1).min(pres.slides.len());
         pres.slides.insert(insert_at, Arc::new(slide));
         self.rotations.insert(insert_at, 0);
@@ -193,11 +167,7 @@ impl DeckSession {
 
     pub fn delete_slides(&mut self, indices_0based: &[usize]) -> Result<(), String> {
         let total = self.pres.slides.len();
-        let mut uniq: Vec<usize> = indices_0based
-            .iter()
-            .copied()
-            .filter(|&i| i < total)
-            .collect();
+        let mut uniq: Vec<usize> = indices_0based.iter().copied().filter(|&i| i < total).collect();
         uniq.sort_unstable();
         uniq.dedup();
         if uniq.is_empty() {
@@ -239,11 +209,7 @@ impl DeckSession {
 
     pub fn move_slides(&mut self, selected_0based: &[usize], insert_pos: usize) -> Result<Vec<usize>, String> {
         let total = self.pres.slides.len();
-        let mut sel: Vec<usize> = selected_0based
-            .iter()
-            .copied()
-            .filter(|&i| i < total)
-            .collect();
+        let mut sel: Vec<usize> = selected_0based.iter().copied().filter(|&i| i < total).collect();
         sel.sort_unstable();
         sel.dedup();
         if sel.is_empty() || total <= 1 {
@@ -285,11 +251,7 @@ impl DeckSession {
 
     pub fn rotate_slides(&mut self, indices_0based: &[usize], delta_deg: i32) {
         let total = self.pres.slides.len();
-        let valid: Vec<usize> = indices_0based
-            .iter()
-            .copied()
-            .filter(|&i| i < total)
-            .collect();
+        let valid: Vec<usize> = indices_0based.iter().copied().filter(|&i| i < total).collect();
         if valid.is_empty() {
             return;
         }
@@ -320,10 +282,7 @@ impl DeckSession {
         let rot = self.rotation_of(slide_idx);
         let (sw, sh) = (self.pres.slide_size.width as f32, self.pres.slide_size.height as f32);
         // Un-rotate viewer selection rectangles back into unrotated slide points.
-        let unrot_rects: Vec<[f32; 4]> = sel_rects
-            .iter()
-            .map(|r| unrotate_rect(*r, sw, sh, rot))
-            .collect();
+        let unrot_rects: Vec<[f32; 4]> = sel_rects.iter().map(|r| unrotate_rect(*r, sw, sh, rot)).collect();
 
         // Collect normalized text snippets and matching PlacedShape ids overlapping selection.
         let placed = deckcraft_render::place_slide(&self.pres, slide_idx);
@@ -360,8 +319,7 @@ impl DeckSession {
     }
 
     pub fn save(&mut self, path: &str) -> Result<(), String> {
-        let bytes = deckcraft_pptx::export(&self.pres)
-            .map_err(|e| format!("Failed to export .pptx: {e}"))?;
+        let bytes = deckcraft_pptx::export(&self.pres).map_err(|e| format!("Failed to export .pptx: {e}"))?;
         std::fs::write(path, bytes).map_err(|e| format!("Failed to write {path}: {e}"))?;
         self.path = path.to_string();
         self.dirty = false;
@@ -369,8 +327,7 @@ impl DeckSession {
     }
 
     pub fn export_pdf(&self, path: &str) -> Result<(), String> {
-        let bytes = deckcraft_pdf::export(&self.pres, &deckcraft_pdf::PdfOptions::default())
-            .map_err(|e| format!("Failed to export PDF: {e}"))?;
+        let bytes = deckcraft_pdf::export(&self.pres, &deckcraft_pdf::PdfOptions::default()).map_err(|e| format!("Failed to export PDF: {e}"))?;
         std::fs::write(path, bytes).map_err(|e| format!("Failed to write {path}: {e}"))?;
         Ok(())
     }
@@ -391,34 +348,18 @@ impl DeckSession {
 }
 
 /// Renders slide `page` of `pres` at `scale`, applying visual `rot_deg` (0/90/180/270).
-pub fn render_slide_rotated(
-    pres: &Presentation,
-    page: u32,
-    scale: f32,
-    rot_deg: i32,
-) -> Result<RenderedImage, String> {
+pub fn render_slide_rotated(pres: &Presentation, page: u32, scale: f32, rot_deg: i32) -> Result<RenderedImage, String> {
     ensure_fonts();
     let idx = page as usize;
     if idx >= pres.slides.len() {
         return Err(format!("Slide {} is out of range", page + 1));
     }
-    let opts = RenderOpts {
-        scale: f64::from(scale.clamp(0.15, 7.5)),
-        threads: RENDER_THREADS,
-        ..RenderOpts::default()
-    };
+    let opts = RenderOpts { scale: f64::from(scale.clamp(0.15, 7.5)), threads: RENDER_THREADS, ..RenderOpts::default() };
     let img = deckcraft_render::render_slide(pres, idx, &opts);
     if img.width == 0 || img.height == 0 {
         return Err(format!("Slide {} could not be drawn", page + 1));
     }
-    Ok(rotate_rgba(
-        RenderedImage {
-            width: img.width,
-            height: img.height,
-            rgba: img.pixels,
-        },
-        rot_deg,
-    ))
+    Ok(rotate_rgba(RenderedImage { width: img.width, height: img.height, rgba: img.pixels }, rot_deg))
 }
 
 fn rotate_rgba(src: RenderedImage, rot_deg: i32) -> RenderedImage {
@@ -443,11 +384,7 @@ fn rotate_rgba(src: RenderedImage, rot_deg: i32) -> RenderedImage {
             dst[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
         }
     }
-    RenderedImage {
-        width: dw as u32,
-        height: dh as u32,
-        rgba: dst,
-    }
+    RenderedImage { width: dw as u32, height: dh as u32, rgba: dst }
 }
 
 fn unrotate_rect(r: [f32; 4], sw: f32, sh: f32, rot_deg: i32) -> [f32; 4] {
@@ -504,19 +441,11 @@ fn apply_markup_to_shape(
     touched
 }
 
-fn apply_markup_to_body(
-    body: &mut TextBody,
-    is_target: bool,
-    needle: &str,
-    kind: &str,
-    color_rgb: Option<(u8, u8, u8)>,
-) -> usize {
+fn apply_markup_to_body(body: &mut TextBody, is_target: bool, needle: &str, kind: &str, color_rgb: Option<(u8, u8, u8)>) -> usize {
     let mut touched = 0usize;
     let has_needle = !needle.is_empty();
     for para in &mut body.paragraphs {
-        let para_norm = normalize_ws(
-            &para.runs.iter().map(|r| r.text.as_str()).collect::<String>(),
-        );
+        let para_norm = normalize_ws(&para.runs.iter().map(|r| r.text.as_str()).collect::<String>());
         let para_matches_text = has_needle && !para_norm.is_empty() && (para_norm.contains(needle) || needle.contains(&para_norm));
         if !(is_target || para_matches_text) {
             continue;
@@ -526,11 +455,7 @@ fn apply_markup_to_body(
                 continue;
             }
             let run_norm = normalize_ws(&run.text);
-            let run_ok = !has_needle
-                || run_norm.is_empty()
-                || run_norm.contains(needle)
-                || needle.contains(&run_norm)
-                || para_matches_text;
+            let run_ok = !has_needle || run_norm.is_empty() || run_norm.contains(needle) || needle.contains(&run_norm) || para_matches_text;
             if !run_ok {
                 continue;
             }

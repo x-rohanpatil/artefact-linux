@@ -5,9 +5,8 @@
 use std::sync::Arc;
 
 use artefact::{
-    CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, MobileSession,
-    OutlineEntry, PhotoEditor, RenderedImage, SearchHit, SheetAxes, SheetInfo, SheetStats,
-    TextRange, ToolInfo, WidgetInfo, WordCaret, WordParagraph,
+    CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, MobileError, MobileSession, OutlineEntry, PhotoEditor, RenderedImage, SearchHit,
+    SheetAxes, SheetInfo, SheetStats, TextRange, ToolInfo, WidgetInfo, WordCaret, WordParagraph,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
@@ -44,10 +43,7 @@ impl std::fmt::Display for UnlockError {
 
 fn is_owner_password_error(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
-    lower.contains("owner password")
-        || lower.contains("permissions password")
-        || lower.contains("security settings")
-        || lower.contains("don't allow")
+    lower.contains("owner password") || lower.contains("permissions password") || lower.contains("security settings") || lower.contains("don't allow")
 }
 
 impl EngineBridge {
@@ -102,23 +98,13 @@ impl EngineBridge {
         self.session.page_plain_text(doc, page)
     }
 
-    pub fn find_all(
-        &self,
-        doc: u64,
-        page_count: u32,
-        query: &str,
-        case_sensitive: bool,
-        whole_words: bool,
-    ) -> Result<Vec<SearchHit>, MobileError> {
+    pub fn find_all(&self, doc: u64, page_count: u32, query: &str, case_sensitive: bool, whole_words: bool) -> Result<Vec<SearchHit>, MobileError> {
         if query.trim().is_empty() {
             return Ok(Vec::new());
         }
         let mut hits = Vec::new();
         for p in 0..page_count {
-            if let Ok(mut found) =
-                self.session
-                    .find_in_page(doc, p, query.to_string(), case_sensitive, whole_words)
-            {
+            if let Ok(mut found) = self.session.find_in_page(doc, p, query.to_string(), case_sensitive, whole_words) {
                 hits.append(&mut found);
                 if hits.len() >= 250 {
                     break;
@@ -173,13 +159,9 @@ impl EngineBridge {
         match kind {
             DocumentKind::Pdf => self.execute("edit_undo", json!({ "doc": doc })),
             DocumentKind::Word => self.session.word_command(doc, "edit.undo".into(), "".into()),
-            DocumentKind::Sheets => self.session.sheet_command(
-                doc,
-                0,
-                CellSpan { row0: 0, col0: 0, row1: 0, col1: 0 },
-                "edit.undo".into(),
-                "".into(),
-            ),
+            DocumentKind::Sheets => {
+                self.session.sheet_command(doc, 0, CellSpan { row0: 0, col0: 0, row1: 0, col1: 0 }, "edit.undo".into(), "".into())
+            }
             DocumentKind::Slides => Err(MobileError::Command("Slides are read-only".into())),
         }
     }
@@ -188,22 +170,15 @@ impl EngineBridge {
         match kind {
             DocumentKind::Pdf => self.execute("edit_redo", json!({ "doc": doc })),
             DocumentKind::Word => self.session.word_command(doc, "edit.redo".into(), "".into()),
-            DocumentKind::Sheets => self.session.sheet_command(
-                doc,
-                0,
-                CellSpan { row0: 0, col0: 0, row1: 0, col1: 0 },
-                "edit.redo".into(),
-                "".into(),
-            ),
+            DocumentKind::Sheets => {
+                self.session.sheet_command(doc, 0, CellSpan { row0: 0, col0: 0, row1: 0, col1: 0 }, "edit.redo".into(), "".into())
+            }
             DocumentKind::Slides => Err(MobileError::Command("Slides are read-only".into())),
         }
     }
 
     pub fn rotate_pages(&self, doc: u64, pages_1based: &[u32], degrees: i32) -> Result<String, MobileError> {
-        self.execute(
-            "page_rotate",
-            json!({ "doc": doc, "pages": pages_1based, "degrees": degrees }),
-        )
+        self.execute("page_rotate", json!({ "doc": doc, "pages": pages_1based, "degrees": degrees }))
     }
 
     pub fn rotate_page(&self, doc: u64, page_1based: u32, degrees: i32) -> Result<String, MobileError> {
@@ -211,31 +186,19 @@ impl EngineBridge {
     }
 
     pub fn move_pages(&self, doc: u64, pages_1based: &[u32], to_1based: u32) -> Result<String, MobileError> {
-        self.execute(
-            "page_move",
-            json!({ "doc": doc, "pages": pages_1based, "to": to_1based }),
-        )
+        self.execute("page_move", json!({ "doc": doc, "pages": pages_1based, "to": to_1based }))
     }
 
     pub fn extract_pages(&self, doc: u64, pages_1based: &[u32], out_path: &str) -> Result<String, MobileError> {
-        self.execute(
-            "page_extract",
-            json!({ "doc": doc, "pages": pages_1based, "out": out_path, "open": false }),
-        )
+        self.execute("page_extract", json!({ "doc": doc, "pages": pages_1based, "out": out_path, "open": false }))
     }
 
     pub fn combine_pdfs(&self, paths: &[String], out_path: &str) -> Result<String, MobileError> {
-        self.execute(
-            "doc_combine",
-            json!({ "paths": paths, "out": out_path, "open": false }),
-        )
+        self.execute("doc_combine", json!({ "paths": paths, "out": out_path, "open": false }))
     }
 
     pub fn split_pdf(&self, doc: u64, every: u32, out_dir: &str) -> Result<String, MobileError> {
-        self.execute(
-            "doc_split",
-            json!({ "doc": doc, "every": every.max(1), "out_dir": out_dir }),
-        )
+        self.execute("doc_split", json!({ "doc": doc, "every": every.max(1), "out_dir": out_dir }))
     }
 
     pub fn split_pdf_file(&self, path: &str, every: u32, out_dir: &str) -> Result<String, MobileError> {
@@ -245,12 +208,7 @@ impl EngineBridge {
         res
     }
 
-    pub fn images_to_pdf(
-        &self,
-        paths: &[String],
-        dpi: Option<f64>,
-        out_path: &str,
-    ) -> Result<String, MobileError> {
+    pub fn images_to_pdf(&self, paths: &[String], dpi: Option<f64>, out_path: &str) -> Result<String, MobileError> {
         if paths.is_empty() {
             return Err(MobileError::Command("Select at least one image".into()));
         }
@@ -274,12 +232,7 @@ impl EngineBridge {
     }
 
     /// Encrypt a PDF with a single open password using AES-256.
-    pub fn protect_pdf(
-        &self,
-        in_path: &str,
-        out_path: &str,
-        password: &str,
-    ) -> Result<String, MobileError> {
+    pub fn protect_pdf(&self, in_path: &str, out_path: &str, password: &str) -> Result<String, MobileError> {
         let pw = password.trim();
         if pw.is_empty() {
             return Err(MobileError::Command("Enter a password to lock this PDF.".into()));
@@ -290,39 +243,24 @@ impl EngineBridge {
             "open_password": pw,
             "compatibility": "aes-256",
         });
-        let res = self
-            .execute("doc_protect", args)
-            .and_then(|_| self.save_pdf(info.id, Some(out_path)));
+        let res = self.execute("doc_protect", args).and_then(|_| self.save_pdf(info.id, Some(out_path)));
         let _ = self.close(info.id, true);
         res
     }
 
     /// Test whether the supplied password (and optional owner password) can unlock `in_path`
     /// without prompting for a save destination first.
-    pub fn probe_unlock(
-        &self,
-        in_path: &str,
-        password: Option<&str>,
-        owner_password: Option<&str>,
-    ) -> Result<(), UnlockError> {
+    pub fn probe_unlock(&self, in_path: &str, password: Option<&str>, owner_password: Option<&str>) -> Result<(), UnlockError> {
         let open_pw = password.filter(|s| !s.is_empty());
         let owner_pw = owner_password.filter(|s| !s.is_empty());
         let attempt = owner_pw.or(open_pw);
         let info = match self.open(in_path, attempt) {
             Ok(i) => i,
             Err(MobileError::NeedsPassword) => {
-                return Err(if owner_pw.is_some() {
-                    UnlockError::WrongOwnerPassword
-                } else {
-                    UnlockError::NeedsPassword
-                });
+                return Err(if owner_pw.is_some() { UnlockError::WrongOwnerPassword } else { UnlockError::NeedsPassword });
             }
             Err(MobileError::WrongPassword) => {
-                return Err(if owner_pw.is_some() {
-                    UnlockError::WrongOwnerPassword
-                } else {
-                    UnlockError::WrongPassword
-                });
+                return Err(if owner_pw.is_some() { UnlockError::WrongOwnerPassword } else { UnlockError::WrongPassword });
             }
             Err(e) => return Err(UnlockError::Other(e.to_string())),
         };
@@ -331,56 +269,32 @@ impl EngineBridge {
         match res {
             Ok(_) => Ok(()),
             Err(e) if is_owner_password_error(&e.to_string()) => {
-                Err(if owner_pw.is_some() {
-                    UnlockError::WrongOwnerPassword
-                } else {
-                    UnlockError::NeedsOwnerPassword
-                })
+                Err(if owner_pw.is_some() { UnlockError::WrongOwnerPassword } else { UnlockError::NeedsOwnerPassword })
             }
             Err(e) => Err(UnlockError::Other(e.to_string())),
         }
     }
 
-    pub fn unlock_pdf(
-        &self,
-        in_path: &str,
-        password: Option<&str>,
-        owner_password: Option<&str>,
-        out_path: &str,
-    ) -> Result<String, UnlockError> {
+    pub fn unlock_pdf(&self, in_path: &str, password: Option<&str>, owner_password: Option<&str>, out_path: &str) -> Result<String, UnlockError> {
         let open_pw = password.filter(|s| !s.is_empty());
         let owner_pw = owner_password.filter(|s| !s.is_empty());
         let attempt = owner_pw.or(open_pw);
         let info = match self.open(in_path, attempt) {
             Ok(i) => i,
             Err(MobileError::NeedsPassword) => {
-                return Err(if owner_pw.is_some() {
-                    UnlockError::WrongOwnerPassword
-                } else {
-                    UnlockError::NeedsPassword
-                });
+                return Err(if owner_pw.is_some() { UnlockError::WrongOwnerPassword } else { UnlockError::NeedsPassword });
             }
             Err(MobileError::WrongPassword) => {
-                return Err(if owner_pw.is_some() {
-                    UnlockError::WrongOwnerPassword
-                } else {
-                    UnlockError::WrongPassword
-                });
+                return Err(if owner_pw.is_some() { UnlockError::WrongOwnerPassword } else { UnlockError::WrongPassword });
             }
             Err(e) => return Err(UnlockError::Other(e.to_string())),
         };
-        let res = self
-            .execute("doc_unprotect", json!({ "doc": info.id }))
-            .and_then(|_| self.save_pdf(info.id, Some(out_path)));
+        let res = self.execute("doc_unprotect", json!({ "doc": info.id })).and_then(|_| self.save_pdf(info.id, Some(out_path)));
         let _ = self.close(info.id, true);
         match res {
             Ok(s) => Ok(s),
             Err(e) if is_owner_password_error(&e.to_string()) => {
-                Err(if owner_pw.is_some() {
-                    UnlockError::WrongOwnerPassword
-                } else {
-                    UnlockError::NeedsOwnerPassword
-                })
+                Err(if owner_pw.is_some() { UnlockError::WrongOwnerPassword } else { UnlockError::NeedsOwnerPassword })
             }
             Err(e) => Err(UnlockError::Other(e.to_string())),
         }
@@ -388,14 +302,7 @@ impl EngineBridge {
 
     /// Rotate and/or extract pages from a PDF file.
     /// `mode`: 0 = Rotate all/selected and save full PDF, 1 = Extract selected pages, 2 = Rotate & Extract.
-    pub fn rotate_extract_pdf(
-        &self,
-        in_path: &str,
-        page_spec: &str,
-        degrees: i32,
-        mode: i32,
-        out_path: &str,
-    ) -> Result<String, MobileError> {
+    pub fn rotate_extract_pdf(&self, in_path: &str, page_spec: &str, degrees: i32, mode: i32, out_path: &str) -> Result<String, MobileError> {
         let info = self.open(in_path, None)?;
         let total = info.pages.len() as u32;
         let res = parse_page_range(page_spec, total).and_then(|pages| {
@@ -432,16 +339,7 @@ impl EngineBridge {
         self.execute("page_insert_blank", json!({ "doc": doc, "at": at_1based.max(1) }))
     }
 
-    pub fn add_comment(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        text: &str,
-        author: &str,
-        color: &str,
-        x: f32,
-        y: f32,
-    ) -> Result<String, MobileError> {
+    pub fn add_comment(&self, doc: u64, page_1based: u32, text: &str, author: &str, color: &str, x: f32, y: f32) -> Result<String, MobileError> {
         self.execute(
             "comment_add",
             json!({
@@ -464,10 +362,7 @@ impl EngineBridge {
         rects: &[[f32; 4]],
         color: &str,
     ) -> Result<String, MobileError> {
-        let quads: Vec<[f32; 8]> = rects
-            .iter()
-            .map(|&[x0, y0, x1, y1]| [x0, y0, x1, y0, x0, y1, x1, y1])
-            .collect();
+        let quads: Vec<[f32; 8]> = rects.iter().map(|&[x0, y0, x1, y1]| [x0, y0, x1, y0, x0, y1, x1, y1]).collect();
         let opacity = if markup_type == "highlight" { 0.58 } else { 0.85 };
         self.execute(
             "comment_add",
@@ -482,24 +377,11 @@ impl EngineBridge {
         )
     }
 
-    pub fn add_highlight_on_search(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        rect: [f32; 4],
-        color: &str,
-    ) -> Result<String, MobileError> {
+    pub fn add_highlight_on_search(&self, doc: u64, page_1based: u32, rect: [f32; 4], color: &str) -> Result<String, MobileError> {
         self.add_markup_quads(doc, page_1based, "highlight", &[rect], color)
     }
 
-    pub fn add_ink_stroke(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        strokes: Vec<Vec<[f32; 2]>>,
-        color: &str,
-        width: f32,
-    ) -> Result<String, MobileError> {
+    pub fn add_ink_stroke(&self, doc: u64, page_1based: u32, strokes: Vec<Vec<[f32; 2]>>, color: &str, width: f32) -> Result<String, MobileError> {
         self.execute(
             "comment_add",
             json!({
@@ -543,16 +425,7 @@ impl EngineBridge {
                     ]
                 })
                 .unwrap_or([72.0, 72.0, 272.0, 92.0]);
-            out.push(AddedTextItem {
-                page: page_1.saturating_sub(1),
-                index,
-                text,
-                rect,
-                font,
-                size,
-                bold,
-                italic,
-            });
+            out.push(AddedTextItem { page: page_1.saturating_sub(1), index, text, rect, font, size, bold, italic });
         }
         Ok(out)
     }
@@ -612,12 +485,7 @@ impl EngineBridge {
         )
     }
 
-    pub fn delete_page_content(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        index: u32,
-    ) -> Result<String, MobileError> {
+    pub fn delete_page_content(&self, doc: u64, page_1based: u32, index: u32) -> Result<String, MobileError> {
         self.execute(
             "content_delete",
             json!({
@@ -628,13 +496,7 @@ impl EngineBridge {
         )
     }
 
-    pub fn add_ink_signature(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        strokes: Vec<Vec<[f32; 2]>>,
-        color: &str,
-    ) -> Result<String, MobileError> {
+    pub fn add_ink_signature(&self, doc: u64, page_1based: u32, strokes: Vec<Vec<[f32; 2]>>, color: &str) -> Result<String, MobileError> {
         self.execute(
             "comment_add",
             json!({
@@ -647,14 +509,7 @@ impl EngineBridge {
         )
     }
 
-    pub fn add_text_signature(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        text: &str,
-        rect: [f32; 4],
-        font_size: f32,
-    ) -> Result<String, MobileError> {
+    pub fn add_text_signature(&self, doc: u64, page_1based: u32, text: &str, rect: [f32; 4], font_size: f32) -> Result<String, MobileError> {
         self.execute(
             "comment_add",
             json!({
@@ -669,13 +524,7 @@ impl EngineBridge {
         )
     }
 
-    pub fn add_image_signature(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        image_path: &str,
-        rect: [f32; 4],
-    ) -> Result<String, MobileError> {
+    pub fn add_image_signature(&self, doc: u64, page_1based: u32, image_path: &str, rect: [f32; 4]) -> Result<String, MobileError> {
         self.execute(
             "stamp_custom",
             json!({
@@ -687,14 +536,7 @@ impl EngineBridge {
         )
     }
 
-    pub fn add_highlight_find(
-        &self,
-        doc: u64,
-        page_1based: u32,
-        needle: &str,
-        all: bool,
-        color: &str,
-    ) -> Result<String, MobileError> {
+    pub fn add_highlight_find(&self, doc: u64, page_1based: u32, needle: &str, all: bool, color: &str) -> Result<String, MobileError> {
         self.execute(
             "comment_add",
             json!({
@@ -710,10 +552,7 @@ impl EngineBridge {
     }
 
     pub fn delete_comment(&self, doc: u64, page_1based: u32, index: u32) -> Result<String, MobileError> {
-        self.execute(
-            "comment_delete",
-            json!({ "doc": doc, "page": page_1based, "index": index }),
-        )
+        self.execute("comment_delete", json!({ "doc": doc, "page": page_1based, "index": index }))
     }
 
     pub fn export_highlights(&self, doc: u64, markdown: bool, notes: bool) -> Result<String, MobileError> {
@@ -731,10 +570,7 @@ impl EngineBridge {
             if let Some(pages) = val.get("pages").and_then(|p| p.as_array()) {
                 let mut out = String::new();
                 for (i, entry) in pages.iter().enumerate() {
-                    let page_num = entry
-                        .get("page")
-                        .and_then(|n| n.as_u64())
-                        .unwrap_or((i + 1) as u64);
+                    let page_num = entry.get("page").and_then(|n| n.as_u64()).unwrap_or((i + 1) as u64);
                     let txt = entry.get("text").and_then(|t| t.as_str()).unwrap_or("");
                     if pages.len() > 1 {
                         if !out.is_empty() {
@@ -765,22 +601,9 @@ impl EngineBridge {
         self.session.word_command(doc, command.into(), params.to_string())
     }
 
-    pub fn word_select_coords(
-        &self,
-        doc: u64,
-        anchor: (u32, f32, f32),
-        focus: (u32, f32, f32),
-    ) -> Result<(), MobileError> {
-        self.word_command(
-            doc,
-            "caret.set",
-            json!({ "page": anchor.0, "x": anchor.1, "y": anchor.2 }),
-        )?;
-        self.word_command(
-            doc,
-            "caret.set",
-            json!({ "page": focus.0, "x": focus.1, "y": focus.2, "extend": true }),
-        )?;
+    pub fn word_select_coords(&self, doc: u64, anchor: (u32, f32, f32), focus: (u32, f32, f32)) -> Result<(), MobileError> {
+        self.word_command(doc, "caret.set", json!({ "page": anchor.0, "x": anchor.1, "y": anchor.2 }))?;
+        self.word_command(doc, "caret.set", json!({ "page": focus.0, "x": focus.1, "y": focus.2, "extend": true }))?;
         Ok(())
     }
 
@@ -800,19 +623,9 @@ impl EngineBridge {
         }
     }
 
-    pub fn word_insert_blank_page(
-        &self,
-        doc: u64,
-        page_0based: u32,
-        page_w: f32,
-        page_h: f32,
-    ) -> Result<String, MobileError> {
+    pub fn word_insert_blank_page(&self, doc: u64, page_0based: u32, page_w: f32, page_h: f32) -> Result<String, MobileError> {
         // Place caret at the bottom-right of the active page (WordCraft snaps to end of page text).
-        let _ = self.word_command(
-            doc,
-            "caret.set",
-            json!({ "page": page_0based, "x": page_w.max(1.0), "y": page_h.max(1.0) }),
-        );
+        let _ = self.word_command(doc, "caret.set", json!({ "page": page_0based, "x": page_w.max(1.0), "y": page_h.max(1.0) }));
         self.word_command(doc, "insert.blankPage", json!({}))
     }
 
@@ -838,26 +651,14 @@ impl EngineBridge {
         if total == 0 {
             return Err(MobileError::Command("document has no pages".into()));
         }
-        let keep: std::collections::HashSet<u32> = pages_1based
-            .iter()
-            .filter_map(|&p| (p >= 1 && p <= total).then_some(p - 1))
-            .collect();
+        let keep: std::collections::HashSet<u32> = pages_1based.iter().filter_map(|&p| (p >= 1 && p <= total).then_some(p - 1)).collect();
         if keep.is_empty() {
             return Err(MobileError::Command("no valid pages selected to extract".into()));
         }
         let to_delete: Vec<u32> = (0..total).filter(|p| !keep.contains(p)).collect();
 
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp_path = std::env::temp_dir().join(format!(
-            "{}_word_extract_{}_{}_{}.docx",
-            crate::models::APP_ID,
-            doc,
-            std::process::id(),
-            nanos
-        ));
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let tmp_path = std::env::temp_dir().join(format!("{}_word_extract_{}_{}_{}.docx", crate::models::APP_ID, doc, std::process::id(), nanos));
         let tmp_str = tmp_path.to_string_lossy().into_owned();
 
         // export_office captures unsaved edits without clearing the live document's dirty flag.
@@ -872,9 +673,7 @@ impl EngineBridge {
 
         let res = (|| {
             let tmp_doc = self.open(&tmp_str, None)?.id;
-            let op_res = self
-                .word_delete_pages(tmp_doc, &to_delete)
-                .and_then(|_| self.save_office(tmp_doc, out_path));
+            let op_res = self.word_delete_pages(tmp_doc, &to_delete).and_then(|_| self.save_office(tmp_doc, out_path));
             let _ = self.close(tmp_doc, true);
             op_res.map(|_| out_path.to_string())
         })();
@@ -910,60 +709,24 @@ impl EngineBridge {
         self.session.sheets(doc)
     }
 
-    pub fn sheet_axes_range(
-        &self,
-        doc: u64,
-        sheet: u32,
-        row0: u32,
-        rows: u32,
-        col0: u32,
-        cols: u32,
-    ) -> Result<SheetAxes, MobileError> {
+    pub fn sheet_axes_range(&self, doc: u64, sheet: u32, row0: u32, rows: u32, col0: u32, cols: u32) -> Result<SheetAxes, MobileError> {
         self.session.sheet_axes(doc, sheet, row0, rows, col0, cols)
     }
 
-    pub fn sheet_cells_range(
-        &self,
-        doc: u64,
-        sheet: u32,
-        row0: u32,
-        rows: u32,
-        col0: u32,
-        cols: u32,
-    ) -> Result<Vec<CellView>, MobileError> {
+    pub fn sheet_cells_range(&self, doc: u64, sheet: u32, row0: u32, rows: u32, col0: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
         self.session.sheet_cells(doc, sheet, row0, rows, col0, cols)
     }
 
-    pub fn sheet_stats(
-        &self,
-        doc: u64,
-        sheet: u32,
-        area: CellSpan,
-    ) -> Result<SheetStats, MobileError> {
+    pub fn sheet_stats(&self, doc: u64, sheet: u32, area: CellSpan) -> Result<SheetStats, MobileError> {
         self.session.sheet_stats(doc, sheet, area)
     }
 
-    pub fn sheet_find(
-        &self,
-        doc: u64,
-        sheet: u32,
-        query: &str,
-        case_sensitive: bool,
-        limit: u32,
-    ) -> Result<Vec<CellSpan>, MobileError> {
+    pub fn sheet_find(&self, doc: u64, sheet: u32, query: &str, case_sensitive: bool, limit: u32) -> Result<Vec<CellSpan>, MobileError> {
         self.session.sheet_find(doc, sheet, query.to_string(), case_sensitive, limit)
     }
 
-    pub fn sheet_command(
-        &self,
-        doc: u64,
-        sheet: u32,
-        area: CellSpan,
-        command: &str,
-        params: serde_json::Value,
-    ) -> Result<String, MobileError> {
-        self.session
-            .sheet_command(doc, sheet, area, command.to_string(), params.to_string())
+    pub fn sheet_command(&self, doc: u64, sheet: u32, area: CellSpan, command: &str, params: serde_json::Value) -> Result<String, MobileError> {
+        self.session.sheet_command(doc, sheet, area, command.to_string(), params.to_string())
     }
 
     pub fn sheet_input(&self, doc: u64, sheet: u32, row: u32, col: u32) -> Result<String, MobileError> {
@@ -985,20 +748,11 @@ impl EngineBridge {
         let mut cur_is_task = false;
         let mut cur_checked = false;
 
-        let flush = |blocks: &mut Vec<SimpleMdBlock>,
-                     kind: &mut Option<&'static str>,
-                     text: &mut String,
-                     is_task: &mut bool,
-                     checked: &mut bool| {
+        let flush = |blocks: &mut Vec<SimpleMdBlock>, kind: &mut Option<&'static str>, text: &mut String, is_task: &mut bool, checked: &mut bool| {
             if let Some(k) = kind.take() {
                 let trimmed = text.trim().to_string();
                 if !trimmed.is_empty() || k == "rule" {
-                    blocks.push(SimpleMdBlock {
-                        kind: k,
-                        text: trimmed,
-                        is_task: *is_task,
-                        checked: *checked,
-                    });
+                    blocks.push(SimpleMdBlock { kind: k, text: trimmed, is_task: *is_task, checked: *checked });
                 }
             }
             text.clear();
@@ -1044,20 +798,9 @@ impl EngineBridge {
                 }
                 Event::Rule => {
                     flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
-                    blocks.push(SimpleMdBlock {
-                        kind: "rule",
-                        text: String::new(),
-                        is_task: false,
-                        checked: false,
-                    });
+                    blocks.push(SimpleMdBlock { kind: "rule", text: String::new(), is_task: false, checked: false });
                 }
-                Event::End(
-                    TagEnd::Heading(_)
-                    | TagEnd::Paragraph
-                    | TagEnd::Item
-                    | TagEnd::BlockQuote(_)
-                    | TagEnd::CodeBlock,
-                ) => {
+                Event::End(TagEnd::Heading(_) | TagEnd::Paragraph | TagEnd::Item | TagEnd::BlockQuote(_) | TagEnd::CodeBlock) => {
                     flush(&mut blocks, &mut cur_kind, &mut cur_text, &mut cur_is_task, &mut cur_checked);
                 }
                 _ => {}
@@ -1074,12 +817,8 @@ impl EngineBridge {
 }
 
 pub fn extract_doc_id(raw: &str) -> Result<u64, MobileError> {
-    let val: Value = serde_json::from_str(raw)
-        .map_err(|e| MobileError::Command(format!("invalid engine response: {e}")))?;
-    val.get("doc")
-        .or_else(|| val.get("id"))
-        .and_then(Value::as_u64)
-        .ok_or_else(|| MobileError::Command("engine did not return a document id".into()))
+    let val: Value = serde_json::from_str(raw).map_err(|e| MobileError::Command(format!("invalid engine response: {e}")))?;
+    val.get("doc").or_else(|| val.get("id")).and_then(Value::as_u64).ok_or_else(|| MobileError::Command("engine did not return a document id".into()))
 }
 
 /// Parse a 1-based page range string such as `""`, `"all"`, `"1,3-5"` safely without panicking.
@@ -1098,30 +837,18 @@ pub fn parse_page_range(spec: &str, max_page: u32) -> Result<Vec<u32>, MobileErr
             continue;
         }
         if let Some((a, b)) = tok.split_once('-') {
-            let start = a
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| MobileError::Command(format!("Invalid page range: {tok}")))?;
-            let end = b
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| MobileError::Command(format!("Invalid page range: {tok}")))?;
+            let start = a.trim().parse::<u32>().map_err(|_| MobileError::Command(format!("Invalid page range: {tok}")))?;
+            let end = b.trim().parse::<u32>().map_err(|_| MobileError::Command(format!("Invalid page range: {tok}")))?;
             if start == 0 || end == 0 || start > end || end > max_page {
-                return Err(MobileError::Command(format!(
-                    "Page range {tok} is out of bounds (1-{max_page})"
-                )));
+                return Err(MobileError::Command(format!("Page range {tok} is out of bounds (1-{max_page})")));
             }
             for p in start..=end {
                 out.insert(p);
             }
         } else {
-            let p = tok
-                .parse::<u32>()
-                .map_err(|_| MobileError::Command(format!("Invalid page number: {tok}")))?;
+            let p = tok.parse::<u32>().map_err(|_| MobileError::Command(format!("Invalid page number: {tok}")))?;
             if p == 0 || p > max_page {
-                return Err(MobileError::Command(format!(
-                    "Page {p} is out of bounds (1-{max_page})"
-                )));
+                return Err(MobileError::Command(format!("Page {p} is out of bounds (1-{max_page})")));
             }
             out.insert(p);
         }
@@ -1133,8 +860,8 @@ pub fn parse_page_range(spec: &str, max_page: u32) -> Result<Vec<u32>, MobileErr
 }
 
 pub struct AddedTextItem {
-    pub page: u32,   // 0-based
-    pub index: u32,  // 1-based per page
+    pub page: u32,  // 0-based
+    pub index: u32, // 1-based per page
     pub text: String,
     pub rect: [f32; 4],
     pub font: String,

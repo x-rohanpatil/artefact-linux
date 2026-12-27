@@ -48,19 +48,9 @@ pub fn open_document_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> 
                 .glob("*.md")
                 .glob("*.txt");
             let pdf_filter = FileFilter::new("PDF Documents").glob("*.pdf");
-            let office_filter = FileFilter::new("Office Documents")
-                .glob("*.docx")
-                .glob("*.pptx")
-                .glob("*.xlsx")
-                .glob("*.odt")
-                .glob("*.ods")
-                .glob("*.csv");
-            let img_filter = FileFilter::new("Images")
-                .glob("*.png")
-                .glob("*.jpg")
-                .glob("*.jpeg")
-                .glob("*.webp")
-                .glob("*.tiff");
+            let office_filter =
+                FileFilter::new("Office Documents").glob("*.docx").glob("*.pptx").glob("*.xlsx").glob("*.odt").glob("*.ods").glob("*.csv");
+            let img_filter = FileFilter::new("Images").glob("*.png").glob("*.jpg").glob("*.jpeg").glob("*.webp").glob("*.tiff");
             let all_filter = FileFilter::new("All Files").glob("*");
 
             OpenFileRequest::default()
@@ -94,20 +84,10 @@ pub fn open_document_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> 
 pub fn open_single_word_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
         let make_req = || {
-            let word_filter = FileFilter::new("Word & Text Documents")
-                .glob("*.docx")
-                .glob("*.doc")
-                .glob("*.odt")
-                .glob("*.rtf")
-                .glob("*.txt")
-                .glob("*.md");
+            let word_filter =
+                FileFilter::new("Word & Text Documents").glob("*.docx").glob("*.doc").glob("*.odt").glob("*.rtf").glob("*.txt").glob("*.md");
             let all_filter = FileFilter::new("All Files").glob("*");
-            OpenFileRequest::default()
-                .title("Select Document to Append")
-                .accept_label("Merge")
-                .multiple(false)
-                .filter(word_filter)
-                .filter(all_filter)
+            OpenFileRequest::default().title("Select Document to Append").accept_label("Merge").multiple(false).filter(word_filter).filter(all_filter)
         };
         let builder = match current_folder.filter(|p| p.is_dir()) {
             Some(folder) => {
@@ -163,12 +143,7 @@ pub fn open_multiple_pdfs_dialog(current_folder: Option<PathBuf>) -> Vec<PathBuf
         let make_req = || {
             let pdf_filter = FileFilter::new("PDF Documents (*.pdf)").glob("*.pdf");
             let all_filter = FileFilter::new("All Files").glob("*");
-            OpenFileRequest::default()
-                .title("Select PDFs to Merge")
-                .accept_label("Select")
-                .multiple(true)
-                .filter(pdf_filter)
-                .filter(all_filter)
+            OpenFileRequest::default().title("Select PDFs to Merge").accept_label("Select").multiple(true).filter(pdf_filter).filter(all_filter)
         };
         let builder = match current_folder.filter(|p| p.is_dir()) {
             Some(folder) => {
@@ -200,12 +175,7 @@ pub fn open_multiple_images_dialog(current_folder: Option<PathBuf>) -> Vec<PathB
                 .glob("*.gif")
                 .glob("*.bmp");
             let all_filter = FileFilter::new("All Files").glob("*");
-            OpenFileRequest::default()
-                .title("Select Images for PDF")
-                .accept_label("Select")
-                .multiple(true)
-                .filter(img_filter)
-                .filter(all_filter)
+            OpenFileRequest::default().title("Select Images for PDF").accept_label("Select").multiple(true).filter(img_filter).filter(all_filter)
         };
         let builder = match current_folder.filter(|p| p.is_dir()) {
             Some(folder) => {
@@ -228,18 +198,10 @@ pub fn open_multiple_images_dialog(current_folder: Option<PathBuf>) -> Vec<PathB
 pub fn open_office_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
         let make_req = || {
-            let office_filter = FileFilter::new("Office Documents (.docx, .xlsx, .pptx, .rtf)")
-                .glob("*.docx")
-                .glob("*.xlsx")
-                .glob("*.pptx")
-                .glob("*.rtf");
+            let office_filter =
+                FileFilter::new("Office Documents (.docx, .xlsx, .pptx, .rtf)").glob("*.docx").glob("*.xlsx").glob("*.pptx").glob("*.rtf");
             let all_filter = FileFilter::new("All Files").glob("*");
-            OpenFileRequest::default()
-                .title("Select Office Document")
-                .accept_label("Select")
-                .multiple(false)
-                .filter(office_filter)
-                .filter(all_filter)
+            OpenFileRequest::default().title("Select Office Document").accept_label("Select").multiple(false).filter(office_filter).filter(all_filter)
         };
         let builder = match current_folder.filter(|p| p.is_dir()) {
             Some(folder) => {
@@ -258,11 +220,7 @@ pub fn open_office_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
 /// Open a native image picker for importing a signature picture (PNG/JPEG/PDF).
 pub fn open_signature_image_dialog() -> Option<PathBuf> {
     futures_lite::future::block_on(async {
-        let img_filter = FileFilter::new("Signature Images (PNG, JPEG, PDF)")
-            .glob("*.png")
-            .glob("*.jpg")
-            .glob("*.jpeg")
-            .glob("*.pdf");
+        let img_filter = FileFilter::new("Signature Images (PNG, JPEG, PDF)").glob("*.png").glob("*.jpg").glob("*.jpeg").glob("*.pdf");
         let req = OpenFileRequest::default()
             .title("Select Signature Image")
             .accept_label("Use Signature")
@@ -280,13 +238,7 @@ pub fn open_signature_image_dialog() -> Option<PathBuf> {
 /// Open a native folder picker for pinning a workspace directory or choosing split output folder.
 pub fn open_folder_dialog_titled(title: &str, accept: &str) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
-        let req = OpenFileRequest::default()
-            .title(title)
-            .accept_label(accept)
-            .directory(true)
-            .send()
-            .await
-            .ok()?;
+        let req = OpenFileRequest::default().title(title).accept_label(accept).directory(true).send().await.ok()?;
         let response = req.response().ok()?;
         let uri = response.uris().first()?;
         file_uri_to_path(uri)
@@ -329,17 +281,12 @@ pub fn share_or_reveal_file(path: &str) -> Result<(), String> {
         return Ok(());
     }
     let target = canon.parent().unwrap_or(canon.as_path());
-    open_path_external(&target.to_string_lossy())
-        .map_err(|e| format!("Could not open file manager: {e}"))
+    open_path_external(&target.to_string_lossy()).map_err(|e| format!("Could not open file manager: {e}"))
 }
 
 /// Launch a file or directory using the desktop's default handler (`xdg-open`).
 pub fn open_path_external(path: &str) -> Result<(), String> {
-    std::process::Command::new("xdg-open")
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not open path: {e}"))
+    std::process::Command::new("xdg-open").arg(path).spawn().map(|_| ()).map_err(|e| format!("Could not open path: {e}"))
 }
 
 /// Detect whether the desktop prefers a dark colour scheme via XDG Portal (`gdbus`),
@@ -372,10 +319,7 @@ pub fn detect_system_dark() -> bool {
         }
     }
     // 2. gsettings color-scheme / gtk-theme fallback
-    if let Ok(out) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-        .output()
-    {
+    if let Ok(out) = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output() {
         if out.status.success() {
             let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
             if s.contains("prefer-dark") {
@@ -386,10 +330,7 @@ pub fn detect_system_dark() -> bool {
             }
         }
     }
-    if let Ok(out) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
-        .output()
-    {
+    if let Ok(out) = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "gtk-theme"]).output() {
         if out.status.success() {
             let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
             if s.contains("dark") {
@@ -443,11 +384,7 @@ fn default_save_folder(preferred: Option<&std::path::Path>) -> Option<PathBuf> {
 
 fn is_dir_writable(dir: &std::path::Path) -> bool {
     let probe = dir.join(format!(".{}-write-probe-{}", crate::models::APP_ID, std::process::id()));
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-    {
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
         Ok(_) => {
             let _ = std::fs::remove_file(&probe);
             true
@@ -461,15 +398,9 @@ pub fn ensure_extension(mut path: PathBuf, required_ext: Option<&str>) -> PathBu
     let Some(ext) = required_ext.map(|e| e.trim_start_matches('.')).filter(|e| !e.is_empty()) else {
         return path;
     };
-    let has_ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| !e.is_empty());
+    let has_ext = path.extension().and_then(|e| e.to_str()).is_some_and(|e| !e.is_empty());
     if !has_ext {
-        let mut name = path
-            .file_name()
-            .map(|n| n.to_os_string())
-            .unwrap_or_default();
+        let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
         name.push(".");
         name.push(ext);
         path.set_file_name(name);
@@ -478,18 +409,10 @@ pub fn ensure_extension(mut path: PathBuf, required_ext: Option<&str>) -> PathBu
 }
 
 /// Open a native save-file dialog with a suggested filename, writable default folder, and filter.
-pub fn save_file_dialog(
-    title: &str,
-    suggested_name: &str,
-    preferred_folder: Option<PathBuf>,
-    extension: Option<&str>,
-) -> Option<PathBuf> {
+pub fn save_file_dialog(title: &str, suggested_name: &str, preferred_folder: Option<PathBuf>, extension: Option<&str>) -> Option<PathBuf> {
     futures_lite::future::block_on(async {
         let make_req = || {
-            let mut req = SaveFileRequest::default()
-                .title(title)
-                .accept_label("Save")
-                .current_name(suggested_name);
+            let mut req = SaveFileRequest::default().title(title).accept_label("Save").current_name(suggested_name);
             if let Some(ext) = extension.map(|e| e.trim_start_matches('.')).filter(|e| !e.is_empty()) {
                 let label = match ext {
                     "md" => "Markdown (*.md)",
@@ -500,9 +423,7 @@ pub fn save_file_dialog(
                     "json" => "Settings Backup (*.json)",
                     _ => "Document",
                 };
-                req = req
-                    .filter(FileFilter::new(label).glob(&format!("*.{ext}")))
-                    .filter(FileFilter::new("All Files").glob("*"));
+                req = req.filter(FileFilter::new(label).glob(&format!("*.{ext}"))).filter(FileFilter::new("All Files").glob("*"));
             }
             req
         };

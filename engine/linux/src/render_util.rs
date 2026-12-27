@@ -24,11 +24,7 @@ pub fn rotate_rendered_image(img: RenderedImage, degrees: i32) -> RenderedImage 
                     dst[d_i..d_i + 4].copy_from_slice(&src[s_i..s_i + 4]);
                 }
             }
-            RenderedImage {
-                width: img.height,
-                height: img.width,
-                rgba: dst,
-            }
+            RenderedImage { width: img.height, height: img.width, rgba: dst }
         }
         180 => {
             let mut dst = vec![0u8; expected];
@@ -41,11 +37,7 @@ pub fn rotate_rendered_image(img: RenderedImage, degrees: i32) -> RenderedImage 
                     dst[d_i..d_i + 4].copy_from_slice(&src[s_i..s_i + 4]);
                 }
             }
-            RenderedImage {
-                width: img.width,
-                height: img.height,
-                rgba: dst,
-            }
+            RenderedImage { width: img.width, height: img.height, rgba: dst }
         }
         270 => {
             let mut dst = vec![0u8; expected];
@@ -57,11 +49,7 @@ pub fn rotate_rendered_image(img: RenderedImage, degrees: i32) -> RenderedImage 
                     dst[d_i..d_i + 4].copy_from_slice(&src[s_i..s_i + 4]);
                 }
             }
-            RenderedImage {
-                width: img.height,
-                height: img.width,
-                rgba: dst,
-            }
+            RenderedImage { width: img.height, height: img.width, rgba: dst }
         }
         _ => img,
     }
@@ -73,21 +61,13 @@ pub fn to_slint_image(img: RenderedImage) -> Image {
     if img.width == 0 || img.height == 0 || img.rgba.len() < expected {
         return Image::default();
     }
-    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-        &img.rgba[..expected],
-        img.width,
-        img.height,
-    );
+    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&img.rgba[..expected], img.width, img.height);
     Image::from_rgba8_premultiplied(buf)
 }
 
 /// A human-friendly file kind badge matching Artefact's Android badges.
 pub fn file_kind_badge(path_or_name: &str) -> &'static str {
-    let ext = std::path::Path::new(path_or_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
+    let ext = std::path::Path::new(path_or_name).extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "pdf" => "PDF",
         "docx" | "docm" | "dotx" | "dotm" => "DOCX",
@@ -170,14 +150,7 @@ pub fn rgb_hex(rgb: u32) -> String {
 
 /// Detect whether the file at `path` is a Markdown file.
 pub fn is_markdown(path: &str) -> bool {
-    matches!(
-        std::path::Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .as_deref(),
-        Some("md" | "markdown")
-    )
+    matches!(std::path::Path::new(path).extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(), Some("md" | "markdown"))
 }
 
 /// Render the opening lines of a `.md` or `.txt` file onto a portrait white page thumbnail.
@@ -223,13 +196,7 @@ pub fn render_text_thumbnail(path: &str, max_side: u32) -> Option<RenderedImage>
     let char_w = 6i32;
     let max_cols = ((w as i32 - pad_x * 2) / char_w).max(12) as usize;
 
-    let draw_text = |pixels: &mut [u8],
-                     mut x: i32,
-                     y_top: i32,
-                     line: &str,
-                     col: [u8; 3],
-                     bold: bool,
-                     limit: usize| {
+    let draw_text = |pixels: &mut [u8], mut x: i32, y_top: i32, line: &str, col: [u8; 3], bold: bool, limit: usize| {
         for ch in line.chars().take(limit) {
             let ascii = normalize_thumb_char(ch);
             if ascii != ' ' {
@@ -340,11 +307,7 @@ pub fn render_text_thumbnail(path: &str, max_side: u32) -> Option<RenderedImage>
         }
     }
 
-    Some(RenderedImage {
-        width: w,
-        height: h,
-        rgba,
-    })
+    Some(RenderedImage { width: w, height: h, rgba })
 }
 
 fn wrap_thumb_line(line: &str, max_cols: usize) -> Vec<String> {
