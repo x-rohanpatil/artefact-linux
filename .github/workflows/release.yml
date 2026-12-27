@@ -1,16 +1,10 @@
-# Release pipeline: pushing a version tag (v0.0.1-beta, v0.2.0, v1.0.0-rc.1, …) builds the APKs
-# (one per ABI: arm64-v8a, armeabi-v7a, x86, x86_64, and a universal one holding all four) signed
-# with the release key and makes them a draft GitHub release named after the tag, with an empty
-# "What's Changed" section. GitHub adds the source archives and each file's SHA-256. Fill that in on
-# GitHub and publish the draft as a normal (not pre-release) release: it becomes the latest release
-# (the app is in beta, so every release is a -beta.N).
+# Linux release pipeline for Paperfall: pushing a version tag (e.g. v1.0.0) builds the
+# native Linux x86_64 release binary, bundles it into
+# paperfall-<tag>-linux-x86_64.tar.gz (binary, paperfall.desktop, icons, install.sh,
+# and license/attribution files), and publishes it to GitHub Releases.
 #
-# A manual run (Actions › Release › Run workflow, on main) is a dry run: it builds the APKs at the
-# version in gradle.properties and keeps them as the run's artifact, and releases nothing.
-#
-# The release key is held in the "release" environment (Settings › Environments), not in the
-# repository's secrets. That environment only runs for v* tags and main, and waits for the owner to
-# approve each run, so a branch someone pushes cannot read the key. Approve only a run you started.
+# A manual run (Actions › Release › Run workflow) builds and uploads the archive as a
+# workflow artifact without publishing a release.
 name: Release
 
 on:
@@ -23,7 +17,6 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  # never cancel a release halfway; a newer push waits its turn
   cancel-in-progress: false
 
 env:
@@ -31,159 +24,118 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  apk:
-    name: APK
+  build-linux:
+    name: Linux x86_64
     runs-on: ubuntu-24.04
-    # The only job that reads the signing key; it comes from this environment's secrets.
-    environment: release
     steps:
       - uses: actions/checkout@v7
 
-      - id: v
-        name: Resolve version
+      - name: Install Linux build dependencies
         run: |
-          listed="$(sed -n 's/^artefact\.version=//p' android/gradle.properties)"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="$listed"; fi
-          if ! printf '%s' "$v" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
-            echo "::error::'$v' is not a version like 1.2.3 or 1.2.3-beta"
-            exit 1
-          fi
-          # the tag must be the version gradle.properties names (F-Droid builds from that file)
-          if [ "$v" != "$listed" ]; then
-            echo "::error::the tag is v$v but gradle.properties says artefact.version=$listed: set it (and artefact.versionCode) before tagging"
-            exit 1
-          fi
-          echo "version=$v" >>"$GITHUB_OUTPUT"
-          echo "### v$v (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcb-render0-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libdbus-1-dev
 
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      # The Gradle the project pins (gradle-wrapper.properties: version and checksum), fetched and
-      # checked here. The runner's own Gradle moves on without notice (9.8.2, then 9.9.1), and the
-      # release must be built with the same Gradle as F-Droid's, which reads the wrapper.
-      - name: Install Gradle
+      - name: Install Rust (pinned channel without Android targets)
         run: |
-          props=android/gradle/wrapper/gradle-wrapper.properties
-          version="$(sed -n 's/^distributionUrl=.*gradle-\([0-9.]*\)-bin\.zip$/\1/p' "$props")"
-          sum="$(sed -n 's/^distributionSha256Sum=//p' "$props")"
-          if [ -z "$version" ] || [ -z "$sum" ]; then
-            echo "::error::gradle-wrapper.properties names no Gradle version and checksum"
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' engine/rust-toolchain.toml)"
+          if [ -z "$channel" ]; then
+            echo "::error::Could not read toolchain channel from engine/rust-toolchain.toml"
             exit 1
           fi
-          zip="$RUNNER_TEMP/gradle-$version-bin.zip"
-          curl -fsSL --retry 4 -o "$zip" "https://github.com/gradle/gradle-distributions/releases/download/v$version/gradle-$version-bin.zip"             || curl -fsSL --retry 4 -o "$zip" "https://services.gradle.org/distributions/gradle-$version-bin.zip"
-          echo "$sum  $zip" | sha256sum -c -
-          unzip -q "$zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/gradle-$version/bin" >>"$GITHUB_PATH"
-          "$RUNNER_TEMP/gradle-$version/bin/gradle" --version | sed -n 's/^Gradle //p'
-
-      # the Rust release and targets rust-toolchain.toml names
-      - name: Install Rust
-        working-directory: engine
-        run: rustup toolchain install
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >>"$GITHUB_ENV"
+          rustc --version
+          cargo --version
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-android
+          key: release-linux-x86_64
           workspaces: engine -> target
 
-      - name: Install cargo-ndk and the Android NDK
+      - name: Build paperfall (release)
+        working-directory: engine
         run: |
-          cargo install cargo-ndk --version 4.1.2 --locked
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
+          cargo build --release -p paperfall --locked
+          strip target/release/paperfall
 
-      - name: Release key
+      - name: Package release archive
         env:
-          KEYSTORE_BASE64: ${{ secrets.CLEARPDF_UPLOAD_STORE_FILE_BASE64 }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d >"$RUNNER_TEMP/clearpdf-upload-key.jks"
-            echo "CLEARPDF_UPLOAD_STORE_FILE=$RUNNER_TEMP/clearpdf-upload-key.jks" >>"$GITHUB_ENV"
-          elif [ "$GITHUB_REF_TYPE" = tag ]; then
-            echo "::error::No release key: a release is never signed with the debug key"
-            exit 1
-          else
-            echo "::warning::No release key: this dry run is signed with the debug key"
+          pkg_name="paperfall-${REF_NAME}-linux-x86_64"
+          stage="$RUNNER_TEMP/$pkg_name"
+          rm -rf "$stage" "$GITHUB_WORKSPACE/dist"
+          mkdir -p "$stage/icons" "$GITHUB_WORKSPACE/dist"
+
+          cp engine/target/release/paperfall "$stage/paperfall"
+          cp engine/linux/paperfall.desktop "$stage/paperfall.desktop"
+          cp engine/linux/assets/paperfall.svg "$stage/paperfall.svg"
+          cp engine/linux/assets/icons/paperfall-*.png "$stage/icons/"
+          cp README.md LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md "$stage/"
+
+          cat >"$stage/install.sh" <<'EOF'
+          #!/bin/sh
+          set -eu
+
+          HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+          BIN_DIR="${HOME}/.local/bin"
+          APP_DIR="${HOME}/.local/share/applications"
+          ICON_BASE="${HOME}/.local/share/icons/hicolor"
+
+          mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_BASE/scalable/apps"
+          install -m 755 "$HERE/paperfall" "$BIN_DIR/paperfall"
+          install -m 644 "$HERE/paperfall.svg" "$ICON_BASE/scalable/apps/paperfall.svg"
+
+          for sz in 32 64 128 256 512; do
+            src="$HERE/icons/paperfall-${sz}.png"
+            if [ -f "$src" ]; then
+              mkdir -p "$ICON_BASE/${sz}x${sz}/apps"
+              install -m 644 "$src" "$ICON_BASE/${sz}x${sz}/apps/paperfall.png"
+            fi
+          done
+
+          sed "s|^Exec=.*|Exec=${BIN_DIR}/paperfall %U|" "$HERE/paperfall.desktop" >"$APP_DIR/paperfall.desktop"
+          chmod 644 "$APP_DIR/paperfall.desktop"
+
+          if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -f -t "$ICON_BASE" >/dev/null 2>&1 || true
+          fi
+          if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
           fi
 
-      # one APK per ABI, Artefact-v<version>-<abi>.apk (arm64-v8a for most phones, armeabi-v7a for
-      # older and low-end ones, x86 and x86_64 for emulators and Chromebooks), then
-      # Artefact-v<version>-universal.apk holding all four. Cargo keeps each ABI's library, so the
-      # universal build compiles nothing again.
-      # The runners' plugin downloads fail now and then ("Plugin ... was not found in any of the
-      # following sources"): the plugins are fetched first, with a few tries, so a network hiccup
-      # doesn't fail the build
-      - name: Fetch Gradle plugins
-        working-directory: android
-        env:
-          CLEARPDF_UPLOAD_STORE_PASSWORD: ${{ secrets.CLEARPDF_UPLOAD_STORE_PASSWORD }}
-          CLEARPDF_UPLOAD_KEY_ALIAS: ${{ secrets.CLEARPDF_UPLOAD_KEY_ALIAS }}
-          CLEARPDF_UPLOAD_KEY_PASSWORD: ${{ secrets.CLEARPDF_UPLOAD_KEY_PASSWORD }}
-        run: |
-          for i in 1 2 3 4; do
-            gradle help --no-daemon --no-configuration-cache -q && exit 0
-            echo "Gradle plugin fetch failed (try $i of 4), trying again"
-            sleep $((i * 20))
-          done
-          exit 1
+          echo "Installed Paperfall to ${BIN_DIR}/paperfall"
+          echo "Ensure ${BIN_DIR} is in your PATH."
+          EOF
+          chmod 755 "$stage/install.sh"
 
-      - name: Build
-        working-directory: android
-        env:
-          VERSION: ${{ steps.v.outputs.version }}
-          CLEARPDF_UPLOAD_STORE_PASSWORD: ${{ secrets.CLEARPDF_UPLOAD_STORE_PASSWORD }}
-          CLEARPDF_UPLOAD_KEY_ALIAS: ${{ secrets.CLEARPDF_UPLOAD_KEY_ALIAS }}
-          CLEARPDF_UPLOAD_KEY_PASSWORD: ${{ secrets.CLEARPDF_UPLOAD_KEY_PASSWORD }}
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-          for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
-            abis="$abi"; [ "$abi" = universal ] && abis="arm64-v8a,armeabi-v7a,x86,x86_64"
-            gradle assembleRelease "-Partefact.abis=$abis" "-Partefact.version=$VERSION" --no-daemon --no-configuration-cache
-            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/Artefact-v$VERSION-$abi.apk"
-          done
-          (cd "$GITHUB_WORKSPACE/dist" && sha256sum ./*.apk)
-
-      - name: APK
-        run: |
-          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
-          # the certificate every earlier release was signed with: an update from any other key can't install
-          expected="$(sed -n 's/^artefact.releaseCertSha256=//p' android/gradle.properties | tr -d ':[:space:]' | tr 'A-F' 'a-f')"
-          echo >>"$GITHUB_STEP_SUMMARY"
-          for apk in dist/*.apk; do
-            certs="$("$apksigner" verify --print-certs "$apk")"
-            if [ "$GITHUB_REF_TYPE" = tag ] && grep -q "CN=Android Debug" <<<"$certs"; then
-              echo "::error::$apk is signed with the debug key"
-              exit 1
-            fi
-            actual="$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$certs" | head -n 1)"
-            if [ "$GITHUB_REF_TYPE" = tag ] && [ -n "$expected" ] && [ "$actual" != "$expected" ]; then
-              echo "::error::$apk is signed with $actual, not the release key $expected: it could not update earlier installs"
-              exit 1
-            fi
-            {
-              echo "    $(basename "$apk")"
-              grep "certificate SHA-256" <<<"$certs" | sed 's/^/      /'
-            } >>"$GITHUB_STEP_SUMMARY"
-          done
+          archive="${pkg_name}.tar.gz"
+          tar -C "$RUNNER_TEMP" -czf "$GITHUB_WORKSPACE/dist/$archive" "$pkg_name"
+          (cd "$GITHUB_WORKSPACE/dist" && sha256sum "$archive" >"${archive}.sha256" && ls -lh && cat "${archive}.sha256")
 
       - uses: actions/upload-artifact@v7
         with:
-          name: release-apk
+          name: paperfall-linux-x86_64
           path: dist/*
           if-no-files-found: error
 
-      - name: Remove the release key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/clearpdf-upload-key.jks"
-
   release:
     name: GitHub Release
-    needs: apk
+    needs: build-linux
     if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
@@ -192,10 +144,25 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: release-apk
+          name: paperfall-linux-x86_64
           path: dist
 
-      - name: Draft the release
+      - name: Publish GitHub Release
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "## What's Changed" -- dist/*
-          echo "Draft **$GITHUB_REF_NAME** is ready: fill in What's Changed and publish it." >>"$GITHUB_STEP_SUMMARY"
+          archive="paperfall-${REF_NAME}-linux-x86_64.tar.gz"
+          notes="$(cat <<EOF
+          ### Install on Linux (x86_64)
+
+          \`\`\`sh
+          tar -xzf ${archive}
+          cd paperfall-${REF_NAME}-linux-x86_64
+          ./install.sh
+          \`\`\`
+
+          Unofficial, independent Linux desktop port of Artefact. See \`README.md\`, \`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`NOTICE\`, and \`ATTRIBUTION.md\` inside the archive.
+          EOF
+          )"
+          gh release create "$REF_NAME" --verify-tag --title "Paperfall $REF_NAME" --generate-notes --notes "$notes" -- dist/*
+          echo "Published **Paperfall $REF_NAME**." >>"$GITHUB_STEP_SUMMARY"
