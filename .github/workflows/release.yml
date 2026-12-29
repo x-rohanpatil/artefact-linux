@@ -1,10 +1,10 @@
-# Linux release pipeline for Paperfall: pushing a version tag (e.g. v1.0.0) builds the
-# native Linux x86_64 release binary, bundles it into
-# paperfall-<tag>-linux-x86_64.tar.gz (binary, paperfall.desktop, icons, install.sh,
-# and license/attribution files), and publishes it to GitHub Releases.
+# Cross-platform release pipeline for Paperfall: pushing a version tag (e.g. v1.0.0) builds
+# native Linux x86_64 and Windows x86_64 release binaries, packages each with icons and
+# license/attribution files (plus paperfall.desktop and install.sh on Linux), and publishes
+# both archives and their .sha256 checksums in one GitHub Release.
 #
-# A manual run (Actions › Release › Run workflow) builds and uploads the archive as a
-# workflow artifact without publishing a release.
+# A manual run (Actions › Release › Run workflow) builds both platforms and uploads the
+# archives as workflow artifacts without publishing a release.
 name: Release
 
 on:
@@ -131,10 +131,74 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  release:
-    name: GitHub Release
-    needs: build-linux
-    if: github.ref_type == 'tag'
+  build-windows:
+    name: Windows x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (pinned channel without Android targets)
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' engine/rust-toolchain.toml)"
+          if [ -z "$channel" ]; then
+            echo "::error::Could not read toolchain channel from engine/rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >>"$GITHUB_ENV"
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-x86_64
+          workspaces: engine -> target
+
+      - name: Build paperfall (release)
+        working-directory: engine
+        run: cargo build --release -p paperfall --locked
+
+      - name: Package release zip
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $safeRef = $env:REF_NAME -replace '[^A-Za-z0-9._-]', '-'
+          $pkgName = "paperfall-$safeRef-windows-x86_64"
+          $stage = Join-Path $env:RUNNER_TEMP $pkgName
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
+
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+          New-Item -ItemType Directory -Path (Join-Path $stage 'icons') | Out-Null
+          New-Item -ItemType Directory -Path $dist | Out-Null
+
+          Copy-Item 'engine/target/release/paperfall.exe' (Join-Path $stage 'paperfall.exe')
+          Copy-Item 'engine/linux/assets/paperfall.svg' (Join-Path $stage 'paperfall.svg')
+          Copy-Item 'engine/linux/assets/icons/paperfall-*.png' (Join-Path $stage 'icons')
+          Copy-Item 'engine/linux/assets/icons/paperfall.ico' (Join-Path $stage 'icons')
+          Copy-Item 'README.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'ATTRIBUTION.md' $stage
+
+          $archive = "$pkgName.zip"
+          $archivePath = Join-Path $dist $archive
+          Compress-Archive -Path $stage -DestinationPath $archivePath -CompressionLevel Optimal
+
+          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $archive" | Set-Content -Path "$archivePath.sha256" -Encoding ascii
+          Get-ChildItem $dist
+          Get-Content "$archivePath.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paperfall-windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -147,22 +211,37 @@ jobs:
           name: paperfall-linux-x86_64
           path: dist
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: paperfall-windows-x86_64
+          path: dist
+
       - name: Publish GitHub Release
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
-          archive="paperfall-${REF_NAME}-linux-x86_64.tar.gz"
+          linux_archive="paperfall-${REF_NAME}-linux-x86_64.tar.gz"
+          windows_archive="paperfall-${REF_NAME}-windows-x86_64.zip"
+          ls -lh dist
           notes="$(cat <<EOF
           ### Install on Linux (x86_64)
 
           \`\`\`sh
-          tar -xzf ${archive}
+          tar -xzf ${linux_archive}
           cd paperfall-${REF_NAME}-linux-x86_64
           ./install.sh
           \`\`\`
 
-          Unofficial, independent Linux desktop port of Artefact. See \`README.md\`, \`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`NOTICE\`, and \`ATTRIBUTION.md\` inside the archive.
+          ### Install on Windows (x86_64)
+
+          Unzip \`${windows_archive}\` and run \`paperfall.exe\`. Windows may show a "Windows protected your PC" warning because the app is unsigned — click **More info**, then **Run anyway**.
+
+          Unofficial, independent desktop port of Artefact. See \`README.md\`, \`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`NOTICE\`, and \`ATTRIBUTION.md\` inside the archive.
           EOF
           )"
-          gh release create "$REF_NAME" --verify-tag --title "Paperfall $REF_NAME" --generate-notes --notes "$notes" -- dist/*
+          gh release create "$REF_NAME" --verify-tag --title "Paperfall $REF_NAME" --generate-notes --notes "$notes" -- \
+            "dist/${linux_archive}" \
+            "dist/${linux_archive}.sha256" \
+            "dist/${windows_archive}" \
+            "dist/${windows_archive}.sha256"
           echo "Published **Paperfall $REF_NAME**." >>"$GITHUB_STEP_SUMMARY"
