@@ -4,6 +4,8 @@
 //! (XDG Desktop Portals) and linked directly to the Artefact Rust core (`artefact-mobile` /
 //! `pdfcraft-*` / WordCraft / DeckCraft / GridCraft / LightCraft) with zero FFI overhead.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod deck_session;
 mod engine_bridge;
 mod models;
@@ -11,7 +13,10 @@ mod portal;
 mod reader_viewport;
 mod render_util;
 mod storage;
+#[cfg(target_os = "linux")]
 mod wayland_gestures;
+#[cfg(target_os = "windows")]
+mod windows_gestures;
 mod worker;
 
 use std::cell::RefCell;
@@ -24,6 +29,7 @@ use std::time::Duration;
 
 use artefact::{CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, OutlineEntry, PageInfo, SearchHit, SheetInfo, SheetStats, TextRange};
 use chrono::Datelike;
+#[cfg(target_os = "linux")]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel, Weak};
@@ -712,6 +718,20 @@ struct AppState {
     last_cursor_canvas_y: f32,
     pinch_active: bool,
     pinch_start_zoom: f32,
+    #[cfg(target_os = "windows")]
+    canvas_origin_x: f32,
+    #[cfg(target_os = "windows")]
+    canvas_origin_y: f32,
+    #[cfg(target_os = "windows")]
+    zoom_target_f: f32,
+    #[cfg(target_os = "windows")]
+    zoom_anchor_x: f32,
+    #[cfg(target_os = "windows")]
+    zoom_anchor_y: f32,
+    #[cfg(target_os = "windows")]
+    zoom_anim_active: bool,
+    #[cfg(target_os = "windows")]
+    zoom_anim_timer: Timer,
     scroll_active: bool,
     scroll_timer: Timer,
     active_sheet: u32,
@@ -2285,6 +2305,19 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
         })
         .collect();
     state.last_visible_key = Some(key);
+    #[cfg(target_os = "windows")]
+    {
+        let existing = ui.get_visible_pages();
+        if let Some(model) = existing.as_any().downcast_ref::<VecModel<PageSliceData>>() {
+            if model.row_count() == slices.len() && slices.iter().enumerate().all(|(i, s)| model.row_data(i).is_some_and(|cur| cur.index == s.index))
+            {
+                for (i, s) in slices.into_iter().enumerate() {
+                    model.set_row_data(i, s);
+                }
+                return;
+            }
+        }
+    }
     ui.set_visible_pages(ModelRc::new(VecModel::from(slices)));
 }
 
@@ -2391,6 +2424,22 @@ fn schedule_visible_renders(
     });
 }
 
+#[cfg(target_os = "windows")]
+fn set_scroll_instant_nosync(ui: &MainWindow, state: &mut AppState, nx: f32, ny: f32) {
+    let cx = nx.clamp(state.scroll_min_x, 0.0);
+    let cy = ny.clamp(state.scroll_min_y, 0.0);
+    state.scroll_active = false;
+    state.scroll_timer.stop();
+    state.scroll_target_x = cx;
+    state.scroll_target_y = cy;
+    state.scroll_last_x = cx;
+    state.scroll_last_y = cy;
+    ui.set_doc_content_x(cx);
+    ui.set_doc_content_y(cy);
+    sync_current_page_from_scroll(ui, state, cx, cy);
+    reveal_thumb(ui, state);
+}
+
 fn set_scroll_instant(ui: &MainWindow, state: &mut AppState, nx: f32, ny: f32) {
     let cx = nx.clamp(state.scroll_min_x, 0.0);
     let cy = ny.clamp(state.scroll_min_y, 0.0);
@@ -2460,6 +2509,9 @@ fn apply_zoom_anchored(ui: &MainWindow, state: &mut AppState, new_zoom_f: f32, a
             let new_cy = nr.y + v * nr.h;
             let nx = (anchor_sx - new_cx).clamp(state.scroll_min_x, 0.0);
             let ny = (anchor_sy - new_cy).clamp(state.scroll_min_y, 0.0);
+            #[cfg(target_os = "windows")]
+            set_scroll_instant_nosync(ui, state, nx, ny);
+            #[cfg(not(target_os = "windows"))]
             set_scroll_instant(ui, state, nx, ny);
         }
     }
@@ -3020,6 +3072,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_view_mode(initial_view_mode);
     ui.set_app_name(models::APP_NAME.into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    #[cfg(target_os = "linux")]
+    ui.set_platform_label("Linux x86_64 · Slint + XDG Desktop Portals (ashpd)".into());
+    #[cfg(target_os = "windows")]
+    ui.set_platform_label("Windows x86_64 · Slint + Native Win32".into());
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    ui.set_platform_label(format!("{} · Slint", std::env::consts::OS).into());
     ui.set_engine_version(engine.version().into());
     ui.set_tool_count(engine.tools().len() as i32);
     ui.set_config_path(paths.config_dir.display().to_string().into());
@@ -3099,6 +3157,20 @@ fn main() -> Result<(), slint::PlatformError> {
         last_cursor_canvas_y: 350.0,
         pinch_active: false,
         pinch_start_zoom: 100.0,
+        #[cfg(target_os = "windows")]
+        canvas_origin_x: 0.0,
+        #[cfg(target_os = "windows")]
+        canvas_origin_y: 0.0,
+        #[cfg(target_os = "windows")]
+        zoom_target_f: 100.0,
+        #[cfg(target_os = "windows")]
+        zoom_anchor_x: 450.0,
+        #[cfg(target_os = "windows")]
+        zoom_anchor_y: 350.0,
+        #[cfg(target_os = "windows")]
+        zoom_anim_active: false,
+        #[cfg(target_os = "windows")]
+        zoom_anim_timer: Timer::default(),
         scroll_active: false,
         scroll_timer: Timer::default(),
         active_sheet: 0,
@@ -5104,6 +5176,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let changed = {
                 let mut s = st.borrow_mut();
+                #[cfg(target_os = "windows")]
+                {
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                }
                 let step = if s.zoom_pct < 200 { 25.0 } else { 50.0 };
                 let target = s.zoom_f + step;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
@@ -5124,6 +5201,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let changed = {
                 let mut s = st.borrow_mut();
+                #[cfg(target_os = "windows")]
+                {
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                }
                 let step = if s.zoom_pct <= 200 { 25.0 } else { 50.0 };
                 let target = s.zoom_f - step;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
@@ -5144,6 +5226,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let changed = {
                 let mut s = st.borrow_mut();
+                #[cfg(target_os = "windows")]
+                {
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                }
                 let target = s.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT) as f32;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
                 reveal_pill(&u, &mut s);
@@ -5167,6 +5254,94 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
+        #[cfg(target_os = "windows")]
+        ui.on_viewer_zoom_at(move |delta_y, screen_x, screen_y, vw, vh| {
+            let Some(u) = ui_w.upgrade() else { return };
+            if delta_y.abs() < f32::EPSILON {
+                return;
+            }
+            let clamped_dy = delta_y.clamp(-120.0, 120.0);
+            // Windows Precision Touchpad pinch sends fine fractional WM_MOUSEWHEEL deltas
+            // (typically |delta_y| < 30); apply those immediately frame-by-frame with 90ms
+            // debounced re-rasterization. Discrete mouse wheel notches (|delta_y| >= 30)
+            // animate smoothly toward the accumulated target anchored under the cursor.
+            if clamped_dy.abs() < 30.0 {
+                let changed = {
+                    let mut s = st.borrow_mut();
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                    s.last_viewport_w = vw;
+                    s.last_viewport_h = vh;
+                    s.last_cursor_canvas_x = screen_x;
+                    s.last_cursor_canvas_y = screen_y;
+                    let factor = (clamped_dy / 220.0).exp();
+                    let target = s.zoom_f * factor;
+                    reveal_pill(&u, &mut s);
+                    apply_zoom_anchored(&u, &mut s, target, screen_x, screen_y)
+                };
+                if changed {
+                    schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                }
+                return;
+            }
+
+            let should_start = {
+                let mut s = st.borrow_mut();
+                s.last_viewport_w = vw;
+                s.last_viewport_h = vh;
+                s.last_cursor_canvas_x = screen_x;
+                s.last_cursor_canvas_y = screen_y;
+                s.zoom_anchor_x = screen_x;
+                s.zoom_anchor_y = screen_y;
+                let base = if s.zoom_anim_active { s.zoom_target_f } else { s.zoom_f };
+                let factor = (clamped_dy / 280.0).exp();
+                s.zoom_target_f = (base * factor).clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                reveal_pill(&u, &mut s);
+                if (s.zoom_target_f - s.zoom_f).abs() < 0.05 {
+                    false
+                } else if !s.zoom_anim_active {
+                    s.zoom_anim_active = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_start {
+                let st_t = st.clone();
+                let w_t = w.clone();
+                let rc_t = rc.clone();
+                let ui_t = ui_w.clone();
+                st.borrow_mut().zoom_anim_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                    let Some(u_b) = ui_t.upgrade() else { return };
+                    let settled = {
+                        let mut s = st_t.borrow_mut();
+                        if !s.zoom_anim_active {
+                            s.zoom_anim_timer.stop();
+                            return;
+                        }
+                        let cur = s.zoom_f;
+                        let target = s.zoom_target_f;
+                        let rem = target - cur;
+                        let ax = s.zoom_anchor_x.clamp(0.0, s.last_viewport_w.max(100.0));
+                        let ay = s.zoom_anchor_y.clamp(0.0, s.last_viewport_h.max(100.0));
+                        if rem.abs() < 0.25 {
+                            s.zoom_anim_active = false;
+                            s.zoom_anim_timer.stop();
+                            apply_zoom_anchored(&u_b, &mut s, target, ax, ay);
+                            true
+                        } else {
+                            let next = cur + rem * 0.35;
+                            apply_zoom_anchored(&u_b, &mut s, next, ax, ay);
+                            false
+                        }
+                    };
+                    if settled {
+                        schedule_visible_renders(&ui_t, &st_t, &w_t, &rc_t, 25);
+                    }
+                });
+            }
+        });
+        #[cfg(not(target_os = "windows"))]
         ui.on_viewer_zoom_at(move |delta_y, screen_x, screen_y, vw, vh| {
             let Some(u) = ui_w.upgrade() else { return };
             if delta_y.abs() < f32::EPSILON {
@@ -8045,47 +8220,163 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Drag-and-drop file opening via winit (X11 / XWayland).
+    #[cfg(target_os = "windows")]
+    {
+        let st = state.clone();
+        ui.on_viewer_canvas_origin_changed(move |cx, cy| {
+            let mut s = st.borrow_mut();
+            s.canvas_origin_x = cx;
+            s.canvas_origin_y = cy;
+        });
+    }
+
+    // Drag-and-drop file opening via winit (and native Windows touch/pinch gestures).
     {
         let st = state.clone();
         let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
-        ui.window().on_winit_window_event(move |_win, event| match event {
-            WindowEvent::HoveredFile(path) => {
-                if let Some(u) = ui_w.upgrade() {
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    u.set_drag_overlay_text(name.into());
-                    u.set_drag_overlay_visible(true);
-                }
-                EventResult::Propagate
-            }
-            WindowEvent::HoveredFileCancelled => {
-                if let Some(u) = ui_w.upgrade() {
-                    u.set_drag_overlay_visible(false);
-                }
-                EventResult::Propagate
-            }
-            WindowEvent::DroppedFile(path) => {
-                if let Some(u) = ui_w.upgrade() {
-                    u.set_drag_overlay_visible(false);
-                    if path.is_file() {
-                        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-                        w.send(WorkerJob::OpenFile { path: abs.to_string_lossy().into_owned(), password: None });
-                    } else {
-                        show_toast(&u, &mut st.borrow_mut(), "Please drop a file, not a folder", true);
+        #[cfg(target_os = "windows")]
+        let mut win_pinch = windows_gestures::WindowsPinch::new();
+        ui.window().on_winit_window_event(move |win, event| {
+            #[cfg(target_os = "windows")]
+            {
+                let pinch_out = match event {
+                    WindowEvent::Touch(touch) => {
+                        let can_zoom = ui_w.upgrade().is_some_and(|u| u.get_active_tab() == 1 && !u.get_presenting() && u.get_doc_kind_id() != 3);
+                        if can_zoom {
+                            win_pinch.on_touch(touch, f64::from(win.scale_factor()))
+                        } else {
+                            let _ = win_pinch.on_touch(touch, f64::from(win.scale_factor()));
+                            (None, false)
+                        }
+                    }
+                    WindowEvent::PinchGesture { delta, phase, .. } => {
+                        let can_zoom = ui_w.upgrade().is_some_and(|u| u.get_active_tab() == 1 && !u.get_presenting() && u.get_doc_kind_id() != 3);
+                        if can_zoom {
+                            let ev = win_pinch.on_pinch_gesture(*delta, *phase);
+                            (ev, ev.is_some())
+                        } else {
+                            (None, false)
+                        }
+                    }
+                    _ => (None, false),
+                };
+                let (maybe_pinch, prevent_default) = pinch_out;
+                if let Some(pinch_ev) = maybe_pinch {
+                    if let Some(u) = ui_w.upgrade() {
+                        match pinch_ev {
+                            windows_gestures::PinchEvent::Begin { center_win } => {
+                                let mut s = st.borrow_mut();
+                                s.zoom_anim_active = false;
+                                s.zoom_anim_timer.stop();
+                                s.pinch_active = true;
+                                s.pinch_start_zoom = s.zoom_f;
+                                if let Some((wx, wy)) = center_win {
+                                    s.last_cursor_canvas_x = (wx - s.canvas_origin_x).clamp(0.0, s.last_viewport_w.max(100.0));
+                                    s.last_cursor_canvas_y = (wy - s.canvas_origin_y).clamp(0.0, s.last_viewport_h.max(100.0));
+                                }
+                            }
+                            windows_gestures::PinchEvent::Update { scale, center_win } => {
+                                let changed = {
+                                    let mut s = st.borrow_mut();
+                                    if !s.pinch_active {
+                                        false
+                                    } else {
+                                        let target = (s.pinch_start_zoom * scale).round().clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                                        let (ax, ay) = match center_win {
+                                            Some((wx, wy)) => {
+                                                let cx = (wx - s.canvas_origin_x).clamp(0.0, s.last_viewport_w.max(100.0));
+                                                let cy = (wy - s.canvas_origin_y).clamp(0.0, s.last_viewport_h.max(100.0));
+                                                s.last_cursor_canvas_x = cx;
+                                                s.last_cursor_canvas_y = cy;
+                                                (cx, cy)
+                                            }
+                                            None => (
+                                                s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0)),
+                                                s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0)),
+                                            ),
+                                        };
+                                        reveal_pill(&u, &mut s);
+                                        apply_zoom_anchored(&u, &mut s, target, ax, ay)
+                                    }
+                                };
+                                if changed {
+                                    schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                                }
+                            }
+                            windows_gestures::PinchEvent::End { cancelled } => {
+                                let restore = {
+                                    let mut s = st.borrow_mut();
+                                    if !s.pinch_active {
+                                        None
+                                    } else {
+                                        s.pinch_active = false;
+                                        if cancelled {
+                                            let prev = s.pinch_start_zoom;
+                                            let ax = s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0));
+                                            let ay = s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0));
+                                            Some((prev, ax, ay))
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                };
+                                if let Some((prev, ax, ay)) = restore {
+                                    let mut s = st.borrow_mut();
+                                    apply_zoom_anchored(&u, &mut s, prev, ax, ay);
+                                }
+                                schedule_visible_renders(&ui_w, &st, &w, &rc, 25);
+                            }
+                        }
                     }
                 }
-                EventResult::PreventDefault
+                if prevent_default {
+                    return EventResult::PreventDefault;
+                }
             }
-            _ => EventResult::Propagate,
+            let _ = (&win, &rc);
+            match event {
+                WindowEvent::HoveredFile(path) => {
+                    if let Some(u) = ui_w.upgrade() {
+                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        u.set_drag_overlay_text(name.into());
+                        u.set_drag_overlay_visible(true);
+                    }
+                    EventResult::Propagate
+                }
+                WindowEvent::HoveredFileCancelled => {
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_drag_overlay_visible(false);
+                    }
+                    EventResult::Propagate
+                }
+                WindowEvent::DroppedFile(path) => {
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_drag_overlay_visible(false);
+                        if path.is_file() {
+                            let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                            w.send(WorkerJob::OpenFile { path: abs.to_string_lossy().into_owned(), password: None });
+                        } else {
+                            show_toast(&u, &mut st.borrow_mut(), "Please drop a file, not a folder", true);
+                        }
+                    }
+                    EventResult::PreventDefault
+                }
+                _ => EventResult::Propagate,
+            }
         });
     }
 
     // Native Wayland two-finger pinch-to-zoom (`zwp_pointer_gestures_v1`) on a dedicated
     // EventQueue polled non-blockingly on the UI thread (graceful no-op on X11 or unsupported compositors).
+    #[cfg(target_os = "linux")]
     let wayland_pinch: Rc<RefCell<Option<wayland_gestures::WaylandPinch>>> = Rc::new(RefCell::new(None));
+    #[cfg(target_os = "linux")]
     let wayland_poll_timer = Timer::default();
+    #[cfg(target_os = "linux")]
     let wayland_attach_timer = Timer::default();
+    #[cfg(target_os = "linux")]
     {
         let wp_slot = wayland_pinch.clone();
         let st = state.clone();
@@ -8113,6 +8404,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = (&st, &w, &rc);
         });
     }
+    #[cfg(target_os = "linux")]
     {
         let wp_slot = wayland_pinch.clone();
         let st = state.clone();
@@ -8191,8 +8483,11 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_modal_backdrop(&ui, &ui_weak, &worker, &backdrop_req_id);
 
     ui.run()?;
+    #[cfg(target_os = "linux")]
     drop(wayland_poll_timer);
+    #[cfg(target_os = "linux")]
     drop(wayland_attach_timer);
+    #[cfg(target_os = "linux")]
     drop(wayland_pinch);
     worker.send(WorkerJob::Shutdown);
     engine.release_memory();
@@ -8449,6 +8744,20 @@ mod tests {
             last_cursor_canvas_y: 0.0,
             pinch_active: false,
             pinch_start_zoom: 100.0,
+            #[cfg(target_os = "windows")]
+            canvas_origin_x: 0.0,
+            #[cfg(target_os = "windows")]
+            canvas_origin_y: 0.0,
+            #[cfg(target_os = "windows")]
+            zoom_target_f: 100.0,
+            #[cfg(target_os = "windows")]
+            zoom_anchor_x: 0.0,
+            #[cfg(target_os = "windows")]
+            zoom_anchor_y: 0.0,
+            #[cfg(target_os = "windows")]
+            zoom_anim_active: false,
+            #[cfg(target_os = "windows")]
+            zoom_anim_timer: Timer::default(),
             scroll_active: false,
             scroll_timer: Timer::default(),
             active_sheet: 0,
@@ -8543,6 +8852,12 @@ mod tests {
         // Visit every top-level page in light, dark, and clean flat modes with non-zero layout & row checks
         ui.window().set_size(slint::PhysicalSize::new(1280, 860));
         ui.set_attribution_text(include_str!("../../../ATTRIBUTION.md").into());
+        #[cfg(target_os = "linux")]
+        ui.set_platform_label("Linux x86_64 · Slint + XDG Desktop Portals (ashpd)".into());
+        #[cfg(target_os = "windows")]
+        ui.set_platform_label("Windows x86_64 · Slint + Native Win32".into());
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        ui.set_platform_label(format!("{} · Slint", std::env::consts::OS).into());
         ui.set_engine_version(engine.version().into());
         ui.set_app_name(models::APP_NAME.into());
         ui.set_app_version(env!("CARGO_PKG_VERSION").into());

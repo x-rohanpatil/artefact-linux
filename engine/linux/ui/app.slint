@@ -105,6 +105,7 @@ export component MainWindow inherits Window {
     in-out property <bool> notes-bar-open: false;
     in property <[SlideThumbRow]> slide-thumbs;
     in property <string> engine-version: "0.14.0";
+    in property <string> platform-label: "Linux x86_64 · Slint + XDG Desktop Portals (ashpd)";
     in property <int> tool-count: 0;
     in property <string> config-path: "";
     in property <string> data-path: "";
@@ -449,6 +450,7 @@ export component MainWindow inherits Window {
     callback viewer-hud-hover-changed(bool);
     callback viewer-cursor-moved(float, float);
     callback viewer-viewport-resized(float, float);
+    callback viewer-canvas-origin-changed(float, float);
     callback viewer-pan-begin();
     callback viewer-pan-delta(float, float);
     callback viewer-pan-end();
@@ -1043,6 +1045,7 @@ export component MainWindow inherits Window {
                         hud-hover-changed(h) => { root.viewer-hud-hover-changed(h); }
                         cursor-moved(cx, cy) => { root.viewer-cursor-moved(cx, cy); }
                         viewport-resized(vw, vh) => { root.viewer-viewport-resized(vw, vh); }
+                        canvas-origin-changed(cx, cy) => { root.viewer-canvas-origin-changed(cx, cy); }
                         pan-begin => { root.viewer-pan-begin(); }
                         pan-delta(dx, dy) => { root.viewer-pan-delta(dx, dy); }
                         pan-end => { root.viewer-pan-end(); }
@@ -1178,6 +1181,7 @@ export component MainWindow inherits Window {
                         config-path: root.config-path;
                         data-path: root.data-path;
                         engine-version: root.engine-version;
+                        platform-label: root.platform-label;
                         attribution-text: root.attribution-text;
                         theme-changed(t) => { root.theme-changed(t); }
                         clean-toggled(v) => { root.clean-toggled(v); }

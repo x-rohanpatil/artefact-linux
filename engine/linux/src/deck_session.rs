@@ -59,6 +59,7 @@ impl DeckSession {
         Arc::clone(&self.pres)
     }
 
+    #[allow(dead_code)]
     pub fn slide_count(&self) -> usize {
         self.pres.slides.len()
     }
@@ -318,6 +319,7 @@ impl DeckSession {
         Ok(touched)
     }
 
+    #[allow(dead_code)]
     pub fn save(&mut self, path: &str) -> Result<(), String> {
         let bytes = deckcraft_pptx::export(&self.pres).map_err(|e| format!("Failed to export .pptx: {e}"))?;
         std::fs::write(path, bytes).map_err(|e| format!("Failed to write {path}: {e}"))?;
@@ -326,12 +328,14 @@ impl DeckSession {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn export_pdf(&self, path: &str) -> Result<(), String> {
         let bytes = deckcraft_pdf::export(&self.pres, &deckcraft_pdf::PdfOptions::default()).map_err(|e| format!("Failed to export PDF: {e}"))?;
         std::fs::write(path, bytes).map_err(|e| format!("Failed to write {path}: {e}"))?;
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn slide_title(&self, idx: usize) -> String {
         self.pres
             .slides

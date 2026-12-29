@@ -18,6 +18,7 @@ const LEGACY_APP_ID: &str = "artefact";
 pub struct AppPaths {
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    #[allow(dead_code)]
     pub cache_dir: PathBuf,
     pub settings_file: PathBuf,
     pub library_file: PathBuf,

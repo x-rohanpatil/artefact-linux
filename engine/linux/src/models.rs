@@ -74,7 +74,16 @@ impl Default for AppSettings {
             confirm_unsaved_close: true,
             remember_last_page: true,
             recents_limit: 40,
-            author_name: std::env::var("USER").unwrap_or_else(|_| "Reader".into()),
+            author_name: {
+                #[cfg(target_os = "linux")]
+                {
+                    std::env::var("USER").unwrap_or_else(|_| "Reader".into())
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "Reader".into())
+                }
+            },
             sidebar_collapsed: false,
             reading_night_mode: false,
             auto_open_last: false,
@@ -131,10 +140,12 @@ pub struct CheckItem {
 }
 
 impl CheckItem {
+    #[allow(dead_code)]
     pub fn new(text: impl Into<String>) -> Self {
         Self { id: Uuid::new_v4().to_string(), text: text.into(), done: false, completed_at: None }
     }
 
+    #[allow(dead_code)]
     pub fn toggle(&mut self) {
         self.done = !self.done;
         self.completed_at = if self.done { Some(chrono::Utc::now().timestamp_millis()) } else { None };
@@ -203,6 +214,7 @@ impl Note {
         }
     }
 
+    #[allow(dead_code)]
     pub fn new_list(title: impl Into<String>, items: Vec<CheckItem>) -> Self {
         let now = chrono::Utc::now().timestamp_millis();
         Self {
@@ -225,6 +237,7 @@ impl Note {
         self.updated = chrono::Utc::now().timestamp_millis();
     }
 
+    #[allow(dead_code)]
     pub fn archive_completed(&mut self) {
         let mut kept = Vec::new();
         let mut done = Vec::new();

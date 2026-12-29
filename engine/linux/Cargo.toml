@@ -33,7 +33,7 @@ deckcraft-fonts = { workspace = true }
 wordcraft-fonts = { workspace = true }
 gridcraft-xlsx = { workspace = true }
 
-# Desktop UI & Linux integration
+# Desktop UI & platform integration
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "compat-1-2",
@@ -42,14 +42,9 @@ slint = { version = "1.19.1", default-features = false, features = [
     "accessibility",
     "unstable-winit-030",
 ] }
-ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "file_chooser"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 dirs = "7.0.0"
-futures-lite = "2"
-arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
-wayland-client = { version = "0.31.15", features = ["system"] }
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
-raw-window-handle = "0.6.2"
+arboard = { version = "3.7.0", default-features = false }
 
 # State, serialization & helpers
 serde = { workspace = true }
@@ -59,8 +54,23 @@ uuid = { version = "1", features = ["v4"] }
 log = { workspace = true }
 thiserror = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "file_chooser"] }
+futures-lite = "2"
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+raw-window-handle = "0.6.2"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = { workspace = true }
+open = "5"
+
 [dev-dependencies]
 i-slint-backend-testing = "1.19.1"
 
 [build-dependencies]
 slint-build = "1.19.1"
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = "0.1"

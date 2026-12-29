@@ -114,6 +114,7 @@ impl EngineBridge {
         Ok(hits)
     }
 
+    #[allow(dead_code)]
     pub fn word_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<String>, MobileError> {
         let Some(range) = self.session.word_at(doc, page, x, y, 8.0)? else {
             return Ok(None);
@@ -586,6 +587,7 @@ impl EngineBridge {
         Ok(raw)
     }
 
+    #[allow(dead_code)]
     pub fn set_metadata(&self, doc: u64, key: &str, value: &str) -> Result<String, MobileError> {
         self.execute("doc_set_info", json!({ "doc": doc, "key": key, "value": value }))
     }
@@ -685,10 +687,12 @@ impl EngineBridge {
         self.word_command(doc, "page.merge", json!({ "path": path }))
     }
 
+    #[allow(dead_code)]
     pub fn word_paragraph_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<WordParagraph>, MobileError> {
         self.session.word_paragraph_at(doc, page, x, y)
     }
 
+    #[allow(dead_code)]
     pub fn word_caret(&self, doc: u64) -> Option<WordCaret> {
         self.session.word_caret(doc)
     }
@@ -739,6 +743,7 @@ impl EngineBridge {
 
     // ---- Markdown (pure Rust pulldown-cmark) ----
 
+    #[allow(dead_code)]
     pub fn parse_markdown(&self, source: &str) -> Vec<SimpleMdBlock> {
         let opts = Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
         let parser = Parser::new_ext(source, opts);
@@ -864,12 +869,14 @@ pub struct AddedTextItem {
     pub index: u32, // 1-based per page
     pub text: String,
     pub rect: [f32; 4],
+    #[allow(dead_code)]
     pub font: String,
     pub size: f32,
     pub bold: bool,
     pub italic: bool,
 }
 
+#[allow(dead_code)]
 pub struct SimpleMdBlock {
     pub kind: &'static str,
     pub text: String,

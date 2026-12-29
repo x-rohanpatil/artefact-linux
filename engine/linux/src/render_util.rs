@@ -144,6 +144,7 @@ pub fn col_label(mut col: u32) -> String {
 }
 
 /// Format RGB triple (0..=1) or `0xRRGGBB` into `#RRGGBB`.
+#[allow(dead_code)]
 pub fn rgb_hex(rgb: u32) -> String {
     format!("#{:06X}", rgb & 0x00FF_FFFF)
 }
