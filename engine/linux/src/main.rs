@@ -650,6 +650,8 @@ struct AppState {
     settings: AppSettings,
     library: LibraryData,
     thumbs: HashMap<String, Image>,
+    failed_thumbs: HashSet<String>,
+    skeleton_timer: Timer,
     open_docs: Vec<OpenDocTab>,
     active_doc_idx: Option<usize>,
     pending_close_doc_idx: Option<usize>,
@@ -937,6 +939,23 @@ fn sync_workspaces(ui: &MainWindow, state: &AppState) {
     ui.set_workspaces(ModelRc::new(VecModel::from(rows)));
 }
 
+const SKELETON_PULSE_TIMEOUT_MS: u64 = 3000;
+
+fn start_skeleton_pulse(ui: &MainWindow, state: &mut AppState) {
+    if state.settings.reduce_motion || state.settings.clean_appearance {
+        state.skeleton_timer.stop();
+        ui.set_skeleton_pulse(false);
+        return;
+    }
+    ui.set_skeleton_pulse(true);
+    let weak = ui.as_weak();
+    state.skeleton_timer.start(TimerMode::SingleShot, Duration::from_millis(SKELETON_PULSE_TIMEOUT_MS), move || {
+        if let Some(w) = weak.upgrade() {
+            w.set_skeleton_pulse(false);
+        }
+    });
+}
+
 fn sync_dashboard(ui: &MainWindow, state: &AppState) {
     let q = state.desk_search.trim().to_ascii_lowercase();
     let recents: Vec<RecentCardData> = state
@@ -967,6 +986,7 @@ fn sync_dashboard(ui: &MainWindow, state: &AppState) {
                 },
                 pinned: r.pinned,
                 has_thumb: thumb.is_some(),
+                thumb_failed: state.failed_thumbs.contains(&r.path),
                 thumb: thumb.cloned().unwrap_or_default(),
             }
         })
@@ -2672,6 +2692,8 @@ fn handle_worker_event(
             let path = info.path.clone().unwrap_or_default();
             if !path.is_empty() {
                 record_recent(&mut st, &info, &path);
+                st.failed_thumbs.remove(&path);
+                start_skeleton_pulse(&ui, &mut st);
                 worker.send(WorkerJob::RenderThumbnail { path: path.clone(), max_side: 320 });
             }
             // Snapshot currently active document before switching to the new tab
@@ -2798,7 +2820,12 @@ fn handle_worker_event(
             show_toast(&ui, &mut st, format!("Render failed: {error}"), true);
         }
         WorkerEvent::ThumbnailReady { path, image } => {
+            st.failed_thumbs.remove(&path);
             st.thumbs.insert(path, to_slint_image(image));
+            sync_dashboard(&ui, &st);
+        }
+        WorkerEvent::ThumbnailFailed { path } => {
+            st.failed_thumbs.insert(path);
             sync_dashboard(&ui, &st);
         }
         WorkerEvent::SheetLoaded { doc_id, sheet, info, col_widths_pt, cells } => {
@@ -3138,6 +3165,8 @@ fn main() -> Result<(), slint::PlatformError> {
         settings,
         library,
         thumbs: HashMap::new(),
+        failed_thumbs: HashSet::new(),
+        skeleton_timer: Timer::default(),
         open_docs: Vec::new(),
         active_doc_idx: None,
         pending_close_doc_idx: None,
@@ -3276,10 +3305,27 @@ fn main() -> Result<(), slint::PlatformError> {
     worker.send(WorkerJob::DetectSystemDark);
 
     // Queue thumbnails for existing recent files
-    for r in state.borrow().library.recents.iter().take(12) {
-        if std::path::Path::new(&r.path).is_file() {
-            worker.send(WorkerJob::RenderThumbnail { path: r.path.clone(), max_side: 320 });
+    {
+        let mut st = state.borrow_mut();
+        let paths: Vec<String> = st.library.recents.iter().take(12).map(|r| r.path.clone()).collect();
+        let mut any_queued = false;
+        for p in paths {
+            if std::path::Path::new(&p).is_file() {
+                worker.send(WorkerJob::RenderThumbnail { path: p, max_side: 320 });
+                any_queued = true;
+            } else {
+                st.failed_thumbs.insert(p);
+            }
         }
+        // Recents beyond the initial batch are not queued at startup; mark them static.
+        let extra: Vec<String> = st.library.recents.iter().skip(12).map(|r| r.path.clone()).collect();
+        for p in extra {
+            st.failed_thumbs.insert(p);
+        }
+        if any_queued {
+            start_skeleton_pulse(&ui, &mut st);
+        }
+        sync_dashboard(&ui, &st);
     }
 
     // CLI file argument: `paperfall path/to/file.pdf`
@@ -3549,6 +3595,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if next {
                 let mut s = st.borrow_mut();
                 sync_slide_thumbs(&u, &mut s);
+                start_skeleton_pulse(&u, &mut s);
                 dispatch_slide_thumbs(&mut s, &w, &rc);
             }
         });
@@ -3908,9 +3955,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = st.borrow_mut();
                 s.settings.reduce_motion = v;
                 let _ = s.paths.save_settings(&s.settings);
+                if v {
+                    s.skeleton_timer.stop();
+                }
             }
             if let Some(u) = ui_w.upgrade() {
                 u.set_reduce_motion(v);
+                if v {
+                    u.set_skeleton_pulse(false);
+                }
             }
         });
     }
@@ -6077,6 +6130,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             };
             if should_open {
+                start_skeleton_pulse(&u, &mut s);
                 u.set_page_manager_open(true);
             }
         });
@@ -8786,6 +8840,8 @@ mod tests {
             settings: AppSettings::default(),
             library,
             thumbs: HashMap::new(),
+        failed_thumbs: HashSet::new(),
+        skeleton_timer: Timer::default(),
             open_docs: Vec::new(),
             active_doc_idx: None,
             pending_close_doc_idx: None,

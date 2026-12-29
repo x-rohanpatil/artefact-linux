@@ -909,7 +909,7 @@ export component ViewerView inherits VerticalLayout {
                                         padding: 8px;
                                         spacing: 5px;
                                         alignment: center;
-                                        property <float> pulse: (Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                                        property <float> pulse: (!Theme.skeleton-pulse || Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
                                         Rectangle { width: 42%; height: 4px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.35); opacity: parent.pulse; }
                                         Rectangle { width: 82%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }
                                         Rectangle { width: 68%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }

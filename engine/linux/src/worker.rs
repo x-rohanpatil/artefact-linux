@@ -232,6 +232,9 @@ pub enum WorkerEvent {
         path: String,
         image: RenderedImage,
     },
+    ThumbnailFailed {
+        path: String,
+    },
     SheetLoaded {
         doc_id: u64,
         sheet: u32,
@@ -690,6 +693,8 @@ impl WorkerPool {
                         };
                         if let Some(image) = image {
                             on_event(WorkerEvent::ThumbnailReady { path, image });
+                        } else {
+                            on_event(WorkerEvent::ThumbnailFailed { path });
                         }
                     }
                     WorkerJob::LoadSheet { doc_id, sheet, row0, rows, col0, cols } => {

@@ -73,6 +73,7 @@ export component MainWindow inherits Window {
     in-out property <bool> clean-appearance: false;
     in-out property <int> glass-intensity: 2;
     in-out property <bool> reduce-motion: false;
+    in-out property <bool> skeleton-pulse: false;
     in-out property <int> ui-scale-pct: 100;
     in-out property <bool> toolbar-labels: true;
     in-out property <bool> system-font: false;
@@ -557,6 +558,7 @@ export component MainWindow inherits Window {
     changed clean-appearance => { Theme.clean = root.clean-appearance; }
     changed glass-intensity => { Theme.glass-intensity = root.glass-intensity; }
     changed reduce-motion => { Theme.reduce-motion = root.reduce-motion; }
+    changed skeleton-pulse => { Theme.skeleton-pulse = root.skeleton-pulse; }
     changed ui-scale-pct => { Theme.ui-scale = root.ui-scale-pct / 100.0; }
     changed toolbar-labels => { Theme.toolbar-labels = root.toolbar-labels; }
     changed system-font => { Theme.system-font = root.system-font; }
@@ -568,6 +570,7 @@ export component MainWindow inherits Window {
         Theme.clean = root.clean-appearance;
         Theme.glass-intensity = root.glass-intensity;
         Theme.reduce-motion = root.reduce-motion;
+        Theme.skeleton-pulse = root.skeleton-pulse;
         Theme.ui-scale = root.ui-scale-pct / 100.0;
         Theme.toolbar-labels = root.toolbar-labels;
         Theme.system-font = root.system-font;
@@ -1567,7 +1570,7 @@ export component MainWindow inherits Window {
                                             padding: 8px;
                                             spacing: 5px;
                                             alignment: center;
-                                            property <float> pulse: (Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
+                                            property <float> pulse: (!Theme.skeleton-pulse || Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
                                             Rectangle { width: 62%; height: 3.5px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.32); opacity: parent.pulse; }
                                             Rectangle { width: 88%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
                                             Rectangle { width: 72%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
