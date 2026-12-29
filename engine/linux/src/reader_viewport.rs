@@ -193,7 +193,7 @@ impl PageCache {
         if !slide_notes.is_empty() {
             self.slide_notes.insert((doc_id, page), slide_notes);
         }
-        self.evict_if_needed(doc_id, keep_pages);
+        self.evict_if_needed(doc_id, keep_pages, bucket);
     }
 
     pub fn has_exact(&self, doc_id: u64, page: u32, bucket: i32) -> bool {
@@ -284,14 +284,35 @@ impl PageCache {
         self.slide_notes.get(&(doc_id, page)).map(String::as_str)
     }
 
-    fn evict_if_needed(&mut self, active_doc: u64, keep_pages: &[u32]) {
+    fn evict_if_needed(&mut self, active_doc: u64, keep_pages: &[u32], keep_bucket: i32) {
         if self.total_bytes <= CACHE_BUDGET_BYTES {
             return;
+        }
+        // Protect at most one bucket per visible page (preferring `keep_bucket`, else closest)
+        // so zooming through multiple buckets never pins all of them in RAM.
+        let mut protected: HashSet<(u64, u32, i32)> = HashSet::with_capacity(keep_pages.len());
+        for &p in keep_pages {
+            let exact = (active_doc, p, keep_bucket);
+            if self.entries.contains_key(&exact) {
+                protected.insert(exact);
+            } else if let Some(best) = self
+                .entries
+                .keys()
+                .filter(|(d, page, _)| *d == active_doc && *page == p)
+                .copied()
+                .min_by_key(|&(_, _, b)| {
+                    let diff = (b - keep_bucket).abs();
+                    let penalty = if b < keep_bucket { 1 } else { 0 };
+                    (diff, penalty)
+                })
+            {
+                protected.insert(best);
+            }
         }
         let mut candidates: Vec<((u64, u32, i32), u64, usize)> = self
             .entries
             .iter()
-            .filter(|&(&(d, p, _), _)| !(d == active_doc && keep_pages.contains(&p)))
+            .filter(|&(k, _)| !protected.contains(k))
             .map(|(&k, v)| (k, v.last_used, v.byte_size))
             .collect();
         candidates.sort_by_key(|&(_, last_used, _)| last_used);
@@ -301,6 +322,7 @@ impl PageCache {
             }
             if self.entries.remove(&k).is_some() {
                 self.total_bytes = self.total_bytes.saturating_sub(size);
+                self.stale_keys.remove(&k);
             }
         }
     }

@@ -217,6 +217,7 @@ pub enum WorkerEvent {
         page: u32,
         zoom_bucket: i32,
         request_id: u64,
+        epoch: u64,
         image: RenderedImage,
         page_text: String,
         slide_notes: String,
@@ -623,13 +624,16 @@ impl WorkerPool {
                         if let Some(pres) = deck_pres {
                             match crate::deck_session::render_slide_rotated(&pres, page, scale, rotation_deg) {
                                 Ok(image) => {
+                                    if epoch < worker_epoch.load(Ordering::Relaxed) {
+                                        continue;
+                                    }
                                     let slide_notes = pres.slides.get(page as usize).map(|s| s.notes.text().trim().to_string()).unwrap_or_default();
                                     let page_text = pres
                                         .slides
                                         .get(page as usize)
                                         .map(|s| s.shapes.iter().filter_map(|sh| sh.text.as_ref()).map(|tb| tb.text()).collect::<Vec<_>>().join("\n"))
                                         .unwrap_or_default();
-                                    on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, image, page_text, slide_notes });
+                                    on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, epoch, image, page_text, slide_notes });
                                 }
                                 Err(error) => on_event(WorkerEvent::PageRenderFailed { doc_id, page, zoom_bucket, error }),
                             }
@@ -637,6 +641,9 @@ impl WorkerPool {
                         }
                         match engine.render_page(doc_id, page, scale) {
                             Ok(raw_image) => {
+                                if epoch < worker_epoch.load(Ordering::Relaxed) {
+                                    continue;
+                                }
                                 let mut image =
                                     if rotation_deg != 0 { crate::render_util::rotate_rendered_image(raw_image, rotation_deg) } else { raw_image };
                                 if kind == DocumentKind::Pdf && worker_invert.load(Ordering::Acquire) {
@@ -645,7 +652,7 @@ impl WorkerPool {
                                 let page_text = engine.page_text(doc_id, page).unwrap_or_default();
                                 let slide_notes =
                                     if kind == DocumentKind::Slides { engine.slide_notes(doc_id, page).unwrap_or_default() } else { String::new() };
-                                on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, image, page_text, slide_notes });
+                                on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, epoch, image, page_text, slide_notes });
                             }
                             Err(e) => on_event(WorkerEvent::PageRenderFailed { doc_id, page, zoom_bucket, error: e.to_string() }),
                         }
@@ -730,7 +737,8 @@ impl WorkerPool {
                                     } else {
                                         String::new()
                                     };
-                                    on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, image, page_text, slide_notes });
+                                    let epoch = worker_epoch.load(Ordering::Relaxed);
+                                    on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, epoch, image, page_text, slide_notes });
                                 }
                             }
                         }

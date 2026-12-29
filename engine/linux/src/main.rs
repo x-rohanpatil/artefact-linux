@@ -695,6 +695,7 @@ struct AppState {
     current_page: u32,
     zoom_pct: i32,
     zoom_f: f32,
+    zoom_settling: bool,
     settle_render_timer: Timer,
     pill_hide_timer: Timer,
     thumb_hide_timer: Timer,
@@ -1528,6 +1529,7 @@ fn activate_doc_tab(ui: &MainWindow, state: &mut AppState, idx: usize, worker: &
     let tab_deck = tab.deck_session.clone();
 
     state.settle_render_timer.stop();
+    state.zoom_settling = false;
     state.scroll_active = false;
     state.scroll_timer.stop();
     state.active_doc_idx = Some(idx);
@@ -2363,19 +2365,34 @@ fn dispatch_visible_renders(ui: &MainWindow, state: &mut AppState, worker: &Work
     let (visible, _) = active_pages_window(state, vx, vy);
     let target_bucket = zoom_bucket(state.zoom_pct);
     let page_count = state.doc_pages.len() as u32;
-
-    // Build priority queue: visible pages (center-first) + ±2 neighbor prefetch
-    let mut queue = visible.clone();
-    if let (Some(&min_p), Some(&max_p)) = (visible.iter().min(), visible.iter().max()) {
-        for off in 1..=2u32 {
-            if let Some(next_p) = max_p.checked_add(off).filter(|&p| p < page_count) {
-                if !queue.contains(&next_p) {
-                    queue.push(next_p);
-                }
+    let zoom_active = state.zoom_settling
+        || state.pinch_active
+        || {
+            #[cfg(target_os = "windows")]
+            {
+                state.zoom_anim_active
             }
-            if let Some(prev_p) = min_p.checked_sub(off) {
-                if !queue.contains(&prev_p) {
-                    queue.push(prev_p);
+            #[cfg(not(target_os = "windows"))]
+            {
+                false
+            }
+        };
+
+    // Build priority queue: visible pages (center-first). Prefetch ±2 neighbors only when
+    // zoom has settled and zoom is at or below 200%.
+    let mut queue = visible.clone();
+    if !zoom_active && target_bucket <= 200 {
+        if let (Some(&min_p), Some(&max_p)) = (visible.iter().min(), visible.iter().max()) {
+            for off in 1..=2u32 {
+                if let Some(next_p) = max_p.checked_add(off).filter(|&p| p < page_count) {
+                    if !queue.contains(&next_p) {
+                        queue.push(next_p);
+                    }
+                }
+                if let Some(prev_p) = min_p.checked_sub(off) {
+                    if !queue.contains(&prev_p) {
+                        queue.push(prev_p);
+                    }
                 }
             }
         }
@@ -2406,6 +2423,15 @@ fn dispatch_visible_renders(ui: &MainWindow, state: &mut AppState, worker: &Work
     ui.set_zoom_pct(state.zoom_pct);
 }
 
+const ZOOM_SETTLE_DEBOUNCE_MS: u64 = 150;
+
+fn cancel_renders_for_zoom(state: &mut AppState, worker: &WorkerPool) {
+    state.zoom_settling = true;
+    state.settle_render_timer.stop();
+    state.page_cache.clear_in_flight();
+    worker.bump_render_epoch();
+}
+
 fn schedule_visible_renders(
     ui_weak: &Weak<MainWindow>,
     state: &Rc<RefCell<AppState>>,
@@ -2420,6 +2446,7 @@ fn schedule_visible_renders(
     state.borrow_mut().settle_render_timer.start(TimerMode::SingleShot, Duration::from_millis(delay_ms), move || {
         let Some(u) = ui_t.upgrade() else { return };
         let mut s = st_t.borrow_mut();
+        s.zoom_settling = false;
         dispatch_visible_renders(&u, &mut s, &w_t, &rc_t);
     });
 }
@@ -2710,8 +2737,19 @@ fn handle_worker_event(
             activate_doc_tab(&ui, &mut st, new_idx, worker, req_counter);
             sync_form_fields(&ui, &mut st, engine);
         }
-        WorkerEvent::PageRendered { doc_id, page, zoom_bucket: rendered_bucket, request_id: _, image, page_text, slide_notes } => {
+        WorkerEvent::PageRendered { doc_id, page, zoom_bucket: rendered_bucket, request_id: _, epoch: rendered_epoch, image, page_text, slide_notes } => {
             st.page_cache.finish_in_flight(doc_id, page, rendered_bucket);
+            let is_thumb_or_present =
+                (rendered_bucket == 50 && (ui.get_slide_strip_open() || ui.get_page_manager_open()))
+                || (rendered_bucket == 200 && ui.get_presenting());
+            let target_bucket = zoom_bucket(st.zoom_pct);
+            let stale_epoch = rendered_epoch < worker.current_render_epoch();
+            let stale_bucket = st.active_doc.as_ref().map(|d| d.id) == Some(doc_id)
+                && !is_thumb_or_present
+                && rendered_bucket != target_bucket;
+            if (stale_epoch && !is_thumb_or_present) || stale_bucket {
+                return;
+            }
             let byte_size = image.rgba.len();
             let slint_img = to_slint_image(image);
             let (visible, _) = if st.active_doc.as_ref().map(|d| d.id) == Some(doc_id) {
@@ -2741,7 +2779,6 @@ fn handle_worker_event(
             if (st.thumb_dragging || ui.get_thumb_preview_visible()) && page == ui.get_thumb_preview_page().max(0) as u32 {
                 sync_thumb_preview(&ui, &mut st, page);
             }
-            let target_bucket = zoom_bucket(st.zoom_pct);
             let still_missing = visible.iter().any(|&p| !st.page_cache.has_exact(doc_id, p, target_bucket));
             ui.set_rendering(still_missing);
             if page == st.current_page {
@@ -3134,6 +3171,7 @@ fn main() -> Result<(), slint::PlatformError> {
         current_page: 0,
         zoom_pct: 100,
         zoom_f: 100.0,
+        zoom_settling: false,
         settle_render_timer: Timer::default(),
         pill_hide_timer: Timer::default(),
         thumb_hide_timer: Timer::default(),
@@ -5184,11 +5222,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let step = if s.zoom_pct < 200 { 25.0 } else { 50.0 };
                 let target = s.zoom_f + step;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
+                cancel_renders_for_zoom(&mut s, &w);
                 reveal_pill(&u, &mut s);
                 apply_zoom_anchored(&u, &mut s, target, sx, sy)
             };
             if changed {
-                schedule_visible_renders(&ui_w, &st, &w, &rc, 80);
+                schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
+            } else {
+                st.borrow_mut().zoom_settling = false;
             }
         });
     }
@@ -5209,11 +5250,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let step = if s.zoom_pct <= 200 { 25.0 } else { 50.0 };
                 let target = s.zoom_f - step;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
+                cancel_renders_for_zoom(&mut s, &w);
                 reveal_pill(&u, &mut s);
                 apply_zoom_anchored(&u, &mut s, target, sx, sy)
             };
             if changed {
-                schedule_visible_renders(&ui_w, &st, &w, &rc, 80);
+                schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
+            } else {
+                st.borrow_mut().zoom_settling = false;
             }
         });
     }
@@ -5233,11 +5277,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let target = s.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT) as f32;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
+                cancel_renders_for_zoom(&mut s, &w);
                 reveal_pill(&u, &mut s);
                 apply_zoom_anchored(&u, &mut s, target, sx, sy)
             };
             if changed {
-                schedule_visible_renders(&ui_w, &st, &w, &rc, 40);
+                schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
+            } else {
+                st.borrow_mut().zoom_settling = false;
             }
         });
     }
@@ -5276,11 +5323,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.last_cursor_canvas_y = screen_y;
                     let factor = (clamped_dy / 220.0).exp();
                     let target = s.zoom_f * factor;
+                    cancel_renders_for_zoom(&mut s, &w);
                     reveal_pill(&u, &mut s);
                     apply_zoom_anchored(&u, &mut s, target, screen_x, screen_y)
                 };
                 if changed {
-                    schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                    schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
+                } else {
+                    st.borrow_mut().zoom_settling = false;
                 }
                 return;
             }
@@ -5296,8 +5346,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let base = if s.zoom_anim_active { s.zoom_target_f } else { s.zoom_f };
                 let factor = (clamped_dy / 280.0).exp();
                 s.zoom_target_f = (base * factor).clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                cancel_renders_for_zoom(&mut s, &w);
                 reveal_pill(&u, &mut s);
                 if (s.zoom_target_f - s.zoom_f).abs() < 0.05 {
+                    s.zoom_settling = false;
                     false
                 } else if !s.zoom_anim_active {
                     s.zoom_anim_active = true;
@@ -5336,7 +5388,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                     };
                     if settled {
-                        schedule_visible_renders(&ui_t, &st_t, &w_t, &rc_t, 25);
+                        schedule_visible_renders(&ui_t, &st_t, &w_t, &rc_t, ZOOM_SETTLE_DEBOUNCE_MS);
                     }
                 });
             }
@@ -5356,11 +5408,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 let clamped_dy = delta_y.clamp(-120.0, 120.0);
                 let factor = (clamped_dy / 220.0).exp();
                 let target = s.zoom_f * factor;
+                cancel_renders_for_zoom(&mut s, &w);
                 reveal_pill(&u, &mut s);
                 apply_zoom_anchored(&u, &mut s, target, screen_x, screen_y)
             };
             if changed {
-                schedule_visible_renders(&ui_w, &st, &w, &rc, 75);
+                schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
+            } else {
+                st.borrow_mut().zoom_settling = false;
             }
         });
     }
@@ -8272,6 +8327,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 s.zoom_anim_timer.stop();
                                 s.pinch_active = true;
                                 s.pinch_start_zoom = s.zoom_f;
+                                cancel_renders_for_zoom(&mut s, &w);
                                 if let Some((wx, wy)) = center_win {
                                     s.last_cursor_canvas_x = (wx - s.canvas_origin_x).clamp(0.0, s.last_viewport_w.max(100.0));
                                     s.last_cursor_canvas_y = (wy - s.canvas_origin_y).clamp(0.0, s.last_viewport_h.max(100.0));
@@ -8297,12 +8353,13 @@ fn main() -> Result<(), slint::PlatformError> {
                                                 s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0)),
                                             ),
                                         };
+                                        cancel_renders_for_zoom(&mut s, &w);
                                         reveal_pill(&u, &mut s);
                                         apply_zoom_anchored(&u, &mut s, target, ax, ay)
                                     }
                                 };
                                 if changed {
-                                    schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                                    schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
                                 }
                             }
                             windows_gestures::PinchEvent::End { cancelled } => {
@@ -8326,7 +8383,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                     let mut s = st.borrow_mut();
                                     apply_zoom_anchored(&u, &mut s, prev, ax, ay);
                                 }
-                                schedule_visible_renders(&ui_w, &st, &w, &rc, 25);
+                                schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
                             }
                         }
                     }
@@ -8433,6 +8490,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let mut s = st.borrow_mut();
                         s.pinch_active = true;
                         s.pinch_start_zoom = s.zoom_f;
+                        cancel_renders_for_zoom(&mut s, &w);
                     }
                     wayland_gestures::PinchEvent::Update { scale } => {
                         let changed = {
@@ -8443,12 +8501,13 @@ fn main() -> Result<(), slint::PlatformError> {
                                 let target = (s.pinch_start_zoom * scale).round().clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
                                 let ax = s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0));
                                 let ay = s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0));
+                                cancel_renders_for_zoom(&mut s, &w);
                                 reveal_pill(&u, &mut s);
                                 apply_zoom_anchored(&u, &mut s, target, ax, ay)
                             }
                         };
                         if changed {
-                            schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                            schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
                         }
                     }
                     wayland_gestures::PinchEvent::End { cancelled } => {
@@ -8472,7 +8531,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             let mut s = st.borrow_mut();
                             apply_zoom_anchored(&u, &mut s, prev, ax, ay);
                         }
-                        schedule_visible_renders(&ui_w, &st, &w, &rc, 25);
+                        schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
                     }
                     _ => {}
                 }
@@ -8721,6 +8780,7 @@ mod tests {
             current_page: 0,
             zoom_pct: 100,
             zoom_f: 100.0,
+            zoom_settling: false,
             settle_render_timer: Timer::default(),
             pill_hide_timer: Timer::default(),
             thumb_hide_timer: Timer::default(),
