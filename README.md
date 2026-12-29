@@ -46,18 +46,6 @@ Prebuilt binaries for **Linux (x86_64)** and **Windows 10/11 (x86_64)** are avai
 - **Desk & notes:** recent documents, notes, checklists, and sticky notes stored locally (`~/.config/paperfall` and `~/.local/share/paperfall` on Linux; `%APPDATA%\paperfall` and `%LOCALAPPDATA%\paperfall` on Windows).
 - **Desktop integration:** Ctrl+scroll zoom, collapsible sidebar, `F11` fullscreen reading, native file dialogs (XDG portals on Linux, native Win32 dialogs on Windows), and native two-finger pinch zoom on Wayland.
 
-## Roadmap
-
-- [x] Native Linux (x86_64) build
-- [x] Native Windows 10/11 (x86_64) build
-- [x] Release packaging: app icons, stripped Linux binary, Windows `.zip`, and SHA-256 checksums
-- [ ] Code signing for Windows builds
-- [ ] Arch Linux `PKGBUILD`
-- [ ] macOS builds
-- [ ] PDF compress tool
-- [ ] Photo editor UI on top of LightCraft
-- [ ] OCR and QR tools
-- [ ] Glass effect polish and smoother animations
 
 ## Build from Source
 
