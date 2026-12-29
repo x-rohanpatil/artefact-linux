@@ -6204,11 +6204,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 } else {
                     s.page_manager_selected.clear();
                     sync_page_manager(&u, &mut s);
+                    start_skeleton_pulse(&u, &mut s);
                     true
                 }
             };
             if should_open {
-                start_skeleton_pulse(&u, &mut s);
                 u.set_page_manager_open(true);
             }
         });
