@@ -185,4 +185,11 @@ export global Theme {
     out property <length> radius-lg: 20px;
     out property <length> radius-card: 24px;
     out property <length> radius-pill: 999px;
+
+    // Motion system — shared timing tokens and curves (all durations become 0ms when reduce-motion is on)
+    out property <duration> motion-fast: reduce-motion ? 0ms : 120ms;
+    out property <duration> motion-normal: reduce-motion ? 0ms : 200ms;
+    out property <duration> motion-slow: reduce-motion ? 0ms : 320ms;
+    out property <easing> motion-ease-out: cubic-bezier(0.22, 1.0, 0.36, 1.0);
+    out property <easing> motion-ease-in-out: cubic-bezier(0.4, 0.0, 0.2, 1.0);
 }

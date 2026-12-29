@@ -95,7 +95,6 @@ component RecentDocCard inherits Rectangle {
     background: @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
     border-width: 1px;
     border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? Candy.sky.with-alpha(0.55) : Theme.rim;
-    animate border-color { duration: 140ms; }
     clip: true;
 
     touch := TouchArea {
@@ -265,7 +264,6 @@ component NotePreviewCard inherits Rectangle {
     background: @linear-gradient(180deg, root.card-top 0%, root.card-bot 100%);
     border-width: 1px;
     border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? (Theme.dark ? #FFFFFF55 : Theme.primary.with-alpha(0.65)) : (Theme.dark ? ((note.is-list || note.is-sticky) ? #14171D1A : #FFFFFF1A) : #FFFFFF99);
-    animate border-color { duration: 140ms; }
     clip: true;
 
     touch := TouchArea {

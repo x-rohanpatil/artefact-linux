@@ -1545,8 +1545,8 @@ export component MainWindow inherits Window {
                                     drop-shadow-offset-y: self.being-dragged ? 8px : 0px;
                                     clip: true;
 
-                                    animate x { duration: 110ms; easing: ease-out; }
-                                    animate y { duration: 110ms; easing: ease-out; }
+                                    animate x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                                    animate y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                                     if pg.has-thumb: Image {
                                         x: 8px;
@@ -2625,7 +2625,6 @@ export component MainWindow inherits Window {
                                                     border-color: is-selected
                                                         ? Theme.pill-active-border
                                                         : (Theme.dark ? #FFFFFF18 : #1720331A);
-                                                    animate background { duration: 110ms; }
                                                     HorizontalLayout {
                                                         padding-left: 8px;
                                                         padding-right: 8px;
@@ -2697,7 +2696,6 @@ export component MainWindow inherits Window {
                                                 border-color: is-selected
                                                     ? Theme.pill-active-border
                                                     : (Theme.dark ? #FFFFFF18 : #1720331A);
-                                                animate background { duration: 110ms; }
                                                 Text {
                                                     text: preset.label;
                                                     font-family: Theme.font-sans;
@@ -2832,7 +2830,6 @@ export component MainWindow inherits Window {
                                                 border-color: is-selected
                                                     ? Theme.pill-active-border
                                                     : (Theme.dark ? #FFFFFF18 : #1720331A);
-                                                animate background { duration: 110ms; }
                                                 Text {
                                                     text: "#" + root.active-task-tag-rows[idx].name;
                                                     font-family: Theme.font-sans;
@@ -3841,7 +3838,7 @@ export component MainWindow inherits Window {
                     drop-shadow-offset-y: 6px;
                     opacity: root.present-pill-visible ? 1.0 : 0.0;
                     visible: self.opacity > 0.01;
-                    animate opacity { duration: 220ms; easing: ease-out; }
+                    animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                     TouchArea {
                         enabled: root.present-pill-visible;

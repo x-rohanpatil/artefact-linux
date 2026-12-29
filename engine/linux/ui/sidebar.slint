@@ -31,7 +31,6 @@ component OpenDocItem inherits Rectangle {
         : (row-touch.has-hover ? Theme.glass-hover : transparent);
     border-width: doc.active ? 1px : 0px;
     border-color: doc.active ? (Theme.dark ? #FFFFFF2E : Theme.rim) : transparent;
-    animate background { duration: 120ms; }
 
     row-touch := TouchArea {
         width: 100%;
@@ -87,8 +86,7 @@ component OpenDocItem inherits Rectangle {
                     opacity: (row-touch.has-hover || close-touch.has-hover) ? 1.0 : 0.0;
                     drop-shadow-blur: close-touch.has-hover ? 8px : 0px;
                     drop-shadow-color: #FF5B4F88;
-                    animate background { duration: 110ms; }
-                    animate opacity { duration: 110ms; }
+                    animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                     Icon {
                         data: Icons.x;
@@ -121,7 +119,6 @@ component NavItem inherits Rectangle {
     background: active ? (Theme.dark ? #FFFFFF20 : #FFFFFFCC) : (touch.has-hover ? Theme.glass-hover : transparent);
     border-width: active ? 1px : 0px;
     border-color: active ? (Theme.dark ? #FFFFFF2E : Theme.rim) : transparent;
-    animate background { duration: 130ms; }
 
     HorizontalLayout {
         padding-left: collapsed ? 0px : 11px;
@@ -163,7 +160,6 @@ component WorkspaceItem inherits Rectangle {
     height: 36px;
     border-radius: Theme.radius-md;
     background: row-touch.has-hover ? Theme.glass-hover : transparent;
-    animate background { duration: 130ms; }
 
     row-touch := TouchArea {
         width: 100%;
@@ -209,8 +205,7 @@ component WorkspaceItem inherits Rectangle {
                     opacity: (row-touch.has-hover || rm-touch.has-hover) ? 1.0 : 0.0;
                     drop-shadow-blur: rm-touch.has-hover ? 8px : 0px;
                     drop-shadow-color: #FF5B4F88;
-                    animate background { duration: 110ms; }
-                    animate opacity { duration: 110ms; }
+                    animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                     Icon {
                         data: Icons.x;
@@ -252,7 +247,6 @@ export component Sidebar inherits Rectangle {
     callback toggle-theme();
 
     width: collapsed ? 64px : 232px;
-    animate width { duration: 180ms; easing: ease-out; }
     background: Theme.sidebar-bg;
     border-width: 0px;
     clip: true;
@@ -355,7 +349,6 @@ export component Sidebar inherits Rectangle {
                     background: p-expand-touch.pressed ? #FFFFFF28 : (p-expand-touch.has-hover ? #25282F : #141820);
                     border-width: 1px;
                     border-color: p-expand-touch.has-hover ? #FFFFFF30 : #141820;
-                    animate background { duration: 120ms; }
 
                     Text {
                         width: parent.width;
@@ -368,7 +361,7 @@ export component Sidebar inherits Rectangle {
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         opacity: p-expand-touch.has-hover ? 0.0 : 1.0;
-                        animate opacity { duration: 110ms; }
+                        animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
                     }
 
                     Icon {
@@ -378,7 +371,7 @@ export component Sidebar inherits Rectangle {
                         icon-size: 16px;
                         tint: #EEF1FF;
                         opacity: p-expand-touch.has-hover ? 1.0 : 0.0;
-                        animate opacity { duration: 110ms; }
+                        animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
                     }
 
                     p-expand-touch := TouchArea {
@@ -403,7 +396,6 @@ export component Sidebar inherits Rectangle {
                 : (open-touch.pressed ? Theme.primary.darker(0.18) : (open-touch.has-hover ? Theme.primary.brighter(0.08) : Theme.primary));
             border-width: Theme.dark ? 1px : 0px;
             border-color: #FFFFFF33;
-            animate background { duration: 130ms; }
 
             HorizontalLayout {
                 alignment: center;

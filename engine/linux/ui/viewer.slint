@@ -151,7 +151,6 @@ component DropdownRow inherits Rectangle {
     background: active
         ? (Theme.dark ? #FFFFFF1A : #1720330E)
         : (dr-touch.has-hover ? Theme.glass-hover : transparent);
-    animate background { duration: 100ms; }
 
     dr-touch := TouchArea {
         width: 100%;
@@ -211,7 +210,6 @@ component ToolbarDropBtn inherits Rectangle {
         : (td-touch.has-hover ? Theme.glass-hover : transparent);
     border-width: open ? 1px : 0px;
     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
-    animate background { duration: 110ms; }
 
     td-touch := TouchArea {
         width: 100%;
@@ -766,7 +764,6 @@ export component ViewerView inherits VerticalLayout {
                     border-color: dt.active
                         ? (Theme.dark ? #FFFFFF33 : #1720331A)
                         : transparent;
-                    animate background { duration: 110ms; }
 
                     tab-touch := TouchArea {
                         width: 100%;
@@ -1224,7 +1221,7 @@ export component ViewerView inherits VerticalLayout {
                     }
 
                     // Layer 2: Distinct thick floating pill button (44px–120px clamped) centered over rail
-                    // Only width & x animate (110ms ease-out); y & height stay instant for zero-lag drag.
+                    // Only x animates (motion-fast ease-out); y & height stay instant for zero-lag drag.
                     thumb-pill := Rectangle {
                         width: thumb-scroller.engaged ? 16px : 14px;
                         height: thumb-scroller.thumb-h;
@@ -1238,8 +1235,7 @@ export component ViewerView inherits VerticalLayout {
                         drop-shadow-color: #00000033;
                         drop-shadow-offset-y: 2px;
 
-                        animate width { duration: 110ms; easing: ease-out; }
-                        animate x { duration: 110ms; easing: ease-out; }
+                        animate x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                         // 3 crisp horizontal grip lines centered vertically inside the pill
                         VerticalLayout {
@@ -1352,7 +1348,7 @@ export component ViewerView inherits VerticalLayout {
                         drop-shadow-offset-y: 6px;
                         opacity: (thumb-scroller.is-dragging-thumb || root.thumb-preview-visible) ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
-                        animate opacity { duration: 180ms; easing: ease-out; }
+                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                         clip: true;
 
                         HorizontalLayout {
@@ -1468,8 +1464,7 @@ export component ViewerView inherits VerticalLayout {
                         drop-shadow-color: #00000033;
                         drop-shadow-offset-y: 2px;
 
-                        animate height { duration: 110ms; easing: ease-out; }
-                        animate y { duration: 110ms; easing: ease-out; }
+                        animate y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                         // 3 crisp vertical grip lines centered horizontally inside the pill
                         HorizontalLayout {
@@ -1559,7 +1554,7 @@ export component ViewerView inherits VerticalLayout {
                 drop-shadow-offset-y: 5px;
                 opacity: root.pill-visible ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: 200ms; easing: ease-out; }
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                 TouchArea {
                     enabled: root.pill-visible;
@@ -1636,7 +1631,7 @@ export component ViewerView inherits VerticalLayout {
                 drop-shadow-offset-y: 5px;
                 opacity: (!root.is-fullscreen || root.pill-visible) ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
-                animate opacity { duration: 200ms; easing: ease-out; }
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                 pill-hover := TouchArea {
                     enabled: !root.is-fullscreen || root.pill-visible;
@@ -3019,8 +3014,7 @@ export component ViewerView inherits VerticalLayout {
                             drop-shadow-color: Theme.dark ? #00000044 : #10B98130;
                             drop-shadow-offset-y: 2px;
 
-                            animate width { duration: 110ms; easing: ease-out; }
-                            animate x { duration: 110ms; easing: ease-out; }
+                            animate x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                             // 3 crisp horizontal grip lines centered vertically inside the pill
                             VerticalLayout {
@@ -3144,8 +3138,7 @@ export component ViewerView inherits VerticalLayout {
                         drop-shadow-color: Theme.dark ? #00000044 : #10B98130;
                         drop-shadow-offset-y: 1px;
 
-                        animate height { duration: 110ms; easing: ease-out; }
-                        animate y { duration: 110ms; easing: ease-out; }
+                        animate y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                         HorizontalLayout {
                             x: (parent.width - 10.5px) / 2;
