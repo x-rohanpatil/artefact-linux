@@ -45,6 +45,11 @@ component ToolBentoTile inherits Rectangle {
     background: @linear-gradient(180deg, top-color 0%, bot-color 100%);
     border-width: 1px;
     border-color: Theme.dark ? #14171D1A : #FFFFFF99;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: tile-touch.pressed ? 0.98 : (tile-touch.has-hover ? 1.012 : 1.0);
+    transform-scale-y: tile-touch.pressed ? 0.98 : (tile-touch.has-hover ? 1.012 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
     clip: true;
 
     Icon {
@@ -78,7 +83,7 @@ component ToolBentoTile inherits Rectangle {
         }
     }
 
-    TouchArea {
+    tile-touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -95,6 +100,11 @@ component RecentDocCard inherits Rectangle {
     background: @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
     border-width: 1px;
     border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? Candy.sky.with-alpha(0.55) : Theme.rim;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
+    transform-scale-y: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
     clip: true;
 
     touch := TouchArea {
@@ -150,12 +160,13 @@ component RecentDocCard inherits Rectangle {
                         padding: 14px;
                         spacing: 8px;
                         alignment: center;
-                        property <float> pulse: (!Theme.skeleton-pulse || doc.thumb-failed || Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
-                        Rectangle { width: 52px; height: 5px; border-radius: 2.5px; background: #17203326; opacity: parent.pulse; }
-                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
-                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
-                        Rectangle { width: 66px; height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
-                        Rectangle { width: 42px; height: 4px; border-radius: 2px; background: #17203314; opacity: parent.pulse; }
+                        opacity: (!Theme.skeleton-pulse || doc.thumb-failed || Theme.clean || Theme.reduce-motion) ? 1.0 : 0.55;
+                        animate opacity { duration: Theme.motion-slow; easing: Theme.motion-ease-in-out; }
+                        Rectangle { width: 52px; height: 5px; border-radius: 2.5px; background: #17203326; }
+                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
+                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
+                        Rectangle { width: 66px; height: 4px; border-radius: 2px; background: #17203314; }
+                        Rectangle { width: 42px; height: 4px; border-radius: 2px; background: #17203314; }
                     }
                 }
 
@@ -264,6 +275,11 @@ component NotePreviewCard inherits Rectangle {
     background: @linear-gradient(180deg, root.card-top 0%, root.card-bot 100%);
     border-width: 1px;
     border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? (Theme.dark ? #FFFFFF55 : Theme.primary.with-alpha(0.65)) : (Theme.dark ? ((note.is-list || note.is-sticky) ? #14171D1A : #FFFFFF1A) : #FFFFFF99);
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
+    transform-scale-y: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
     clip: true;
 
     touch := TouchArea {

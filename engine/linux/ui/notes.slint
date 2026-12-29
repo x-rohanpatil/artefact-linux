@@ -183,6 +183,11 @@ component OrgRow inherits Rectangle {
         : (touch.has-hover ? Theme.glass-hover : transparent);
     border-width: active ? 1px : 0px;
     border-color: Theme.dark ? #FFFFFF20 : #17203316;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
+    transform-scale-y: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
     touch := TouchArea {
         width: 100%;
@@ -280,6 +285,11 @@ component StickyCard inherits Rectangle {
     background: @linear-gradient(165deg, WorkspacePalette.tone-top(note.tone) 0%, WorkspacePalette.tone-bot(note.tone) 100%);
     border-width: selected ? 2px : 1px;
     border-color: selected ? (Theme.dark ? #FFFFFF88 : Theme.primary) : (card-hover.has-hover ? (Theme.dark ? (note.tone == 0 ? #FFFFFF33 : #14171D33) : #17203330) : (Theme.dark ? (note.tone == 0 ? #FFFFFF1A : #14171D1A) : #FFFFFF99));
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: card-hover.pressed ? 0.98 : (card-hover.has-hover ? 1.015 : 1.0);
+    transform-scale-y: card-hover.pressed ? 0.98 : (card-hover.has-hover ? 1.015 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
     clip: true;
 
     card-hover := TouchArea {
@@ -377,6 +387,11 @@ component TaskCard inherits Rectangle {
     drop-shadow-blur: card-touch.has-hover ? 14px : 8px;
     drop-shadow-color: Theme.dark ? #00000045 : #17203314;
     drop-shadow-offset-y: card-touch.has-hover ? 4px : 2px;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: card-touch.pressed ? 0.98 : (card-touch.has-hover ? 1.015 : 1.0);
+    transform-scale-y: card-touch.pressed ? 0.98 : (card-touch.has-hover ? 1.015 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
     clip: true;
 
     card-touch := TouchArea {
@@ -1079,6 +1094,11 @@ export component NotesView inherits VerticalLayout {
                         background: add-task-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
                         border-width: 1.5px;
                         border-color: add-task-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        transform-scale-x: add-task-touch.pressed ? 0.98 : (add-task-touch.has-hover ? 1.012 : 1.0);
+                        transform-scale-y: add-task-touch.pressed ? 0.98 : (add-task-touch.has-hover ? 1.012 : 1.0);
+                        animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                        animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                         VerticalLayout {
                             alignment: center;
@@ -1153,6 +1173,11 @@ export component NotesView inherits VerticalLayout {
                         background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
                         border-width: 1.5px;
                         border-color: add-sticky-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        transform-scale-x: add-sticky-touch.pressed ? 0.98 : (add-sticky-touch.has-hover ? 1.012 : 1.0);
+                        transform-scale-y: add-sticky-touch.pressed ? 0.98 : (add-sticky-touch.has-hover ? 1.012 : 1.0);
+                        animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                        animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                         VerticalLayout {
                             alignment: center;

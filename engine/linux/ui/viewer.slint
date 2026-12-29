@@ -151,6 +151,11 @@ component DropdownRow inherits Rectangle {
     background: active
         ? (Theme.dark ? #FFFFFF1A : #1720330E)
         : (dr-touch.has-hover ? Theme.glass-hover : transparent);
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: dr-touch.pressed ? 0.97 : 1.0;
+    transform-scale-y: dr-touch.pressed ? 0.97 : 1.0;
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
     dr-touch := TouchArea {
         width: 100%;
@@ -210,6 +215,11 @@ component ToolbarDropBtn inherits Rectangle {
         : (td-touch.has-hover ? Theme.glass-hover : transparent);
     border-width: open ? 1px : 0px;
     border-color: Theme.dark ? #FFFFFF28 : #1720331A;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: td-touch.pressed ? 0.96 : (td-touch.has-hover ? 1.02 : 1.0);
+    transform-scale-y: td-touch.pressed ? 0.96 : (td-touch.has-hover ? 1.02 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
     td-touch := TouchArea {
         width: 100%;
@@ -279,6 +289,21 @@ export component ViewerView inherits VerticalLayout {
     // Navigation & zoom
     in property <int> current-page: 0;
     in property <int> page-count: 0;
+    property <bool> page-counter-bump: false;
+    page-bump-timer := Timer {
+        interval: Theme.motion-fast;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.page-counter-bump = false;
+        }
+    }
+    changed current-page => {
+        if !Theme.reduce-motion {
+            root.page-counter-bump = true;
+            page-bump-timer.running = true;
+        }
+    }
     in property <int> zoom-pct: 100;
     in property <int> view-mode: 0; // 0=Vertical Continuous, 1=Horizontal Strip
     in property <bool> reader-dark-canvas: false;
@@ -764,6 +789,11 @@ export component ViewerView inherits VerticalLayout {
                     border-color: dt.active
                         ? (Theme.dark ? #FFFFFF33 : #1720331A)
                         : transparent;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: tab-touch.pressed ? 0.96 : (tab-touch.has-hover ? 1.015 : 1.0);
+                    transform-scale-y: tab-touch.pressed ? 0.96 : (tab-touch.has-hover ? 1.015 : 1.0);
+                    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                     tab-touch := TouchArea {
                         width: 100%;
@@ -794,6 +824,13 @@ export component ViewerView inherits VerticalLayout {
                                 y: 3.5px;
                                 border-radius: 8.5px;
                                 background: tclose.has-hover ? Candy.tomato : transparent;
+                                opacity: (dt.active || tab-touch.has-hover || tclose.has-hover) ? 1.0 : 0.45;
+                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                transform-scale-x: tclose.pressed ? 0.88 : 1.0;
+                                transform-scale-y: tclose.pressed ? 0.88 : 1.0;
+                                animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                                animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                                animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
                                 Icon {
                                     data: Icons.x;
                                     icon-size: 10px;
@@ -906,10 +943,11 @@ export component ViewerView inherits VerticalLayout {
                                         padding: 8px;
                                         spacing: 5px;
                                         alignment: center;
-                                        property <float> pulse: (!Theme.skeleton-pulse || Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
-                                        Rectangle { width: 42%; height: 4px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.35); opacity: parent.pulse; }
-                                        Rectangle { width: 82%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }
-                                        Rectangle { width: 68%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); opacity: parent.pulse; }
+                                        opacity: (!Theme.skeleton-pulse || Theme.clean || Theme.reduce-motion) ? 1.0 : 0.55;
+                                        animate opacity { duration: Theme.motion-slow; easing: Theme.motion-ease-in-out; }
+                                        Rectangle { width: 42%; height: 4px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.35); }
+                                        Rectangle { width: 82%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); }
+                                        Rectangle { width: 68%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.22); }
                                     }
                                     Text {
                                         text: st.label;
@@ -1541,7 +1579,7 @@ export component ViewerView inherits VerticalLayout {
 
             // ==================== 2A. FULLSCREEN TOP FILENAME + SHARE PILL ====================
             if root.is-fullscreen: Rectangle {
-                y: 12px;
+                y: root.pill-visible ? 12px : 4px;
                 x: (parent.width - self.width) / 2;
                 width: Math.min(fs-top-row.preferred-width, parent.width - 32px);
                 height: 40px;
@@ -1555,6 +1593,7 @@ export component ViewerView inherits VerticalLayout {
                 opacity: root.pill-visible ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
                 animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                 TouchArea {
                     enabled: root.pill-visible;
@@ -1618,7 +1657,9 @@ export component ViewerView inherits VerticalLayout {
             // ==================== 2B. CENTERED FLOATING EDITING PILL ====================
             // Top of canvas in normal mode; bottom of canvas in F11 fullscreen mode.
             Rectangle {
-                y: root.is-fullscreen ? (parent.height - self.height - 16px) : 12px;
+                y: root.is-fullscreen
+                    ? (root.pill-visible ? (parent.height - self.height - 16px) : (parent.height - self.height - 6px))
+                    : 12px;
                 x: (parent.width - self.width) / 2;
                 width: float-pill-row.preferred-width;
                 height: 40px;
@@ -1632,6 +1673,7 @@ export component ViewerView inherits VerticalLayout {
                 opacity: (!root.is-fullscreen || root.pill-visible) ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
                 animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                 pill-hover := TouchArea {
                     enabled: !root.is-fullscreen || root.pill-visible;
@@ -1799,6 +1841,10 @@ export component ViewerView inherits VerticalLayout {
                             font-size: Theme.text-sm;
                             color: Theme.ink;
                             height: parent.height;
+                            y: root.page-counter-bump ? -2px : 0px;
+                            opacity: root.page-counter-bump ? 0.65 : 1.0;
+                            animate y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                            animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
                             vertical-alignment: center;
                             min-width: 52px;
                             horizontal-alignment: center;

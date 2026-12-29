@@ -31,6 +31,11 @@ component OpenDocItem inherits Rectangle {
         : (row-touch.has-hover ? Theme.glass-hover : transparent);
     border-width: doc.active ? 1px : 0px;
     border-color: doc.active ? (Theme.dark ? #FFFFFF2E : Theme.rim) : transparent;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
+    transform-scale-y: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
     row-touch := TouchArea {
         width: 100%;
@@ -119,6 +124,11 @@ component NavItem inherits Rectangle {
     background: active ? (Theme.dark ? #FFFFFF20 : #FFFFFFCC) : (touch.has-hover ? Theme.glass-hover : transparent);
     border-width: active ? 1px : 0px;
     border-color: active ? (Theme.dark ? #FFFFFF2E : Theme.rim) : transparent;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
+    transform-scale-y: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
     HorizontalLayout {
         padding-left: collapsed ? 0px : 11px;
@@ -160,6 +170,11 @@ component WorkspaceItem inherits Rectangle {
     height: 36px;
     border-radius: Theme.radius-md;
     background: row-touch.has-hover ? Theme.glass-hover : transparent;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    transform-scale-x: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
+    transform-scale-y: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
+    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
     row-touch := TouchArea {
         width: 100%;
@@ -251,6 +266,23 @@ export component Sidebar inherits Rectangle {
     border-width: 0px;
     clip: true;
 
+    // Brief visual settle on collapse/expand without animating layout width
+    property <bool> collapse-settling: false;
+    collapse-timer := Timer {
+        interval: Theme.motion-normal;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.collapse-settling = false;
+        }
+    }
+    changed collapsed => {
+        if !Theme.reduce-motion {
+            root.collapse-settling = true;
+            collapse-timer.running = true;
+        }
+    }
+
     // Right hairline divider
     Rectangle {
         x: parent.width - 1px;
@@ -261,6 +293,10 @@ export component Sidebar inherits Rectangle {
     }
 
     VerticalLayout {
+        x: root.collapse-settling ? (root.collapsed ? -6px : 6px) : 0px;
+        opacity: root.collapse-settling ? 0.72 : 1.0;
+        animate x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+        animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
         padding-left: collapsed ? 10px : 14px;
         padding-right: collapsed ? 10px : 14px;
         padding-top: 16px;
@@ -349,6 +385,11 @@ export component Sidebar inherits Rectangle {
                     background: p-expand-touch.pressed ? #FFFFFF28 : (p-expand-touch.has-hover ? #25282F : #141820);
                     border-width: 1px;
                     border-color: p-expand-touch.has-hover ? #FFFFFF30 : #141820;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: p-expand-touch.pressed ? 0.92 : (p-expand-touch.has-hover ? 1.05 : 1.0);
+                    transform-scale-y: p-expand-touch.pressed ? 0.92 : (p-expand-touch.has-hover ? 1.05 : 1.0);
+                    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
                     Text {
                         width: parent.width;
@@ -396,6 +437,11 @@ export component Sidebar inherits Rectangle {
                 : (open-touch.pressed ? Theme.primary.darker(0.18) : (open-touch.has-hover ? Theme.primary.brighter(0.08) : Theme.primary));
             border-width: Theme.dark ? 1px : 0px;
             border-color: #FFFFFF33;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: open-touch.pressed ? 0.97 : (open-touch.has-hover ? 1.015 : 1.0);
+            transform-scale-y: open-touch.pressed ? 0.97 : (open-touch.has-hover ? 1.015 : 1.0);
+            animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+            animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
             HorizontalLayout {
                 alignment: center;

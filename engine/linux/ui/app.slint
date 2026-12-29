@@ -910,7 +910,12 @@ export component MainWindow inherits Window {
                     background: transparent;
                     clip: true;
 
-                    if root.active-tab == 0: DashboardView {
+                    DashboardView {
+                        y: root.active-tab == 0 ? 0px : 8px;
+                        opacity: root.active-tab == 0 ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                         width: parent.width;
                         height: parent.height;
                         filter-index <=> root.desk-filter;
@@ -930,7 +935,12 @@ export component MainWindow inherits Window {
                         open-tools => { root.active-tab = 3; }
                     }
 
-                    if root.active-tab == 1: ViewerView {
+                    ViewerView {
+                        y: root.active-tab == 1 ? 0px : 8px;
+                        opacity: root.active-tab == 1 ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                         width: parent.width;
                         height: parent.height;
                         open-docs: root.open-docs;
@@ -1116,7 +1126,12 @@ export component MainWindow inherits Window {
                         sheet-focus-main => { key-scope.focus(); }
                     }
 
-                    if root.active-tab == 2: NotesView {
+                    NotesView {
+                        y: root.active-tab == 2 ? 0px : 8px;
+                        opacity: root.active-tab == 2 ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                         width: parent.width;
                         height: parent.height;
                         view-mode: root.notes-view-mode;
@@ -1154,7 +1169,12 @@ export component MainWindow inherits Window {
                         delete-note-by-id(id) => { root.note-delete-by-id(id); }
                     }
 
-                    if root.active-tab == 3: ToolsView {
+                    ToolsView {
+                        y: root.active-tab == 3 ? 0px : 8px;
+                        opacity: root.active-tab == 3 ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                         width: parent.width;
                         height: parent.height;
                         tool-count: root.tool-count;
@@ -1162,7 +1182,11 @@ export component MainWindow inherits Window {
                     }
 
                     settings-view := SettingsView {
-                        visible: root.active-tab == 4;
+                        y: root.active-tab == 4 ? 0px : 8px;
+                        opacity: root.active-tab == 4 ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                         width: parent.width;
                         height: parent.height;
                         active-section <=> root.settings-section;
@@ -1210,9 +1234,12 @@ export component MainWindow inherits Window {
             }
 
             // Shared blurred window snapshot backdrop (or lighter tinted dim fallback)
-            if root.any-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: (root.any-modal-open && !root.modal-overlay-suppressed) ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: root.modal-backdrop-ready ? transparent : Theme.overlay-scrim;
 
                 if root.modal-backdrop-ready: Image {
@@ -1231,12 +1258,16 @@ export component MainWindow inherits Window {
             }
 
             // Keyboard Shortcuts Reference Modal (`?` / `Ctrl+/`)
-            if root.shortcuts-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.shortcuts-modal-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
                 TouchArea {
+                    enabled: root.shortcuts-modal-open;
                     width: parent.width;
                     height: parent.height;
                     clicked => { root.shortcuts-modal-open = false; }
@@ -1247,7 +1278,8 @@ export component MainWindow inherits Window {
                     width: 620px;
                     height: 490px;
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.shortcuts-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                     // Absorb clicks inside the modal panel
                     TouchArea {
@@ -1392,12 +1424,16 @@ export component MainWindow inherits Window {
             }
 
             // Multi-Page Delete / Page Manager Modal
-            if root.page-manager-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.page-manager-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
                 TouchArea {
+                    enabled: root.page-manager-open;
                     width: parent.width;
                     height: parent.height;
                     clicked => { root.page-manager-open = false; }
@@ -1407,7 +1443,8 @@ export component MainWindow inherits Window {
                     width: Math.min(680px, parent.width - 64px);
                     height: Math.min(540px, parent.height - 84px);
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.page-manager-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                     border-radius: 24px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -1570,10 +1607,11 @@ export component MainWindow inherits Window {
                                             padding: 8px;
                                             spacing: 5px;
                                             alignment: center;
-                                            property <float> pulse: (!Theme.skeleton-pulse || Theme.clean || Theme.reduce-motion) ? 1.0 : (0.55 + 0.35 * Math.sin(Math.mod(animation-tick() / 1ms, 1300) / 1300 * 360deg));
-                                            Rectangle { width: 62%; height: 3.5px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.32); opacity: parent.pulse; }
-                                            Rectangle { width: 88%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
-                                            Rectangle { width: 72%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); opacity: parent.pulse; }
+                                            opacity: (!Theme.skeleton-pulse || Theme.clean || Theme.reduce-motion) ? 1.0 : 0.55;
+                                            animate opacity { duration: Theme.motion-slow; easing: Theme.motion-ease-in-out; }
+                                            Rectangle { width: 62%; height: 3.5px; border-radius: 2px; background: Theme.ink-faint.with-alpha(0.32); }
+                                            Rectangle { width: 88%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); }
+                                            Rectangle { width: 72%; height: 3px; border-radius: 1.5px; background: Theme.ink-faint.with-alpha(0.20); }
                                         }
                                         Text {
                                             text: pg.label;
@@ -1743,18 +1781,22 @@ export component MainWindow inherits Window {
             }
 
             // Split PDF Modal
-            if root.split-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.split-modal-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
-                TouchArea { width: parent.width; height: parent.height; clicked => { root.split-modal-open = false; } }
+                TouchArea { enabled: root.split-modal-open; width: parent.width; height: parent.height; clicked => { root.split-modal-open = false; } }
 
                 Rectangle {
                     width: Math.min(420px, parent.width - 48px);
                     height: 248px;
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.split-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                     border-radius: 22px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -1848,18 +1890,22 @@ export component MainWindow inherits Window {
             }
 
             // Place Signature Modal (Draw / Type / Image)
-            if root.signature-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.signature-modal-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
-                TouchArea { width: parent.width; height: parent.height; clicked => { root.signature-modal-open = false; } }
+                TouchArea { enabled: root.signature-modal-open; width: parent.width; height: parent.height; clicked => { root.signature-modal-open = false; } }
 
                 Rectangle {
                     width: Math.min(500px, parent.width - 48px);
                     height: 390px;
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.signature-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                     border-radius: 22px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -2075,18 +2121,22 @@ export component MainWindow inherits Window {
             }
 
             // Fill Form Fields Modal
-            if root.forms-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.forms-modal-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
-                TouchArea { width: parent.width; height: parent.height; clicked => { root.forms-modal-open = false; } }
+                TouchArea { enabled: root.forms-modal-open; width: parent.width; height: parent.height; clicked => { root.forms-modal-open = false; } }
 
                 Rectangle {
                     width: Math.min(540px, parent.width - 48px);
                     height: Math.min(500px, parent.height - 84px);
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.forms-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                     border-radius: 22px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -2219,12 +2269,17 @@ export component MainWindow inherits Window {
             }
 
             // Expanded Centered Task Editor Popup
-            if root.active-tab == 2 && root.inspector-kind == 1 && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
+                property <bool> open: root.active-tab == 2 && root.inspector-kind == 1;
                 width: parent.width;
                 height: parent.height;
+                opacity: self.open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
                 TouchArea {
+                    enabled: parent.open;
                     width: parent.width;
                     height: parent.height;
                     clicked => {
@@ -2238,7 +2293,8 @@ export component MainWindow inherits Window {
                     width: Math.min(540px, parent.width - 64px);
                     height: Math.min(480px, parent.height - 84px);
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: parent.open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                     border-radius: 24px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -2896,12 +2952,17 @@ export component MainWindow inherits Window {
             }
 
             // Expanded Centered Sticky Note Popup Editor (handles all notes uniformly)
-            if root.active-tab == 2 && root.inspector-kind == 2 && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
+                property <bool> open: root.active-tab == 2 && root.inspector-kind == 2;
                 width: parent.width;
                 height: parent.height;
+                opacity: self.open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
                 TouchArea {
+                    enabled: parent.open;
                     width: parent.width;
                     height: parent.height;
                     clicked => { root.notes-close-inspector(); }
@@ -2911,7 +2972,8 @@ export component MainWindow inherits Window {
                     width: Math.min(540px, parent.width - 64px);
                     height: Math.min(440px, parent.height - 96px);
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: parent.open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                     border-radius: 24px;
                     background: @linear-gradient(165deg, WorkspacePalette.tone-top(root.active-note-tone) 0%, WorkspacePalette.tone-bot(root.active-note-tone) 100%);
                     border-width: 1px;
@@ -3109,12 +3171,16 @@ export component MainWindow inherits Window {
             }
 
             // Tool Launcher & Options Modal (Merge, Split, Images, Office->PDF, Protect, Unlock, Rotate/Extract)
-            if root.tool-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.tool-modal-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
                 TouchArea {
+                    enabled: root.tool-modal-open;
                     width: parent.width;
                     height: parent.height;
                     clicked => { if !root.tool-running { root.tool-close(); } }
@@ -3125,7 +3191,8 @@ export component MainWindow inherits Window {
                     width: Math.min(540px, parent.width - 64px);
                     height: Math.min(parent.height - 80px, tool-modal-body.preferred-height);
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.tool-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                     tool-modal-body := VerticalLayout {
                         width: parent.width;
@@ -3482,12 +3549,16 @@ export component MainWindow inherits Window {
             }
 
             // Confirm Close Unsaved Document Modal
-            if root.confirm-unsaved-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.confirm-unsaved-modal-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
                 TouchArea {
+                    enabled: root.confirm-unsaved-modal-open;
                     width: parent.width;
                     height: parent.height;
                     clicked => { root.confirm-close-unsaved-cancel(); }
@@ -3498,7 +3569,8 @@ export component MainWindow inherits Window {
                     width: 420px;
                     height: 196px;
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.confirm-unsaved-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                     VerticalLayout {
                         padding: 24px;
@@ -3541,9 +3613,12 @@ export component MainWindow inherits Window {
             }
 
             // Password Prompt Modal (for encrypted PDF / Office docs)
-            if root.password-modal-open && !root.modal-overlay-suppressed: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.password-modal-open ? 1.0 : 0.0;
+                visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 background: transparent;
 
                 GlassPanel {
@@ -3551,7 +3626,8 @@ export component MainWindow inherits Window {
                     width: 400px;
                     height: 220px;
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.password-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                     VerticalLayout {
                         padding: 24px;
@@ -3671,11 +3747,15 @@ export component MainWindow inherits Window {
             }
 
             // Compact Centered Toast Pill (snug to text, emerald green with tick on success)
-            if root.toast-visible: Rectangle {
+            Rectangle {
                 width: Math.min(toast-row.preferred-width, parent.width - 48px);
                 height: 40px;
                 x: (parent.width - self.width) / 2;
-                y: parent.height - 62px;
+                y: root.toast-visible ? (parent.height - 62px) : (parent.height - 44px);
+                opacity: root.toast-visible ? 1.0 : 0.0;
+                visible: self.opacity > 0.01;
+                animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
                 border-radius: Theme.radius-pill;
                 background: root.toast-error ? Candy.tomato : #1FA358;
                 border-width: 1px;
@@ -3825,7 +3905,7 @@ export component MainWindow inherits Window {
 
                 // Auto-hiding minimal frosted presentation pill (2s idle)
                 Rectangle {
-                    y: parent.height - self.height - 22px;
+                    y: root.present-pill-visible ? (parent.height - self.height - 22px) : (parent.height - self.height - 10px);
                     x: (parent.width - self.width) / 2;
                     width: pres-pill-row.preferred-width;
                     height: 42px;
@@ -3839,6 +3919,7 @@ export component MainWindow inherits Window {
                     opacity: root.present-pill-visible ? 1.0 : 0.0;
                     visible: self.opacity > 0.01;
                     animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
 
                     TouchArea {
                         enabled: root.present-pill-visible;
