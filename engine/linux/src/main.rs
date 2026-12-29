@@ -15,6 +15,8 @@ mod render_util;
 mod storage;
 #[cfg(target_os = "linux")]
 mod wayland_gestures;
+#[cfg(target_os = "windows")]
+mod windows_gestures;
 mod worker;
 
 use std::cell::RefCell;
@@ -716,6 +718,20 @@ struct AppState {
     last_cursor_canvas_y: f32,
     pinch_active: bool,
     pinch_start_zoom: f32,
+    #[cfg(target_os = "windows")]
+    canvas_origin_x: f32,
+    #[cfg(target_os = "windows")]
+    canvas_origin_y: f32,
+    #[cfg(target_os = "windows")]
+    zoom_target_f: f32,
+    #[cfg(target_os = "windows")]
+    zoom_anchor_x: f32,
+    #[cfg(target_os = "windows")]
+    zoom_anchor_y: f32,
+    #[cfg(target_os = "windows")]
+    zoom_anim_active: bool,
+    #[cfg(target_os = "windows")]
+    zoom_anim_timer: Timer,
     scroll_active: bool,
     scroll_timer: Timer,
     active_sheet: u32,
@@ -3103,6 +3119,20 @@ fn main() -> Result<(), slint::PlatformError> {
         last_cursor_canvas_y: 350.0,
         pinch_active: false,
         pinch_start_zoom: 100.0,
+        #[cfg(target_os = "windows")]
+        canvas_origin_x: 0.0,
+        #[cfg(target_os = "windows")]
+        canvas_origin_y: 0.0,
+        #[cfg(target_os = "windows")]
+        zoom_target_f: 100.0,
+        #[cfg(target_os = "windows")]
+        zoom_anchor_x: 450.0,
+        #[cfg(target_os = "windows")]
+        zoom_anchor_y: 350.0,
+        #[cfg(target_os = "windows")]
+        zoom_anim_active: false,
+        #[cfg(target_os = "windows")]
+        zoom_anim_timer: Timer::default(),
         scroll_active: false,
         scroll_timer: Timer::default(),
         active_sheet: 0,
@@ -8049,39 +8079,151 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Drag-and-drop file opening via winit (X11 / XWayland).
+    #[cfg(target_os = "windows")]
+    {
+        let st = state.clone();
+        ui.on_viewer_canvas_origin_changed(move |cx, cy| {
+            let mut s = st.borrow_mut();
+            s.canvas_origin_x = cx;
+            s.canvas_origin_y = cy;
+        });
+    }
+
+    // Drag-and-drop file opening via winit (and native Windows touch/pinch gestures).
     {
         let st = state.clone();
         let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
-        ui.window().on_winit_window_event(move |_win, event| match event {
-            WindowEvent::HoveredFile(path) => {
-                if let Some(u) = ui_w.upgrade() {
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    u.set_drag_overlay_text(name.into());
-                    u.set_drag_overlay_visible(true);
-                }
-                EventResult::Propagate
-            }
-            WindowEvent::HoveredFileCancelled => {
-                if let Some(u) = ui_w.upgrade() {
-                    u.set_drag_overlay_visible(false);
-                }
-                EventResult::Propagate
-            }
-            WindowEvent::DroppedFile(path) => {
-                if let Some(u) = ui_w.upgrade() {
-                    u.set_drag_overlay_visible(false);
-                    if path.is_file() {
-                        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-                        w.send(WorkerJob::OpenFile { path: abs.to_string_lossy().into_owned(), password: None });
-                    } else {
-                        show_toast(&u, &mut st.borrow_mut(), "Please drop a file, not a folder", true);
+        #[cfg(target_os = "windows")]
+        let mut win_pinch = windows_gestures::WindowsPinch::new();
+        ui.window().on_winit_window_event(move |win, event| {
+            #[cfg(target_os = "windows")]
+            {
+                let pinch_out = match event {
+                    WindowEvent::Touch(touch) => {
+                        let can_zoom = ui_w.upgrade().is_some_and(|u| u.get_active_tab() == 1 && !u.get_presenting() && u.get_doc_kind_id() != 3);
+                        if can_zoom {
+                            win_pinch.on_touch(touch, win.scale_factor())
+                        } else {
+                            let _ = win_pinch.on_touch(touch, win.scale_factor());
+                            (None, false)
+                        }
+                    }
+                    WindowEvent::PinchGesture { delta, phase, .. } => {
+                        let can_zoom = ui_w.upgrade().is_some_and(|u| u.get_active_tab() == 1 && !u.get_presenting() && u.get_doc_kind_id() != 3);
+                        if can_zoom {
+                            let ev = win_pinch.on_pinch_gesture(*delta, *phase);
+                            (ev, ev.is_some())
+                        } else {
+                            (None, false)
+                        }
+                    }
+                    _ => (None, false),
+                };
+                let (maybe_pinch, prevent_default) = pinch_out;
+                if let Some(pinch_ev) = maybe_pinch {
+                    if let Some(u) = ui_w.upgrade() {
+                        match pinch_ev {
+                            windows_gestures::PinchEvent::Begin { center_win } => {
+                                let mut s = st.borrow_mut();
+                                s.zoom_anim_active = false;
+                                s.zoom_anim_timer.stop();
+                                s.pinch_active = true;
+                                s.pinch_start_zoom = s.zoom_f;
+                                if let Some((wx, wy)) = center_win {
+                                    s.last_cursor_canvas_x = (wx - s.canvas_origin_x).clamp(0.0, s.last_viewport_w.max(100.0));
+                                    s.last_cursor_canvas_y = (wy - s.canvas_origin_y).clamp(0.0, s.last_viewport_h.max(100.0));
+                                }
+                            }
+                            windows_gestures::PinchEvent::Update { scale, center_win } => {
+                                let changed = {
+                                    let mut s = st.borrow_mut();
+                                    if !s.pinch_active {
+                                        false
+                                    } else {
+                                        let target = (s.pinch_start_zoom * scale).round().clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                                        let (ax, ay) = match center_win {
+                                            Some((wx, wy)) => {
+                                                let cx = (wx - s.canvas_origin_x).clamp(0.0, s.last_viewport_w.max(100.0));
+                                                let cy = (wy - s.canvas_origin_y).clamp(0.0, s.last_viewport_h.max(100.0));
+                                                s.last_cursor_canvas_x = cx;
+                                                s.last_cursor_canvas_y = cy;
+                                                (cx, cy)
+                                            }
+                                            None => (
+                                                s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0)),
+                                                s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0)),
+                                            ),
+                                        };
+                                        reveal_pill(&u, &mut s);
+                                        apply_zoom_anchored(&u, &mut s, target, ax, ay)
+                                    }
+                                };
+                                if changed {
+                                    schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                                }
+                            }
+                            windows_gestures::PinchEvent::End { cancelled } => {
+                                let restore = {
+                                    let mut s = st.borrow_mut();
+                                    if !s.pinch_active {
+                                        None
+                                    } else {
+                                        s.pinch_active = false;
+                                        if cancelled {
+                                            let prev = s.pinch_start_zoom;
+                                            let ax = s.last_cursor_canvas_x.clamp(0.0, s.last_viewport_w.max(100.0));
+                                            let ay = s.last_cursor_canvas_y.clamp(0.0, s.last_viewport_h.max(100.0));
+                                            Some((prev, ax, ay))
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                };
+                                if let Some((prev, ax, ay)) = restore {
+                                    let mut s = st.borrow_mut();
+                                    apply_zoom_anchored(&u, &mut s, prev, ax, ay);
+                                }
+                                schedule_visible_renders(&ui_w, &st, &w, &rc, 25);
+                            }
+                        }
                     }
                 }
-                EventResult::PreventDefault
+                if prevent_default {
+                    return EventResult::PreventDefault;
+                }
             }
-            _ => EventResult::Propagate,
+            let _ = (&win, &rc);
+            match event {
+                WindowEvent::HoveredFile(path) => {
+                    if let Some(u) = ui_w.upgrade() {
+                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        u.set_drag_overlay_text(name.into());
+                        u.set_drag_overlay_visible(true);
+                    }
+                    EventResult::Propagate
+                }
+                WindowEvent::HoveredFileCancelled => {
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_drag_overlay_visible(false);
+                    }
+                    EventResult::Propagate
+                }
+                WindowEvent::DroppedFile(path) => {
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_drag_overlay_visible(false);
+                        if path.is_file() {
+                            let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                            w.send(WorkerJob::OpenFile { path: abs.to_string_lossy().into_owned(), password: None });
+                        } else {
+                            show_toast(&u, &mut st.borrow_mut(), "Please drop a file, not a folder", true);
+                        }
+                    }
+                    EventResult::PreventDefault
+                }
+                _ => EventResult::Propagate,
+            }
         });
     }
 
@@ -8461,6 +8603,20 @@ mod tests {
             last_cursor_canvas_y: 0.0,
             pinch_active: false,
             pinch_start_zoom: 100.0,
+            #[cfg(target_os = "windows")]
+            canvas_origin_x: 0.0,
+            #[cfg(target_os = "windows")]
+            canvas_origin_y: 0.0,
+            #[cfg(target_os = "windows")]
+            zoom_target_f: 100.0,
+            #[cfg(target_os = "windows")]
+            zoom_anchor_x: 0.0,
+            #[cfg(target_os = "windows")]
+            zoom_anchor_y: 0.0,
+            #[cfg(target_os = "windows")]
+            zoom_anim_active: false,
+            #[cfg(target_os = "windows")]
+            zoom_anim_timer: Timer::default(),
             scroll_active: false,
             scroll_timer: Timer::default(),
             active_sheet: 0,
