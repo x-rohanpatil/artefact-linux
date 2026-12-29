@@ -956,6 +956,30 @@ fn start_skeleton_pulse(ui: &MainWindow, state: &mut AppState) {
     });
 }
 
+fn update_recent_thumb_row(ui: &MainWindow, path: &str, thumb: Option<Image>, failed: bool) {
+    let existing = ui.get_recents();
+    if let Some(model) = existing.as_any().downcast_ref::<VecModel<RecentCardData>>() {
+        for i in 0..model.row_count() {
+            if let Some(mut row) = model.row_data(i) {
+                if row.path.as_str() == path {
+                    match thumb {
+                        Some(img) => {
+                            row.has_thumb = true;
+                            row.thumb_failed = false;
+                            row.thumb = img;
+                        }
+                        None => {
+                            row.thumb_failed = failed;
+                        }
+                    }
+                    model.set_row_data(i, row);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn sync_dashboard(ui: &MainWindow, state: &AppState) {
     let q = state.desk_search.trim().to_ascii_lowercase();
     let recents: Vec<RecentCardData> = state
@@ -2820,13 +2844,14 @@ fn handle_worker_event(
             show_toast(&ui, &mut st, format!("Render failed: {error}"), true);
         }
         WorkerEvent::ThumbnailReady { path, image } => {
+            let img = to_slint_image(image);
             st.failed_thumbs.remove(&path);
-            st.thumbs.insert(path, to_slint_image(image));
-            sync_dashboard(&ui, &st);
+            st.thumbs.insert(path.clone(), img.clone());
+            update_recent_thumb_row(&ui, &path, Some(img), false);
         }
         WorkerEvent::ThumbnailFailed { path } => {
-            st.failed_thumbs.insert(path);
-            sync_dashboard(&ui, &st);
+            st.failed_thumbs.insert(path.clone());
+            update_recent_thumb_row(&ui, &path, None, true);
         }
         WorkerEvent::SheetLoaded { doc_id, sheet, info, col_widths_pt, cells } => {
             if st.active_doc.as_ref().map(|d| d.id) != Some(doc_id) {
