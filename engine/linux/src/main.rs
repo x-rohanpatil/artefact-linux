@@ -4,6 +4,8 @@
 //! (XDG Desktop Portals) and linked directly to the Artefact Rust core (`artefact-mobile` /
 //! `pdfcraft-*` / WordCraft / DeckCraft / GridCraft / LightCraft) with zero FFI overhead.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod deck_session;
 mod engine_bridge;
 mod models;
