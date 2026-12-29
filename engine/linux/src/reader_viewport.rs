@@ -189,7 +189,9 @@ impl PageCache {
         self.total_bytes += byte_size;
         self.entries.insert(key, CachedPage { image, byte_size, last_used: self.tick });
         self.stale_keys.remove(&key);
-        self.page_texts.insert((doc_id, page), page_text);
+        if !page_text.is_empty() {
+            self.page_texts.insert((doc_id, page), page_text);
+        }
         if !slide_notes.is_empty() {
             self.slide_notes.insert((doc_id, page), slide_notes);
         }
@@ -278,6 +280,10 @@ impl PageCache {
 
     pub fn page_text(&self, doc_id: u64, page: u32) -> Option<&str> {
         self.page_texts.get(&(doc_id, page)).map(String::as_str)
+    }
+
+    pub fn set_page_text(&mut self, doc_id: u64, page: u32, text: String) {
+        self.page_texts.insert((doc_id, page), text);
     }
 
     pub fn slide_notes(&self, doc_id: u64, page: u32) -> Option<&str> {

@@ -628,12 +628,17 @@ impl WorkerPool {
                                         continue;
                                     }
                                     let slide_notes = pres.slides.get(page as usize).map(|s| s.notes.text().trim().to_string()).unwrap_or_default();
-                                    let page_text = pres
-                                        .slides
-                                        .get(page as usize)
-                                        .map(|s| s.shapes.iter().filter_map(|sh| sh.text.as_ref()).map(|tb| tb.text()).collect::<Vec<_>>().join("\n"))
-                                        .unwrap_or_default();
-                                    on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, epoch, image, page_text, slide_notes });
+                                    // Extract page_text lazily only when selection, copy, or search needs it.
+                                    on_event(WorkerEvent::PageRendered {
+                                        doc_id,
+                                        page,
+                                        zoom_bucket,
+                                        request_id,
+                                        epoch,
+                                        image,
+                                        page_text: String::new(),
+                                        slide_notes,
+                                    });
                                 }
                                 Err(error) => on_event(WorkerEvent::PageRenderFailed { doc_id, page, zoom_bucket, error }),
                             }
@@ -649,10 +654,19 @@ impl WorkerPool {
                                 if kind == DocumentKind::Pdf && worker_invert.load(Ordering::Acquire) {
                                     invert_pdf_rgba(&mut image);
                                 }
-                                let page_text = engine.page_text(doc_id, page).unwrap_or_default();
+                                // Extract page_text lazily only when selection, copy, or search needs it.
                                 let slide_notes =
                                     if kind == DocumentKind::Slides { engine.slide_notes(doc_id, page).unwrap_or_default() } else { String::new() };
-                                on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, epoch, image, page_text, slide_notes });
+                                on_event(WorkerEvent::PageRendered {
+                                    doc_id,
+                                    page,
+                                    zoom_bucket,
+                                    request_id,
+                                    epoch,
+                                    image,
+                                    page_text: String::new(),
+                                    slide_notes,
+                                });
                             }
                             Err(e) => on_event(WorkerEvent::PageRenderFailed { doc_id, page, zoom_bucket, error: e.to_string() }),
                         }
@@ -731,14 +745,22 @@ impl WorkerPool {
                                     if kind == DocumentKind::Pdf && worker_invert.load(Ordering::Acquire) {
                                         invert_pdf_rgba(&mut image);
                                     }
-                                    let page_text = engine.page_text(doc_id, page).unwrap_or_default();
                                     let slide_notes = if kind == DocumentKind::Slides {
                                         engine.slide_notes(doc_id, page).unwrap_or_default()
                                     } else {
                                         String::new()
                                     };
                                     let epoch = worker_epoch.load(Ordering::Relaxed);
-                                    on_event(WorkerEvent::PageRendered { doc_id, page, zoom_bucket, request_id, epoch, image, page_text, slide_notes });
+                                    on_event(WorkerEvent::PageRendered {
+                                        doc_id,
+                                        page,
+                                        zoom_bucket,
+                                        request_id,
+                                        epoch,
+                                        image,
+                                        page_text: String::new(),
+                                        slide_notes,
+                                    });
                                 }
                             }
                         }

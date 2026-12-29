@@ -1920,6 +1920,9 @@ fn sync_current_page_from_scroll(ui: &MainWindow, state: &mut AppState, vx: f32,
                 let s = txt.to_string();
                 ui.set_page_text(s.clone().into());
                 state.last_page_text = s;
+            } else {
+                ui.set_page_text("".into());
+                state.last_page_text.clear();
             }
             if let Some(notes) = state.page_cache.slide_notes(doc_id, page) {
                 ui.set_slide_notes(notes.into());
@@ -2782,9 +2785,11 @@ fn handle_worker_event(
             let still_missing = visible.iter().any(|&p| !st.page_cache.has_exact(doc_id, p, target_bucket));
             ui.set_rendering(still_missing);
             if page == st.current_page {
-                ui.set_page_text(page_text.clone().into());
+                if !page_text.is_empty() {
+                    ui.set_page_text(page_text.clone().into());
+                    st.last_page_text = page_text;
+                }
                 ui.set_slide_notes(slide_notes.into());
-                st.last_page_text = page_text;
             }
         }
         WorkerEvent::PageRenderFailed { doc_id, page, zoom_bucket: rendered_bucket, error } => {
@@ -7298,10 +7303,49 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let eng = engine.clone();
         let ui_w = ui_weak.clone();
         ui.on_viewer_copy_text(move || {
             let mut s = st.borrow_mut();
-            let ok = copy_to_clipboard(&s.last_page_text);
+            let text = if let Some(doc) = s.active_doc.as_ref() {
+                let doc_id = doc.id;
+                let page = s.current_page;
+                let is_deck = doc.kind == DocumentKind::Slides && s.deck_session.is_some();
+                if let Some(cached) = s.page_cache.page_text(doc_id, page) {
+                    cached.to_string()
+                } else {
+                    let extracted = if is_deck {
+                        s.deck_session
+                            .as_ref()
+                            .map(|ds| {
+                                let pres = ds.pres();
+                                pres.slides
+                                    .get(page as usize)
+                                    .map(|sl| {
+                                        sl.shapes
+                                            .iter()
+                                            .filter_map(|sh| sh.text.as_ref())
+                                            .map(|tb| tb.text())
+                                            .collect::<Vec<_>>()
+                                            .join("\n")
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        eng.page_text(doc_id, page).unwrap_or_default()
+                    };
+                    s.page_cache.set_page_text(doc_id, page, extracted.clone());
+                    s.last_page_text = extracted.clone();
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_page_text(extracted.clone().into());
+                    }
+                    extracted
+                }
+            } else {
+                s.last_page_text.clone()
+            };
+            let ok = copy_to_clipboard(&text);
             if let Some(u) = ui_w.upgrade() {
                 show_toast(&u, &mut s, if ok { "Copied page text" } else { "Clipboard unavailable" }, !ok);
             }
