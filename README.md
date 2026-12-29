@@ -10,6 +10,13 @@ A native desktop port of [Artefact](https://github.com/ArtefactApp/Artefact), th
 
 > **Status:** Early prototype. Developed and tested on CachyOS (Arch Linux, Wayland, Hyprland) only. Expect rough edges.
 
+## Download
+
+Prebuilt binaries are available on the [Releases](https://github.com/x-rohanpatil/paperfall/releases) page.
+
+- **Linux (x86_64):** download `paperfall-<tag>-linux-x86_64.tar.gz`, extract it (`tar -xzf paperfall-<tag>-linux-x86_64.tar.gz`), and run `./install.sh` inside the extracted folder.
+- **Windows (x86_64):** download `paperfall-<tag>-windows-x86_64.zip`, unzip it, and run `paperfall.exe`. Windows may show a "Windows protected your PC" warning because the app is unsigned — click **More info**, then **Run anyway**.
+
 ## What works today
 
 - **PDF:** view, search, text selection, highlight / underline / strikethrough, page tools, outline and bookmarks.
