@@ -640,10 +640,8 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, preferred_folder: Opt
 /// Open a native file picker for importing a JSON settings backup.
 #[cfg(not(target_os = "linux"))]
 pub fn open_json_dialog(current_folder: Option<PathBuf>) -> Option<PathBuf> {
-    let mut dialog = rfd::FileDialog::new()
-        .set_title("Import Settings Backup")
-        .add_filter("Settings Backup (*.json)", &["json"])
-        .add_filter("All Files", &["*"]);
+    let mut dialog =
+        rfd::FileDialog::new().set_title("Import Settings Backup").add_filter("Settings Backup (*.json)", &["json"]).add_filter("All Files", &["*"]);
     if let Some(folder) = default_save_folder(current_folder.as_deref()) {
         dialog = dialog.set_directory(folder);
     }

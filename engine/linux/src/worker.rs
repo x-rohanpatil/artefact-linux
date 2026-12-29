@@ -195,44 +195,133 @@ pub enum WorkerJob {
 #[derive(Debug)]
 pub enum WorkerEvent {
     #[allow(dead_code)]
-    FileOpened { info: DocumentInfo, outline: Vec<OutlineEntry>, comments: Vec<CommentInfo>, sheets: Vec<SheetInfo>, export_formats: Vec<String> },
-    OpenNeedsPassword { path: String, wrong: bool },
+    FileOpened {
+        info: DocumentInfo,
+        outline: Vec<OutlineEntry>,
+        comments: Vec<CommentInfo>,
+        sheets: Vec<SheetInfo>,
+        export_formats: Vec<String>,
+    },
+    OpenNeedsPassword {
+        path: String,
+        wrong: bool,
+    },
     #[allow(dead_code)]
-    OpenFailed { path: String, error: String },
+    OpenFailed {
+        path: String,
+        error: String,
+    },
     #[allow(dead_code)]
-    PageRendered { doc_id: u64, page: u32, zoom_bucket: i32, request_id: u64, image: RenderedImage, page_text: String, slide_notes: String },
-    PageRenderFailed { doc_id: u64, page: u32, zoom_bucket: i32, error: String },
-    ThumbnailReady { path: String, image: RenderedImage },
-    SheetLoaded { doc_id: u64, sheet: u32, info: SheetInfo, col_widths_pt: Vec<f32>, cells: Vec<CellView> },
-    SearchFinished { doc_id: u64, query: String, hits: Vec<SearchHit> },
-    SheetSearchFinished { doc_id: u64, sheet: u32, query: String, hits: Vec<CellSpan> },
-    DocRefreshed { info: DocumentInfo, outline: Vec<OutlineEntry>, comments: Vec<CommentInfo> },
-    Saved { doc_id: u64, path: String, message: String },
+    PageRendered {
+        doc_id: u64,
+        page: u32,
+        zoom_bucket: i32,
+        request_id: u64,
+        image: RenderedImage,
+        page_text: String,
+        slide_notes: String,
+    },
+    PageRenderFailed {
+        doc_id: u64,
+        page: u32,
+        zoom_bucket: i32,
+        error: String,
+    },
+    ThumbnailReady {
+        path: String,
+        image: RenderedImage,
+    },
+    SheetLoaded {
+        doc_id: u64,
+        sheet: u32,
+        info: SheetInfo,
+        col_widths_pt: Vec<f32>,
+        cells: Vec<CellView>,
+    },
+    SearchFinished {
+        doc_id: u64,
+        query: String,
+        hits: Vec<SearchHit>,
+    },
+    SheetSearchFinished {
+        doc_id: u64,
+        sheet: u32,
+        query: String,
+        hits: Vec<CellSpan>,
+    },
+    DocRefreshed {
+        info: DocumentInfo,
+        outline: Vec<OutlineEntry>,
+        comments: Vec<CommentInfo>,
+    },
+    Saved {
+        doc_id: u64,
+        path: String,
+        message: String,
+    },
     #[allow(dead_code)]
-    Exported { path: String, message: String },
-    Error { message: String },
+    Exported {
+        path: String,
+        message: String,
+    },
+    Error {
+        message: String,
+    },
     DialogPickedFile(PathBuf),
     DialogPickedFolder(PathBuf),
-    MergeCompleted { out_path: String },
-    WordMerged { doc_id: u64 },
-    SplitCompleted { out_dir: String },
-    ExtractCompleted { out_path: String },
+    MergeCompleted {
+        out_path: String,
+    },
+    WordMerged {
+        doc_id: u64,
+    },
+    SplitCompleted {
+        out_dir: String,
+    },
+    ExtractCompleted {
+        out_path: String,
+    },
     SignatureAdded,
-    ModalBackdropReady { image: RenderedImage, request_id: u64 },
+    ModalBackdropReady {
+        image: RenderedImage,
+        request_id: u64,
+    },
     SettingsExportPicked(PathBuf),
     SettingsImportPicked(PathBuf),
     #[allow(dead_code)]
-    ToolFilesPicked { kind: ToolKind, append: bool, paths: Vec<String> },
+    ToolFilesPicked {
+        kind: ToolKind,
+        append: bool,
+        paths: Vec<String>,
+    },
     #[allow(dead_code)]
-    ToolProgress { kind: ToolKind, message: String, fraction: f32 },
+    ToolProgress {
+        kind: ToolKind,
+        message: String,
+        fraction: f32,
+    },
     #[allow(dead_code)]
-    ToolFinished { kind: ToolKind, message: String, result_path: String, is_dir: bool },
+    ToolFinished {
+        kind: ToolKind,
+        message: String,
+        result_path: String,
+        is_dir: bool,
+    },
     #[allow(dead_code)]
-    ToolFailed { kind: ToolKind, error: String },
-    ToolUnlockError { needs_owner_password: bool, message: String },
+    ToolFailed {
+        kind: ToolKind,
+        error: String,
+    },
+    ToolUnlockError {
+        needs_owner_password: bool,
+        message: String,
+    },
     ToolCancelled,
     SystemDarkDetected(bool),
-    Toast { message: String, error: bool },
+    Toast {
+        message: String,
+        error: bool,
+    },
 }
 
 pub struct WorkerPool {

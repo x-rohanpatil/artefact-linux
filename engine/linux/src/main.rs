@@ -2309,8 +2309,7 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
     {
         let existing = ui.get_visible_pages();
         if let Some(model) = existing.as_any().downcast_ref::<VecModel<PageSliceData>>() {
-            if model.row_count() == slices.len()
-                && slices.iter().enumerate().all(|(i, s)| model.row_data(i).is_some_and(|cur| cur.index == s.index))
+            if model.row_count() == slices.len() && slices.iter().enumerate().all(|(i, s)| model.row_data(i).is_some_and(|cur| cur.index == s.index))
             {
                 for (i, s) in slices.into_iter().enumerate() {
                     model.set_row_data(i, s);
@@ -8854,12 +8853,12 @@ mod tests {
         ui.window().set_size(slint::PhysicalSize::new(1280, 860));
         ui.set_attribution_text(include_str!("../../../ATTRIBUTION.md").into());
         #[cfg(target_os = "linux")]
-    ui.set_platform_label("Linux x86_64 · Slint + XDG Desktop Portals (ashpd)".into());
-    #[cfg(target_os = "windows")]
-    ui.set_platform_label("Windows x86_64 · Slint + Native Win32".into());
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    ui.set_platform_label(format!("{} · Slint", std::env::consts::OS).into());
-    ui.set_engine_version(engine.version().into());
+        ui.set_platform_label("Linux x86_64 · Slint + XDG Desktop Portals (ashpd)".into());
+        #[cfg(target_os = "windows")]
+        ui.set_platform_label("Windows x86_64 · Slint + Native Win32".into());
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        ui.set_platform_label(format!("{} · Slint", std::env::consts::OS).into());
+        ui.set_engine_version(engine.version().into());
         ui.set_app_name(models::APP_NAME.into());
         ui.set_app_version(env!("CARGO_PKG_VERSION").into());
         {
