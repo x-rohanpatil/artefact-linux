@@ -956,6 +956,19 @@ fn start_skeleton_pulse(ui: &MainWindow, state: &mut AppState) {
     });
 }
 
+const MAX_CACHED_THUMBS: usize = 40;
+
+fn prune_thumbs(state: &mut AppState) {
+    let keep: HashSet<&str> = state.library.recents.iter().map(|r| r.path.as_str()).collect();
+    state.thumbs.retain(|k, _| keep.contains(k.as_str()));
+    state.failed_thumbs.retain(|k| keep.contains(k.as_str()));
+    let cap = state.settings.recents_limit.clamp(10, 80).min(MAX_CACHED_THUMBS as i32) as usize;
+    if state.thumbs.len() > cap {
+        let keep_capped: HashSet<&str> = state.library.recents.iter().take(cap).map(|r| r.path.as_str()).collect();
+        state.thumbs.retain(|k, _| keep_capped.contains(k.as_str()));
+    }
+}
+
 fn update_recent_thumb_row(ui: &MainWindow, path: &str, thumb: Option<Image>, failed: bool) {
     let existing = ui.get_recents();
     if let Some(model) = existing.as_any().downcast_ref::<VecModel<RecentCardData>>() {
@@ -2612,6 +2625,7 @@ fn record_recent(state: &mut AppState, info: &DocumentInfo, path: &str) {
     let limit = state.settings.recents_limit.clamp(10, 80) as usize;
     state.library.recents.sort_by_key(|r| (!r.pinned, -r.last_opened));
     state.library.recents.truncate(limit);
+    prune_thumbs(state);
     let _ = state.paths.save_library(&state.library);
 }
 
@@ -2847,6 +2861,7 @@ fn handle_worker_event(
             let img = to_slint_image(image);
             st.failed_thumbs.remove(&path);
             st.thumbs.insert(path.clone(), img.clone());
+            prune_thumbs(&mut st);
             update_recent_thumb_row(&ui, &path, Some(img), false);
         }
         WorkerEvent::ThumbnailFailed { path } => {
@@ -3089,6 +3104,7 @@ fn handle_worker_event(
                     st.settings = imported;
                     let limit = st.settings.recents_limit.clamp(10, 80) as usize;
                     st.library.recents.truncate(limit);
+                    prune_thumbs(&mut st);
                     let _ = st.paths.save_settings(&st.settings);
                     let _ = st.paths.save_library(&st.library);
                     apply_settings_to_ui(&ui, &st.settings);
@@ -4046,6 +4062,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let clamped = limit.clamp(10, 80);
             s.settings.recents_limit = clamped;
             s.library.recents.truncate(clamped as usize);
+            prune_thumbs(&mut s);
             let _ = s.paths.save_settings(&s.settings);
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
@@ -4059,6 +4076,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_clear_recents(move || {
             let mut s = st.borrow_mut();
             s.library.recents.clear();
+            s.thumbs.clear();
+            s.failed_thumbs.clear();
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_dashboard(&u, &s);
@@ -4193,6 +4212,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_remove_recent(move |p| {
             let mut s = st.borrow_mut();
             s.library.recents.retain(|r| r.path != p.as_str());
+            s.thumbs.remove(p.as_str());
+            s.failed_thumbs.remove(p.as_str());
             let _ = s.paths.save_library(&s.library);
             if let Some(u) = ui_w.upgrade() {
                 sync_dashboard(&u, &s);
