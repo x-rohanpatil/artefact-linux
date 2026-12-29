@@ -140,10 +140,12 @@ pub struct CheckItem {
 }
 
 impl CheckItem {
+    #[allow(dead_code)]
     pub fn new(text: impl Into<String>) -> Self {
         Self { id: Uuid::new_v4().to_string(), text: text.into(), done: false, completed_at: None }
     }
 
+    #[allow(dead_code)]
     pub fn toggle(&mut self) {
         self.done = !self.done;
         self.completed_at = if self.done { Some(chrono::Utc::now().timestamp_millis()) } else { None };
@@ -212,6 +214,7 @@ impl Note {
         }
     }
 
+    #[allow(dead_code)]
     pub fn new_list(title: impl Into<String>, items: Vec<CheckItem>) -> Self {
         let now = chrono::Utc::now().timestamp_millis();
         Self {
@@ -234,6 +237,7 @@ impl Note {
         self.updated = chrono::Utc::now().timestamp_millis();
     }
 
+    #[allow(dead_code)]
     pub fn archive_completed(&mut self) {
         let mut kept = Vec::new();
         let mut done = Vec::new();

@@ -39,6 +39,7 @@ impl ToolKind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn id(&self) -> i32 {
         match self {
             Self::MergePdfs => 1,
@@ -107,6 +108,7 @@ pub enum WorkerJob {
         path: String,
         save_as: bool,
     },
+    #[allow(dead_code)]
     RunExport {
         doc_id: u64,
         kind: DocumentKind,
@@ -192,9 +194,12 @@ pub enum WorkerJob {
 
 #[derive(Debug)]
 pub enum WorkerEvent {
+    #[allow(dead_code)]
     FileOpened { info: DocumentInfo, outline: Vec<OutlineEntry>, comments: Vec<CommentInfo>, sheets: Vec<SheetInfo>, export_formats: Vec<String> },
     OpenNeedsPassword { path: String, wrong: bool },
+    #[allow(dead_code)]
     OpenFailed { path: String, error: String },
+    #[allow(dead_code)]
     PageRendered { doc_id: u64, page: u32, zoom_bucket: i32, request_id: u64, image: RenderedImage, page_text: String, slide_notes: String },
     PageRenderFailed { doc_id: u64, page: u32, zoom_bucket: i32, error: String },
     ThumbnailReady { path: String, image: RenderedImage },
@@ -203,6 +208,7 @@ pub enum WorkerEvent {
     SheetSearchFinished { doc_id: u64, sheet: u32, query: String, hits: Vec<CellSpan> },
     DocRefreshed { info: DocumentInfo, outline: Vec<OutlineEntry>, comments: Vec<CommentInfo> },
     Saved { doc_id: u64, path: String, message: String },
+    #[allow(dead_code)]
     Exported { path: String, message: String },
     Error { message: String },
     DialogPickedFile(PathBuf),
@@ -215,9 +221,13 @@ pub enum WorkerEvent {
     ModalBackdropReady { image: RenderedImage, request_id: u64 },
     SettingsExportPicked(PathBuf),
     SettingsImportPicked(PathBuf),
+    #[allow(dead_code)]
     ToolFilesPicked { kind: ToolKind, append: bool, paths: Vec<String> },
+    #[allow(dead_code)]
     ToolProgress { kind: ToolKind, message: String, fraction: f32 },
+    #[allow(dead_code)]
     ToolFinished { kind: ToolKind, message: String, result_path: String, is_dir: bool },
+    #[allow(dead_code)]
     ToolFailed { kind: ToolKind, error: String },
     ToolUnlockError { needs_owner_password: bool, message: String },
     ToolCancelled,

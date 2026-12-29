@@ -3073,6 +3073,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_view_mode(initial_view_mode);
     ui.set_app_name(models::APP_NAME.into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    #[cfg(target_os = "linux")]
+    ui.set_platform_label("Linux x86_64 · Slint + XDG Desktop Portals (ashpd)".into());
+    #[cfg(target_os = "windows")]
+    ui.set_platform_label("Windows x86_64 · Slint + Native Win32".into());
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    ui.set_platform_label(format!("{} · Slint", std::env::consts::OS).into());
     ui.set_engine_version(engine.version().into());
     ui.set_tool_count(engine.tools().len() as i32);
     ui.set_config_path(paths.config_dir.display().to_string().into());
@@ -8240,9 +8246,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     WindowEvent::Touch(touch) => {
                         let can_zoom = ui_w.upgrade().is_some_and(|u| u.get_active_tab() == 1 && !u.get_presenting() && u.get_doc_kind_id() != 3);
                         if can_zoom {
-                            win_pinch.on_touch(touch, win.scale_factor())
+                            win_pinch.on_touch(touch, f64::from(win.scale_factor()))
                         } else {
-                            let _ = win_pinch.on_touch(touch, win.scale_factor());
+                            let _ = win_pinch.on_touch(touch, f64::from(win.scale_factor()));
                             (None, false)
                         }
                     }
@@ -8847,7 +8853,13 @@ mod tests {
         // Visit every top-level page in light, dark, and clean flat modes with non-zero layout & row checks
         ui.window().set_size(slint::PhysicalSize::new(1280, 860));
         ui.set_attribution_text(include_str!("../../../ATTRIBUTION.md").into());
-        ui.set_engine_version(engine.version().into());
+        #[cfg(target_os = "linux")]
+    ui.set_platform_label("Linux x86_64 · Slint + XDG Desktop Portals (ashpd)".into());
+    #[cfg(target_os = "windows")]
+    ui.set_platform_label("Windows x86_64 · Slint + Native Win32".into());
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    ui.set_platform_label(format!("{} · Slint", std::env::consts::OS).into());
+    ui.set_engine_version(engine.version().into());
         ui.set_app_name(models::APP_NAME.into());
         ui.set_app_version(env!("CARGO_PKG_VERSION").into());
         {

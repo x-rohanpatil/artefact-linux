@@ -192,6 +192,7 @@ export component SettingsView inherits VerticalLayout {
     // Read-only metadata & diagnostics
     in property <string> app-version: "0.14.0";
     in property <string> engine-version: "";
+    in property <string> platform-label: "Linux x86_64 · Slint + XDG Desktop Portals (ashpd)";
     in property <string> config-path: "";
     in property <string> data-path: "";
     in property <string> attribution-text: "";
@@ -741,7 +742,7 @@ export component SettingsView inherits VerticalLayout {
                         InfoLine { label: "Engine Version"; value: root.engine-version; }
                         InfoLine { label: "Config Directory"; value: root.config-path; }
                         InfoLine { label: "Data Directory"; value: root.data-path; }
-                        InfoLine { label: "Platform"; value: "Linux x86_64 · Slint + XDG Desktop Portals (ashpd)"; }
+                        InfoLine { label: "Platform"; value: root.platform-label; }
 
                         Rectangle { height: 6px; }
 
