@@ -11,6 +11,7 @@ mod portal;
 mod reader_viewport;
 mod render_util;
 mod storage;
+#[cfg(target_os = "linux")]
 mod wayland_gestures;
 mod worker;
 
@@ -24,6 +25,7 @@ use std::time::Duration;
 
 use artefact::{CellSpan, CellView, CommentInfo, DocumentInfo, DocumentKind, OutlineEntry, PageInfo, SearchHit, SheetInfo, SheetStats, TextRange};
 use chrono::Datelike;
+#[cfg(target_os = "linux")]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel, Weak};
@@ -8083,9 +8085,13 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Native Wayland two-finger pinch-to-zoom (`zwp_pointer_gestures_v1`) on a dedicated
     // EventQueue polled non-blockingly on the UI thread (graceful no-op on X11 or unsupported compositors).
+    #[cfg(target_os = "linux")]
     let wayland_pinch: Rc<RefCell<Option<wayland_gestures::WaylandPinch>>> = Rc::new(RefCell::new(None));
+    #[cfg(target_os = "linux")]
     let wayland_poll_timer = Timer::default();
+    #[cfg(target_os = "linux")]
     let wayland_attach_timer = Timer::default();
+    #[cfg(target_os = "linux")]
     {
         let wp_slot = wayland_pinch.clone();
         let st = state.clone();
@@ -8113,6 +8119,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = (&st, &w, &rc);
         });
     }
+    #[cfg(target_os = "linux")]
     {
         let wp_slot = wayland_pinch.clone();
         let st = state.clone();
@@ -8191,8 +8198,11 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_modal_backdrop(&ui, &ui_weak, &worker, &backdrop_req_id);
 
     ui.run()?;
+    #[cfg(target_os = "linux")]
     drop(wayland_poll_timer);
+    #[cfg(target_os = "linux")]
     drop(wayland_attach_timer);
+    #[cfg(target_os = "linux")]
     drop(wayland_pinch);
     worker.send(WorkerJob::Shutdown);
     engine.release_memory();
