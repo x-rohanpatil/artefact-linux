@@ -2305,6 +2305,20 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
         })
         .collect();
     state.last_visible_key = Some(key);
+    #[cfg(target_os = "windows")]
+    {
+        let existing = ui.get_visible_pages();
+        if let Some(model) = existing.as_any().downcast_ref::<VecModel<PageSliceData>>() {
+            if model.row_count() == slices.len()
+                && slices.iter().enumerate().all(|(i, s)| model.row_data(i).is_some_and(|cur| cur.index == s.index))
+            {
+                for (i, s) in slices.into_iter().enumerate() {
+                    model.set_row_data(i, s);
+                }
+                return;
+            }
+        }
+    }
     ui.set_visible_pages(ModelRc::new(VecModel::from(slices)));
 }
 
@@ -2411,6 +2425,22 @@ fn schedule_visible_renders(
     });
 }
 
+#[cfg(target_os = "windows")]
+fn set_scroll_instant_nosync(ui: &MainWindow, state: &mut AppState, nx: f32, ny: f32) {
+    let cx = nx.clamp(state.scroll_min_x, 0.0);
+    let cy = ny.clamp(state.scroll_min_y, 0.0);
+    state.scroll_active = false;
+    state.scroll_timer.stop();
+    state.scroll_target_x = cx;
+    state.scroll_target_y = cy;
+    state.scroll_last_x = cx;
+    state.scroll_last_y = cy;
+    ui.set_doc_content_x(cx);
+    ui.set_doc_content_y(cy);
+    sync_current_page_from_scroll(ui, state, cx, cy);
+    reveal_thumb(ui, state);
+}
+
 fn set_scroll_instant(ui: &MainWindow, state: &mut AppState, nx: f32, ny: f32) {
     let cx = nx.clamp(state.scroll_min_x, 0.0);
     let cy = ny.clamp(state.scroll_min_y, 0.0);
@@ -2480,6 +2510,9 @@ fn apply_zoom_anchored(ui: &MainWindow, state: &mut AppState, new_zoom_f: f32, a
             let new_cy = nr.y + v * nr.h;
             let nx = (anchor_sx - new_cx).clamp(state.scroll_min_x, 0.0);
             let ny = (anchor_sy - new_cy).clamp(state.scroll_min_y, 0.0);
+            #[cfg(target_os = "windows")]
+            set_scroll_instant_nosync(ui, state, nx, ny);
+            #[cfg(not(target_os = "windows"))]
             set_scroll_instant(ui, state, nx, ny);
         }
     }
@@ -5138,6 +5171,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let changed = {
                 let mut s = st.borrow_mut();
+                #[cfg(target_os = "windows")]
+                {
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                }
                 let step = if s.zoom_pct < 200 { 25.0 } else { 50.0 };
                 let target = s.zoom_f + step;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
@@ -5158,6 +5196,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let changed = {
                 let mut s = st.borrow_mut();
+                #[cfg(target_os = "windows")]
+                {
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                }
                 let step = if s.zoom_pct <= 200 { 25.0 } else { 50.0 };
                 let target = s.zoom_f - step;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
@@ -5178,6 +5221,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(u) = ui_w.upgrade() else { return };
             let changed = {
                 let mut s = st.borrow_mut();
+                #[cfg(target_os = "windows")]
+                {
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                }
                 let target = s.settings.default_zoom_pct.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT) as f32;
                 let (sx, sy) = (s.last_viewport_w * 0.5, s.last_viewport_h * 0.5);
                 reveal_pill(&u, &mut s);
@@ -5201,6 +5249,94 @@ fn main() -> Result<(), slint::PlatformError> {
         let w = worker.clone();
         let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
+        #[cfg(target_os = "windows")]
+        ui.on_viewer_zoom_at(move |delta_y, screen_x, screen_y, vw, vh| {
+            let Some(u) = ui_w.upgrade() else { return };
+            if delta_y.abs() < f32::EPSILON {
+                return;
+            }
+            let clamped_dy = delta_y.clamp(-120.0, 120.0);
+            // Windows Precision Touchpad pinch sends fine fractional WM_MOUSEWHEEL deltas
+            // (typically |delta_y| < 30); apply those immediately frame-by-frame with 90ms
+            // debounced re-rasterization. Discrete mouse wheel notches (|delta_y| >= 30)
+            // animate smoothly toward the accumulated target anchored under the cursor.
+            if clamped_dy.abs() < 30.0 {
+                let changed = {
+                    let mut s = st.borrow_mut();
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                    s.last_viewport_w = vw;
+                    s.last_viewport_h = vh;
+                    s.last_cursor_canvas_x = screen_x;
+                    s.last_cursor_canvas_y = screen_y;
+                    let factor = (clamped_dy / 220.0).exp();
+                    let target = s.zoom_f * factor;
+                    reveal_pill(&u, &mut s);
+                    apply_zoom_anchored(&u, &mut s, target, screen_x, screen_y)
+                };
+                if changed {
+                    schedule_visible_renders(&ui_w, &st, &w, &rc, 90);
+                }
+                return;
+            }
+
+            let should_start = {
+                let mut s = st.borrow_mut();
+                s.last_viewport_w = vw;
+                s.last_viewport_h = vh;
+                s.last_cursor_canvas_x = screen_x;
+                s.last_cursor_canvas_y = screen_y;
+                s.zoom_anchor_x = screen_x;
+                s.zoom_anchor_y = screen_y;
+                let base = if s.zoom_anim_active { s.zoom_target_f } else { s.zoom_f };
+                let factor = (clamped_dy / 280.0).exp();
+                s.zoom_target_f = (base * factor).clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
+                reveal_pill(&u, &mut s);
+                if (s.zoom_target_f - s.zoom_f).abs() < 0.05 {
+                    false
+                } else if !s.zoom_anim_active {
+                    s.zoom_anim_active = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_start {
+                let st_t = st.clone();
+                let w_t = w.clone();
+                let rc_t = rc.clone();
+                let ui_t = ui_w.clone();
+                st.borrow_mut().zoom_anim_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                    let Some(u_b) = ui_t.upgrade() else { return };
+                    let settled = {
+                        let mut s = st_t.borrow_mut();
+                        if !s.zoom_anim_active {
+                            s.zoom_anim_timer.stop();
+                            return;
+                        }
+                        let cur = s.zoom_f;
+                        let target = s.zoom_target_f;
+                        let rem = target - cur;
+                        let ax = s.zoom_anchor_x.clamp(0.0, s.last_viewport_w.max(100.0));
+                        let ay = s.zoom_anchor_y.clamp(0.0, s.last_viewport_h.max(100.0));
+                        if rem.abs() < 0.25 {
+                            s.zoom_anim_active = false;
+                            s.zoom_anim_timer.stop();
+                            apply_zoom_anchored(&u_b, &mut s, target, ax, ay);
+                            true
+                        } else {
+                            let next = cur + rem * 0.35;
+                            apply_zoom_anchored(&u_b, &mut s, next, ax, ay);
+                            false
+                        }
+                    };
+                    if settled {
+                        schedule_visible_renders(&ui_t, &st_t, &w_t, &rc_t, 25);
+                    }
+                });
+            }
+        });
+        #[cfg(not(target_os = "windows"))]
         ui.on_viewer_zoom_at(move |delta_y, screen_x, screen_y, vw, vh| {
             let Some(u) = ui_w.upgrade() else { return };
             if delta_y.abs() < f32::EPSILON {
