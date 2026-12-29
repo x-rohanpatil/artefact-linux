@@ -3998,6 +3998,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = s.paths.save_settings(&s.settings);
                 if v {
                     s.skeleton_timer.stop();
+                    s.scroll_active = false;
+                    s.scroll_timer.stop();
+                    #[cfg(target_os = "windows")]
+                    {
+                        s.zoom_anim_active = false;
+                        s.zoom_anim_timer.stop();
+                    }
                 }
             }
             if let Some(u) = ui_w.upgrade() {
@@ -5170,7 +5177,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 s.scroll_target_x = (s.scroll_target_x + dx).clamp(s.scroll_min_x, 0.0);
                 s.scroll_target_y = (s.scroll_target_y + dy).clamp(s.scroll_min_y, 0.0);
-                if (s.scroll_target_x - cur_x).abs() < 0.6 && (s.scroll_target_y - cur_y).abs() < 0.6 {
+                if s.settings.reduce_motion || ((s.scroll_target_x - cur_x).abs() < 0.6 && (s.scroll_target_y - cur_y).abs() < 0.6) {
                     let (tx, ty) = (s.scroll_target_x, s.scroll_target_y);
                     set_scroll_instant(&u, &mut s, tx, ty);
                     false
@@ -5211,7 +5218,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
                 s.scroll_target_x = tx;
                 s.scroll_target_y = ty;
-                if !s.scroll_active {
+                if s.settings.reduce_motion {
+                    set_scroll_instant(&u, &mut s, tx, ty);
+                    false
+                } else if !s.scroll_active {
                     s.scroll_active = true;
                     true
                 } else {
@@ -5452,6 +5462,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.zoom_target_f = (base * factor).clamp(MIN_ZOOM_PCT as f32, MAX_ZOOM_PCT as f32);
                 cancel_renders_for_zoom(&mut s, &w);
                 reveal_pill(&u, &mut s);
+                if s.settings.reduce_motion {
+                    s.zoom_anim_active = false;
+                    s.zoom_anim_timer.stop();
+                    let target = s.zoom_target_f;
+                    let changed = apply_zoom_anchored(&u, &mut s, target, screen_x, screen_y);
+                    if !changed {
+                        s.zoom_settling = false;
+                    }
+                    drop(s);
+                    if changed {
+                        schedule_visible_renders(&ui_w, &st, &w, &rc, ZOOM_SETTLE_DEBOUNCE_MS);
+                    }
+                    return;
+                }
                 if (s.zoom_target_f - s.zoom_f).abs() < 0.05 {
                     s.zoom_settling = false;
                     false
@@ -5652,6 +5676,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let st = state.clone();
+        let w = worker.clone();
+        let rc = req_counter.clone();
         let ui_w = ui_weak.clone();
         let start_timer = start_scroll_timer.clone();
         ui.on_viewer_scrollbar_smooth_jump(move |frac| {
@@ -5668,7 +5694,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.scroll_target_x = u.get_doc_content_x();
                     s.scroll_target_y = (s.scroll_min_y * f).clamp(s.scroll_min_y, 0.0);
                 }
-                if !s.scroll_active {
+                if s.settings.reduce_motion {
+                    let (tx, ty) = (s.scroll_target_x, s.scroll_target_y);
+                    set_scroll_instant(&u, &mut s, tx, ty);
+                    false
+                } else if !s.scroll_active {
                     s.scroll_active = true;
                     true
                 } else {
@@ -5677,6 +5707,8 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             if should_start {
                 start_timer();
+            } else {
+                schedule_visible_renders(&ui_w, &st, &w, &rc, 40);
             }
         });
     }
