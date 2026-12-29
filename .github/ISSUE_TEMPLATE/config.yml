@@ -1,8 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Ask a question or share an idea
-    url: https://github.com/ArtefactApp/Artefact/discussions
-    about: For questions, how-to help and open-ended ideas, use Discussions. Issues are for bugs and concrete feature requests.
   - name: Report a security vulnerability privately
-    url: https://github.com/ArtefactApp/Artefact/security/advisories/new
+    url: https://github.com/x-rohanpatil/paperfall/security/advisories/new
     about: Use GitHub's private vulnerability reporting form. Do not post security details publicly.
