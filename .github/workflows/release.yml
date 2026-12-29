@@ -30,6 +30,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Compute safe ref name
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          REF_SAFE=$(echo "$REF_NAME" | tr '/' '-')
+          echo "REF_SAFE=$REF_SAFE" >>"$GITHUB_ENV"
+
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
@@ -71,10 +78,8 @@ jobs:
           strip target/release/paperfall
 
       - name: Package release archive
-        env:
-          REF_NAME: ${{ github.ref_name }}
         run: |
-          pkg_name="paperfall-${REF_NAME}-linux-x86_64"
+          pkg_name="paperfall-${REF_SAFE}-linux-x86_64"
           stage="$RUNNER_TEMP/$pkg_name"
           rm -rf "$stage" "$GITHUB_WORKSPACE/dist"
           mkdir -p "$stage/icons" "$GITHUB_WORKSPACE/dist"
@@ -127,7 +132,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: paperfall-linux-x86_64
+          name: paperfall-${{ env.REF_SAFE }}-linux-x86_64
           path: dist/*
           if-no-files-found: error
 
@@ -136,6 +141,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+
+      - name: Compute safe ref name
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          REF_SAFE=$(echo "$REF_NAME" | tr '/' '-')
+          echo "REF_SAFE=$REF_SAFE" >>"$GITHUB_ENV"
 
       - name: Install Rust (pinned channel without Android targets)
         shell: bash
@@ -161,11 +174,8 @@ jobs:
 
       - name: Package release zip
         shell: pwsh
-        env:
-          REF_NAME: ${{ github.ref_name }}
         run: |
-          $safeRef = $env:REF_NAME -replace '[^A-Za-z0-9._-]', '-'
-          $pkgName = "paperfall-$safeRef-windows-x86_64"
+          $pkgName = "paperfall-${env:REF_SAFE}-windows-x86_64"
           $stage = Join-Path $env:RUNNER_TEMP $pkgName
           $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
 
@@ -191,7 +201,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: paperfall-windows-x86_64
+          name: paperfall-${{ env.REF_SAFE }}-windows-x86_64
           path: dist/*
           if-no-files-found: error
 
@@ -206,29 +216,36 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: Compute safe ref name
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          REF_SAFE=$(echo "$REF_NAME" | tr '/' '-')
+          echo "REF_SAFE=$REF_SAFE" >>"$GITHUB_ENV"
+
       - uses: actions/download-artifact@v8
         with:
-          name: paperfall-linux-x86_64
+          name: paperfall-${{ env.REF_SAFE }}-linux-x86_64
           path: dist
 
       - uses: actions/download-artifact@v8
         with:
-          name: paperfall-windows-x86_64
+          name: paperfall-${{ env.REF_SAFE }}-windows-x86_64
           path: dist
 
       - name: Publish GitHub Release
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
-          linux_archive="paperfall-${REF_NAME}-linux-x86_64.tar.gz"
-          windows_archive="paperfall-${REF_NAME}-windows-x86_64.zip"
+          linux_archive="paperfall-${REF_SAFE}-linux-x86_64.tar.gz"
+          windows_archive="paperfall-${REF_SAFE}-windows-x86_64.zip"
           ls -lh dist
           notes="$(cat <<EOF
           ### Install on Linux (x86_64)
 
           \`\`\`sh
           tar -xzf ${linux_archive}
-          cd paperfall-${REF_NAME}-linux-x86_64
+          cd paperfall-${REF_SAFE}-linux-x86_64
           ./install.sh
           \`\`\`
 
