@@ -253,7 +253,7 @@ jobs:
 
           Unzip \`${windows_archive}\` and run \`paperfall.exe\`. Windows may show a "Windows protected your PC" warning because the app is unsigned — click **More info**, then **Run anyway**.
 
-          Unofficial, independent desktop port of Artefact. See \`README.md\`, \`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`NOTICE\`, and \`ATTRIBUTION.md\` inside the archive.
+          See \`README.md\`, \`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`NOTICE\`, and \`ATTRIBUTION.md\` inside the archive.
           EOF
           )"
           gh release create "$REF_NAME" --verify-tag --title "Paperfall $REF_NAME" --generate-notes --notes "$notes" -- \

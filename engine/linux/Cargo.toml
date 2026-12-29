@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Paperfall — unofficial Linux desktop port of Artefact (Slint + XDG Portals, linked directly to the Rust core)"
+description = "Paperfall — fast, offline cross-platform desktop suite for PDF, Office documents, and notes"
 
 [[bin]]
 name = "paperfall"
