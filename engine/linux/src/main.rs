@@ -2435,7 +2435,7 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
         .filter_map(|&idx| {
             let r = state.layout.pages.get(idx as usize)?;
             let page_info = state.doc_pages.get(idx as usize);
-            let img = state.page_cache.best_image(doc_id, idx, target_bucket);
+            let (fallback_img, sharp_img) = state.page_cache.best_image_pair(doc_id, idx, target_bucket);
             let label = page_info.map(|p| p.label.clone()).unwrap_or_else(|| (idx + 1).to_string());
             // Compute pixel-accurate canvas highlight rectangles for search hits on this page
             let pw = page_info.map(|p| p.width.max(1.0)).unwrap_or(612.0);
@@ -2498,8 +2498,10 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
                 y: r.y,
                 width: r.w,
                 height: r.h,
-                has_image: img.is_some(),
-                image: img.unwrap_or_default(),
+                has_image: fallback_img.is_some(),
+                image: fallback_img.unwrap_or_default(),
+                has_sharp_image: sharp_img.is_some(),
+                sharp_image: sharp_img.unwrap_or_default(),
                 label: label.into(),
                 highlights: ModelRc::new(VecModel::from(highlights)),
                 selections: ModelRc::new(VecModel::from(selections)),
@@ -2511,17 +2513,14 @@ fn sync_visible_slices(ui: &MainWindow, state: &mut AppState, force: bool) {
         })
         .collect();
     state.last_visible_key = Some(key);
-    #[cfg(target_os = "windows")]
-    {
-        let existing = ui.get_visible_pages();
-        if let Some(model) = existing.as_any().downcast_ref::<VecModel<PageSliceData>>() {
-            if model.row_count() == slices.len() && slices.iter().enumerate().all(|(i, s)| model.row_data(i).is_some_and(|cur| cur.index == s.index))
-            {
-                for (i, s) in slices.into_iter().enumerate() {
-                    model.set_row_data(i, s);
-                }
-                return;
+    let existing = ui.get_visible_pages();
+    if let Some(model) = existing.as_any().downcast_ref::<VecModel<PageSliceData>>() {
+        if model.row_count() == slices.len() && slices.iter().enumerate().all(|(i, s)| model.row_data(i).is_some_and(|cur| cur.index == s.index))
+        {
+            for (i, s) in slices.into_iter().enumerate() {
+                model.set_row_data(i, s);
             }
+            return;
         }
     }
     ui.set_visible_pages(ModelRc::new(VecModel::from(slices)));

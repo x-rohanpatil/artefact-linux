@@ -128,6 +128,8 @@ export struct PageSliceData {
     height: length,
     has-image: bool,
     image: image,
+    has-sharp-image: bool,
+    sharp-image: image,
     label: string,
     highlights: [HighlightRect],
     selections: [HighlightRect],
@@ -1078,7 +1080,7 @@ export component ViewerView inherits VerticalLayout {
                     y: p.y + root.doc-content-y;
                     width: p.width;
                     height: p.height;
-                    background: p.has-image ? #FFFFFF : Theme.reader-page-bg;
+                    background: (p.has-image || p.has-sharp-image) ? #FFFFFF : Theme.reader-page-bg;
                     border-radius: 3px;
                     clip: true;
                     drop-shadow-blur: 22px;
@@ -1091,6 +1093,21 @@ export component ViewerView inherits VerticalLayout {
                         source: p.image;
                         image-fit: fill;
                         image-rendering: smooth;
+                    }
+
+                    // Sharp render cross-fading in over the low-res cached render (160 ms)
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: p.sharp-image;
+                        image-fit: fill;
+                        image-rendering: smooth;
+                        opacity: p.has-sharp-image ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity {
+                            duration: (p.has-sharp-image && p.has-image) ? 160ms * Theme.motion-scale : 0ms;
+                            easing: Theme.ease-out-expo;
+                        }
                     }
 
                     // Borderless translucent search highlight fills
@@ -1135,7 +1152,7 @@ export component ViewerView inherits VerticalLayout {
                         stroke-line-join: round;
                     }
 
-                    if !p.has-image: Text {
+                    if !p.has-image && !p.has-sharp-image: Text {
                         text: root.rendering ? ("Rendering page " + p.label + "...") : ("Page " + p.label);
                         font-family: Theme.font-sans;
                         font-size: Theme.text-base;

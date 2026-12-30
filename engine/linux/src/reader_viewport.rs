@@ -234,6 +234,38 @@ impl PageCache {
         Some(entry.image.clone())
     }
 
+    /// Return `(fallback, sharp)` for cross-fading when a sharp exact-bucket render replaces
+    /// a lower-resolution (or stale) cached render without flicker.
+    pub fn best_image_pair(&mut self, doc_id: u64, page: u32, target_bucket: i32) -> (Option<Image>, Option<Image>) {
+        self.tick += 1;
+        let exact_key = (doc_id, page, target_bucket);
+        let has_fresh_exact = self.entries.contains_key(&exact_key) && !self.stale_keys.contains(&exact_key);
+        let fallback_key = self
+            .entries
+            .keys()
+            .filter(|&&(d, p, b)| d == doc_id && p == page && !(has_fresh_exact && b == target_bucket))
+            .copied()
+            .min_by_key(|&(_, _, b)| {
+                let diff = (b - target_bucket).abs();
+                let penalty = if b < target_bucket { 1 } else { 0 };
+                (diff, penalty)
+            });
+        let fallback = fallback_key.and_then(|k| {
+            let entry = self.entries.get_mut(&k)?;
+            entry.last_used = self.tick;
+            Some(entry.image.clone())
+        });
+        let sharp = if has_fresh_exact {
+            self.entries.get_mut(&exact_key).map(|entry| {
+                entry.last_used = self.tick;
+                entry.image.clone()
+            })
+        } else {
+            None
+        };
+        (fallback, sharp)
+    }
+
     pub fn mark_in_flight(&mut self, doc_id: u64, page: u32, bucket: i32) -> bool {
         self.in_flight.insert((doc_id, page, bucket))
     }
