@@ -33,10 +33,17 @@ component OpenDocItem inherits Rectangle {
     border-radius: Theme.radius-md;
     background: (!doc.active && row-touch.has-hover) ? Theme.glass-hover : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
-    transform-scale-y: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    transform-scale-x: row-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    transform-scale-y: row-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate transform-scale-x {
+        duration: (row-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: row-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
+    animate transform-scale-y {
+        duration: (row-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: row-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
 
     row-touch := TouchArea {
         enabled: !root.doc.closing;
@@ -94,7 +101,19 @@ component OpenDocItem inherits Rectangle {
             visible: !root.collapsed || self.opacity > 0.01;
             drop-shadow-blur: close-touch.has-hover ? 8px : 0px;
             drop-shadow-color: #FF5B4F88;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: close-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            transform-scale-y: close-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
             animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
+            animate transform-scale-x {
+                duration: (close-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: close-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
+            animate transform-scale-y {
+                duration: (close-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: close-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
 
             Icon {
                 data: Icons.x;
@@ -125,10 +144,17 @@ component NavItem inherits Rectangle {
     border-radius: Theme.radius-md;
     background: (!active && touch.has-hover) ? Theme.glass-hover : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
-    transform-scale-y: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    transform-scale-x: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    transform-scale-y: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate transform-scale-x {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
+    animate transform-scale-y {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
 
     Icon {
         x: root.collapsed ? (parent.width - self.width) / 2 : 11px;
@@ -175,10 +201,17 @@ component WorkspaceItem inherits Rectangle {
     border-radius: Theme.radius-md;
     background: row-touch.has-hover ? Theme.glass-hover : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
-    transform-scale-y: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    transform-scale-x: row-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    transform-scale-y: row-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate transform-scale-x {
+        duration: (row-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: row-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
+    animate transform-scale-y {
+        duration: (row-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: row-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
 
     row-touch := TouchArea {
         width: 100%;
@@ -228,7 +261,19 @@ component WorkspaceItem inherits Rectangle {
             visible: !root.collapsed || self.opacity > 0.01;
             drop-shadow-blur: rm-touch.has-hover ? 8px : 0px;
             drop-shadow-color: #FF5B4F88;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: rm-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            transform-scale-y: rm-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
             animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
+            animate transform-scale-x {
+                duration: (rm-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: rm-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
+            animate transform-scale-y {
+                duration: (rm-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: rm-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
 
             Icon {
                 data: Icons.x;
@@ -345,11 +390,18 @@ export component Sidebar inherits Rectangle {
                 border-width: 1px;
                 border-color: (root.collapsed && p-expand-touch.has-hover) ? #FFFFFF30 : #141820;
                 transform-origin: { x: self.width / 2, y: self.height / 2 };
-                transform-scale-x: (root.collapsed && p-expand-touch.pressed) ? 0.92 : ((root.collapsed && p-expand-touch.has-hover) ? 1.05 : 1.0);
-                transform-scale-y: (root.collapsed && p-expand-touch.pressed) ? 0.92 : ((root.collapsed && p-expand-touch.has-hover) ? 1.05 : 1.0);
+                transform-scale-x: (root.collapsed && p-expand-touch.pressed) ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                transform-scale-y: (root.collapsed && p-expand-touch.pressed) ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
                 animate x { duration: 320ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
-                animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                animate transform-scale-x {
+                    duration: (p-expand-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                    easing: p-expand-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                }
+                animate transform-scale-y {
+                    duration: (p-expand-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                    easing: p-expand-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                }
 
                 Text {
                     width: parent.width;
@@ -442,10 +494,17 @@ export component Sidebar inherits Rectangle {
             border-width: Theme.dark ? 1px : 0px;
             border-color: #FFFFFF33;
             transform-origin: { x: self.width / 2, y: self.height / 2 };
-            transform-scale-x: open-touch.pressed ? 0.97 : (open-touch.has-hover ? 1.015 : 1.0);
-            transform-scale-y: open-touch.pressed ? 0.97 : (open-touch.has-hover ? 1.015 : 1.0);
-            animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-            animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+            transform-scale-x: open-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            transform-scale-y: open-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+            animate transform-scale-x {
+                duration: (open-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: open-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
+            animate transform-scale-y {
+                duration: (open-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: open-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
 
             property <length> open-group-w: 16px + 7px + open-label.preferred-width;
 

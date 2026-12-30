@@ -184,10 +184,17 @@ component OrgRow inherits Rectangle {
     border-width: active ? 1px : 0px;
     border-color: Theme.dark ? #FFFFFF20 : #17203316;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
-    transform-scale-y: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    transform-scale-x: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    transform-scale-y: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate transform-scale-x {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
+    animate transform-scale-y {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
 
     touch := TouchArea {
         width: 100%;
@@ -255,6 +262,18 @@ component OrgRow inherits Rectangle {
                     height: 22px;
                     border-radius: 11px;
                     background: trash-touch.has-hover ? Candy.tomato : (Theme.dark ? #FFFFFF18 : #17203310);
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: trash-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                    transform-scale-y: trash-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                    animate transform-scale-x {
+                        duration: (trash-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                        easing: trash-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                    }
+                    animate transform-scale-y {
+                        duration: (trash-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                        easing: trash-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                    }
 
                     Icon {
                         data: Icons.trash;
@@ -350,6 +369,18 @@ component StickyCard inherits Rectangle {
                         height: 24px;
                         border-radius: 12px;
                         background: del-touch.has-hover ? Candy.tomato : #00000022;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        transform-scale-x: del-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                        transform-scale-y: del-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                        animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                        animate transform-scale-x {
+                            duration: (del-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                            easing: del-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                        }
+                        animate transform-scale-y {
+                            duration: (del-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                            easing: del-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                        }
                         Icon {
                             data: Icons.trash;
                             icon-size: 13px;
@@ -481,6 +512,18 @@ component TaskCard inherits Rectangle {
                             background: act-touch.has-hover
                                 ? (root.is-completed-view || task.done ? #14171D : #1FA358)
                                 : #14171D12;
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                            transform-scale-x: act-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            transform-scale-y: act-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                            animate transform-scale-x {
+                                duration: (act-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: act-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                            }
+                            animate transform-scale-y {
+                                duration: (act-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: act-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                            }
 
                             Icon {
                                 data: (root.is-completed-view || task.done) ? Icons.restore : Icons.check;
@@ -513,6 +556,18 @@ component TaskCard inherits Rectangle {
                             background: del-touch.has-hover
                                 ? Candy.tomato
                                 : #14171D12;
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                            transform-scale-x: del-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            transform-scale-y: del-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                            animate transform-scale-x {
+                                duration: (del-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: del-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                            }
+                            animate transform-scale-y {
+                                duration: (del-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: del-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                            }
 
                             Icon {
                                 data: Icons.trash;

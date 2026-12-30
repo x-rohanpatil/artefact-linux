@@ -149,10 +149,17 @@ export component IconBtn inherits Rectangle {
     border-width: active ? 1px : 0px;
     border-color: active ? Candy.sky.with-alpha(0.35) : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: disabled ? 1.0 : (touch.pressed ? 0.92 : (touch.has-hover ? 1.04 : 1.0));
-    transform-scale-y: disabled ? 1.0 : (touch.pressed ? 0.92 : (touch.has-hover ? 1.04 : 1.0));
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    transform-scale-x: disabled ? 1.0 : (touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0);
+    transform-scale-y: disabled ? 1.0 : (touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0);
+    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate transform-scale-x {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
+    animate transform-scale-y {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
 
     Icon {
         data: root.icon;
@@ -186,10 +193,17 @@ export component CandyPill inherits Rectangle {
     border-width: filled ? 0px : 1px;
     border-color: Theme.rim;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: disabled ? 1.0 : (touch.pressed ? 0.97 : (touch.has-hover ? 1.015 : 1.0));
-    transform-scale-y: disabled ? 1.0 : (touch.pressed ? 0.97 : (touch.has-hover ? 1.015 : 1.0));
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    transform-scale-x: disabled ? 1.0 : (touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0);
+    transform-scale-y: disabled ? 1.0 : (touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0);
+    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate transform-scale-x {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
+    animate transform-scale-y {
+        duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
 
     HorizontalLayout {
         padding-left: label == "" ? 0px : (icon != "" ? 12px : 16px);
@@ -439,10 +453,17 @@ export component SwatchDot inherits Rectangle {
     border-width: selected ? 2px : 1px;
     border-color: selected ? Theme.ink : (st.has-hover ? Theme.ink-soft : transparent);
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: st.pressed ? 0.90 : (st.has-hover ? 1.08 : 1.0);
-    transform-scale-y: st.pressed ? 0.90 : (st.has-hover ? 1.08 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+    transform-scale-x: st.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    transform-scale-y: st.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate transform-scale-x {
+        duration: (st.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: st.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
+    animate transform-scale-y {
+        duration: (st.pressed ? 90ms : 260ms) * Theme.motion-scale;
+        easing: st.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+    }
 
     Rectangle {
         x: (parent.width - self.width) / 2;

@@ -1940,9 +1940,15 @@ export component MainWindow inherits Window {
                                 horizontal-stretch: 1;
                                 height: 30px;
                                 border-radius: 8px;
-                                background: root.split-every-pages == preset.v ? Theme.pill-active-bg : Theme.input-bg;
+                                background: root.split-every-pages == preset.v ? Theme.pill-active-bg : (sp-ta.has-hover ? Theme.glass-hover : Theme.input-bg);
                                 border-width: 1px;
                                 border-color: root.split-every-pages == preset.v ? Theme.pill-active-border : Theme.rim;
+                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                transform-scale-x: sp-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                transform-scale-y: sp-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                animate transform-scale-x { duration: (sp-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: sp-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                animate transform-scale-y { duration: (sp-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: sp-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                 Text {
                                     text: preset.label;
                                     font-family: Theme.font-sans;
@@ -1952,7 +1958,7 @@ export component MainWindow inherits Window {
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: pointer; clicked => { root.split-every-pages = preset.v; } }
+                                sp-ta := TouchArea { mouse-cursor: pointer; clicked => { root.split-every-pages = preset.v; } }
                             }
                         }
 
@@ -2058,9 +2064,15 @@ export component MainWindow inherits Window {
                                 horizontal-stretch: 1;
                                 height: 30px;
                                 border-radius: 8px;
-                                background: root.sig-mode == m.id ? Theme.pill-active-bg : Theme.input-bg;
+                                background: root.sig-mode == m.id ? Theme.pill-active-bg : (sgm-ta.has-hover ? Theme.glass-hover : Theme.input-bg);
                                 border-width: 1px;
                                 border-color: root.sig-mode == m.id ? Theme.pill-active-border : Theme.rim;
+                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                transform-scale-x: sgm-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                transform-scale-y: sgm-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                animate transform-scale-x { duration: (sgm-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: sgm-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                animate transform-scale-y { duration: (sgm-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: sgm-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                 Text {
                                     text: m.label;
                                     font-family: Theme.font-sans;
@@ -2070,7 +2082,7 @@ export component MainWindow inherits Window {
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: pointer; clicked => { root.sig-mode = m.id; } }
+                                sgm-ta := TouchArea { mouse-cursor: pointer; clicked => { root.sig-mode = m.id; } }
                             }
                         }
 
@@ -2199,9 +2211,15 @@ export component MainWindow inherits Window {
                                 horizontal-stretch: 1;
                                 height: 24px;
                                 border-radius: 6px;
-                                background: root.sig-placement == pl.id ? Theme.pill-active-bg : Theme.input-bg;
+                                background: root.sig-placement == pl.id ? Theme.pill-active-bg : (sgp-ta.has-hover ? Theme.glass-hover : Theme.input-bg);
                                 border-width: 1px;
                                 border-color: root.sig-placement == pl.id ? Theme.pill-active-border : Theme.rim;
+                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                transform-scale-x: sgp-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                transform-scale-y: sgp-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                animate transform-scale-x { duration: (sgp-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: sgp-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                animate transform-scale-y { duration: (sgp-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: sgp-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                 Text {
                                     text: pl.label;
                                     font-family: Theme.font-sans;
@@ -2211,7 +2229,7 @@ export component MainWindow inherits Window {
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: pointer; clicked => { root.sig-placement = pl.id; } }
+                                sgp-ta := TouchArea { mouse-cursor: pointer; clicked => { root.sig-placement = pl.id; } }
                             }
                         }
 
@@ -2366,9 +2384,15 @@ export component MainWindow inherits Window {
                                                 width: 24px;
                                                 height: 24px;
                                                 border-radius: 6px;
-                                                background: ff.checked ? Theme.pill-active-bg : (Theme.dark ? #FFFFFF14 : #1720330D);
+                                                background: ff.checked ? Theme.pill-active-bg : (ffcb-ta.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF14 : #1720330D));
                                                 border-width: 1px;
                                                 border-color: ff.checked ? Theme.pill-active-border : Theme.rim;
+                                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                                transform-scale-x: ffcb-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                transform-scale-y: ffcb-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                                animate transform-scale-x { duration: (ffcb-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: ffcb-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                                animate transform-scale-y { duration: (ffcb-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: ffcb-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                                 Icon {
                                                     data: Icons.check;
                                                     icon-size: 14px;
@@ -2377,7 +2401,7 @@ export component MainWindow inherits Window {
                                                     x: 5px;
                                                     y: 5px;
                                                 }
-                                                TouchArea {
+                                                ffcb-ta := TouchArea {
                                                     enabled: !ff.read-only;
                                                     mouse-cursor: pointer;
                                                     clicked => { root.form-field-toggle(fidx); }
@@ -2837,6 +2861,12 @@ export component MainWindow inherits Window {
                                                     border-color: is-selected
                                                         ? Theme.pill-active-border
                                                         : (Theme.dark ? #FFFFFF18 : #1720331A);
+                                                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                                    transform-scale-x: list-pill-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                    transform-scale-y: list-pill-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                                    animate transform-scale-x { duration: (list-pill-touch.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: list-pill-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                                    animate transform-scale-y { duration: (list-pill-touch.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: list-pill-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                                     HorizontalLayout {
                                                         padding-left: 8px;
                                                         padding-right: 8px;
@@ -2908,6 +2938,12 @@ export component MainWindow inherits Window {
                                                 border-color: is-selected
                                                     ? Theme.pill-active-border
                                                     : (Theme.dark ? #FFFFFF18 : #1720331A);
+                                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                                transform-scale-x: preset-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                transform-scale-y: preset-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                                animate transform-scale-x { duration: (preset-touch.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: preset-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                                animate transform-scale-y { duration: (preset-touch.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: preset-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                                 Text {
                                                     text: preset.label;
                                                     font-family: Theme.font-sans;
@@ -3042,6 +3078,12 @@ export component MainWindow inherits Window {
                                                 border-color: is-selected
                                                     ? Theme.pill-active-border
                                                     : (Theme.dark ? #FFFFFF18 : #1720331A);
+                                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                                transform-scale-x: tag-pill-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                transform-scale-y: tag-pill-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                                animate transform-scale-x { duration: (tag-pill-touch.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: tag-pill-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                                animate transform-scale-y { duration: (tag-pill-touch.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: tag-pill-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                                 Text {
                                                     text: "#" + root.active-task-tag-rows[idx].name;
                                                     font-family: Theme.font-sans;
@@ -3302,7 +3344,12 @@ export component MainWindow inherits Window {
                                         border-color: root.active-note-tone == tone-idx ? #FFFFFF : #00000030;
                                         drop-shadow-blur: root.active-note-tone == tone-idx ? 6px : 0px;
                                         drop-shadow-color: #00000040;
-                                        TouchArea {
+                                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                        transform-scale-x: swt-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                        transform-scale-y: swt-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                        animate transform-scale-x { duration: (swt-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: swt-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                        animate transform-scale-y { duration: (swt-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: swt-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                        swt-ta := TouchArea {
                                             mouse-cursor: pointer;
                                             clicked => {
                                                 root.active-note-tone = tone-idx;
@@ -4055,6 +4102,12 @@ export component MainWindow inherits Window {
                         height: 26px;
                         border-radius: 13px;
                         background: open-res-ta.has-hover ? #FFFFFF44 : #FFFFFF2E;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        transform-scale-x: open-res-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                        transform-scale-y: open-res-ta.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                        animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                        animate transform-scale-x { duration: (open-res-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: open-res-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                        animate transform-scale-y { duration: (open-res-ta.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: open-res-ta.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                         open-res-row := HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
