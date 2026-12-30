@@ -643,6 +643,7 @@ struct OpenDocTab {
     word_page_rotations: HashMap<u32, i32>,
     deck_session: Option<deck_session::DeckSession>,
     dirty: bool,
+    closing: bool,
 }
 
 struct AppState {
@@ -655,6 +656,7 @@ struct AppState {
     open_docs: Vec<OpenDocTab>,
     active_doc_idx: Option<usize>,
     pending_close_doc_idx: Option<usize>,
+    closing_timers: HashMap<u64, Timer>,
     tool_files: Vec<String>,
     toast_result_path: Option<(String, bool)>,
     active_doc: Option<DocumentInfo>,
@@ -1359,6 +1361,7 @@ fn sync_open_docs(ui: &MainWindow, state: &AppState) {
             kind: file_kind_badge(&tab.info.name).into(),
             dirty: tab.info.dirty,
             active: state.active_doc_idx == Some(i),
+            closing: tab.closing,
         })
         .collect();
     ui.set_open_docs(ModelRc::new(VecModel::from(rows)));
@@ -1426,6 +1429,147 @@ fn apply_settings_to_ui(ui: &MainWindow, settings: &AppSettings) {
     ui.set_recents_limit(settings.recents_limit.clamp(10, 80));
     ui.set_sidebar_collapsed(settings.sidebar_collapsed);
     ui.set_reader_dark_canvas(settings.reader_dark_canvas);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_close_open_doc(u: &MainWindow, s: &mut AppState, eng: &Arc<EngineBridge>, w: &Arc<WorkerPool>, pos: usize) {
+    if pos >= s.open_docs.len() {
+        return;
+    }
+    let closed = s.open_docs.remove(pos);
+    w.set_deck_pres(closed.info.id, None);
+    let _ = eng.close(closed.info.id, true);
+    s.page_cache.clear_doc(closed.info.id);
+    if let Some(cur) = s.active_doc_idx {
+        if pos < cur {
+            s.active_doc_idx = Some(cur - 1);
+        } else if pos == cur {
+            s.active_doc_idx = None;
+        }
+    }
+    if let Some(pending) = s.pending_close_doc_idx {
+        if pos < pending {
+            s.pending_close_doc_idx = Some(pending - 1);
+        } else if pos == pending {
+            s.pending_close_doc_idx = None;
+        }
+    }
+    sync_open_docs(u, s);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_close_open_doc(
+    st: &Rc<RefCell<AppState>>,
+    u: &MainWindow,
+    eng: &Arc<EngineBridge>,
+    w: &Arc<WorkerPool>,
+    rc: &Arc<AtomicU64>,
+    i: usize,
+) {
+    let mut s = st.borrow_mut();
+    if i >= s.open_docs.len() || s.open_docs[i].closing {
+        return;
+    }
+    let motion_scale = if s.settings.reduce_motion { 0.0 } else { u.get_motion_intensity().max(0.0) };
+    if motion_scale <= 0.0 {
+        close_open_doc_confirmed(u, &mut s, eng, w, rc, i);
+        return;
+    }
+    if s.settings.remember_last_page {
+        let page = if s.active_doc_idx == Some(i) { s.current_page } else { s.open_docs[i].current_page };
+        let path = s.open_docs[i].path.clone();
+        if let Some(rec) = s.library.recents.iter_mut().find(|r| r.path == path) {
+            rec.last_page = page;
+        }
+        let _ = s.paths.save_library(&s.library);
+    }
+    let doc_id = s.open_docs[i].info.id;
+    let doc_name = s.open_docs[i].info.name.clone();
+    s.open_docs[i].closing = true;
+    let weak_pm = u.as_weak();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak_pm.upgrade() {
+            win.set_page_manager_open(false);
+        }
+    });
+
+    if s.active_doc_idx == Some(i) {
+        let next_active = s
+            .open_docs
+            .iter()
+            .enumerate()
+            .filter(|(idx, t)| *idx != i && !t.closing)
+            .map(|(idx, _)| idx)
+            .find(|&idx| idx > i)
+            .or_else(|| {
+                s.open_docs
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(idx, t)| *idx != i && !t.closing)
+                    .map(|(idx, _)| idx)
+                    .next()
+            });
+        if let Some(next_idx) = next_active {
+            s.active_doc_idx = Some(next_idx);
+            activate_doc_tab(u, &mut s, next_idx, w, rc);
+        } else {
+            s.active_doc_idx = None;
+            s.active_doc = None;
+            s.active_doc_path = None;
+            s.doc_pages.clear();
+            s.word_page_rotations.clear();
+            s.deck_session = None;
+            s.doc_outline.clear();
+            s.doc_comments.clear();
+            s.search_hits.clear();
+            s.search_query.clear();
+            s.active_hit_idx = -1;
+            s.last_visible_key = None;
+            s.sheet_view = SheetViewState::default();
+            sync_vec_model(&s.grid_cols_model, Vec::new());
+            sync_vec_model(&s.grid_rows_model, Vec::new());
+            sync_vec_model(&s.grid_cells_model, Vec::new());
+            u.set_sheet_editing(false);
+            u.set_sheet_stats_text("".into());
+            u.set_doc_open(false);
+            u.set_doc_name("".into());
+            u.set_visible_pages(ModelRc::new(VecModel::from(Vec::<PageSliceData>::new())));
+            u.set_search_hits(ModelRc::new(VecModel::from(Vec::<SearchHitRow>::new())));
+            u.set_outline(ModelRc::new(VecModel::from(Vec::<OutlineRow>::new())));
+            u.set_comments(ModelRc::new(VecModel::from(Vec::<CommentRow>::new())));
+            sync_open_docs(u, &s);
+            if u.get_active_tab() == 1 {
+                let weak_tab = u.as_weak();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = weak_tab.upgrade() {
+                        if win.get_active_tab() == 1 && !win.get_doc_open() {
+                            win.set_active_tab(0);
+                        }
+                    }
+                });
+            }
+        }
+    } else {
+        sync_open_docs(u, &s);
+    }
+    show_toast(u, &mut s, format!("Closed {doc_name}"), false);
+
+    let delay_ms = (200.0 * motion_scale).round().max(1.0) as u64;
+    let timer = Timer::default();
+    let st_c = st.clone();
+    let eng_c = eng.clone();
+    let w_c = w.clone();
+    let ui_w = u.as_weak();
+    timer.start(TimerMode::SingleShot, Duration::from_millis(delay_ms), move || {
+        let Some(win) = ui_w.upgrade() else { return };
+        let mut s = st_c.borrow_mut();
+        s.closing_timers.remove(&doc_id);
+        if let Some(pos) = s.open_docs.iter().position(|t| t.info.id == doc_id && t.closing) {
+            finalize_close_open_doc(&win, &mut s, &eng_c, &w_c, pos);
+        }
+    });
+    s.closing_timers.insert(doc_id, timer);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2767,6 +2911,9 @@ fn handle_worker_event(
                 0
             };
             let new_idx = if let Some(pos) = st.open_docs.iter().position(|t| !path.is_empty() && t.path == path) {
+                let id = st.open_docs[pos].info.id;
+                st.open_docs[pos].closing = false;
+                st.closing_timers.remove(&id);
                 pos
             } else {
                 st.open_docs.push(OpenDocTab {
@@ -2794,6 +2941,7 @@ fn handle_worker_event(
                     word_page_rotations: HashMap::new(),
                     deck_session,
                     dirty: false,
+                    closing: false,
                 });
                 st.open_docs.len() - 1
             };
@@ -3211,6 +3359,7 @@ fn main() -> Result<(), slint::PlatformError> {
         open_docs: Vec::new(),
         active_doc_idx: None,
         pending_close_doc_idx: None,
+        closing_timers: HashMap::new(),
         tool_files: Vec::new(),
         toast_result_path: None,
         active_doc: None,
@@ -3421,7 +3570,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let i = idx.max(0) as usize;
             let focus_only = {
                 let mut s = st.borrow_mut();
-                if i >= s.open_docs.len() {
+                if i >= s.open_docs.len() || s.open_docs[i].closing {
                     return;
                 }
                 if s.active_doc_idx != Some(i) {
@@ -3446,22 +3595,26 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_close_open_doc(move |idx| {
             let Some(u) = ui_w.upgrade() else { return };
             let i = idx.max(0) as usize;
-            let prompt_name = {
+            let (prompt_name, close_now) = {
                 let mut s = st.borrow_mut();
                 let Some(tab) = s.open_docs.get(i) else {
                     return;
                 };
+                if tab.closing {
+                    return;
+                }
                 let is_dirty = if s.active_doc_idx == Some(i) { u.get_doc_dirty() } else { tab.dirty };
                 if s.settings.confirm_unsaved_close && is_dirty {
                     let name = tab.info.name.clone();
                     s.pending_close_doc_idx = Some(i);
-                    Some(name)
+                    (Some(name), false)
                 } else {
-                    close_open_doc_confirmed(&u, &mut s, &eng, &w, &rc, i);
-                    None
+                    (None, true)
                 }
             };
-            if let Some(name) = prompt_name {
+            if close_now {
+                begin_close_open_doc(&st, &u, &eng, &w, &rc, i);
+            } else if let Some(name) = prompt_name {
                 u.set_confirm_unsaved_file_name(name.into());
                 u.set_confirm_unsaved_modal_open(true);
             }
@@ -3476,9 +3629,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_confirm_close_unsaved_yes(move || {
             let Some(u) = ui_w.upgrade() else { return };
             u.set_confirm_unsaved_modal_open(false);
-            let mut s = st.borrow_mut();
-            if let Some(i) = s.pending_close_doc_idx.take() {
-                close_open_doc_confirmed(&u, &mut s, &eng, &w, &rc, i);
+            let pending = st.borrow_mut().pending_close_doc_idx.take();
+            if let Some(i) = pending {
+                begin_close_open_doc(&st, &u, &eng, &w, &rc, i);
             }
         });
     }
@@ -8923,6 +9076,7 @@ mod tests {
             open_docs: Vec::new(),
             active_doc_idx: None,
             pending_close_doc_idx: None,
+            closing_timers: HashMap::new(),
             tool_files: Vec::new(),
             toast_result_path: None,
             active_doc: None,

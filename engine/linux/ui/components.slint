@@ -226,13 +226,14 @@ export component CandyPill inherits Rectangle {
 export component DeskChip inherits Rectangle {
     in property <string> label;
     in property <bool> selected: false;
+    in property <bool> show-active-bg: true;
     callback clicked();
 
     height: 32px;
     border-radius: Theme.radius-pill;
-    background: selected ? Theme.pill-active-bg : (touch.has-hover ? Theme.glass-hover : Theme.glass);
-    border-width: 1px;
-    border-color: selected ? Theme.pill-active-border : Theme.rim;
+    background: (selected && show-active-bg) ? Theme.pill-active-bg : (touch.has-hover ? Theme.glass-hover : ((selected && !show-active-bg) ? transparent : Theme.glass));
+    border-width: (selected && !show-active-bg) ? 0px : 1px;
+    border-color: (selected && show-active-bg) ? Theme.pill-active-border : Theme.rim;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     transform-scale-x: touch.pressed ? 0.96 : (touch.has-hover ? 1.02 : 1.0);
     transform-scale-y: touch.pressed ? 0.96 : (touch.has-hover ? 1.02 : 1.0);

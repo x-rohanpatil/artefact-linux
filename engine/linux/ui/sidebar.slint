@@ -16,6 +16,7 @@ export struct OpenDocTabRow {
     kind: string,
     dirty: bool,
     active: bool,
+    closing: bool,
 }
 
 component OpenDocItem inherits Rectangle {
@@ -24,7 +25,11 @@ component OpenDocItem inherits Rectangle {
     callback select(int);
     callback close(int);
 
-    height: 36px;
+    height: doc.closing ? 0px : 36px;
+    opacity: doc.closing ? 0.0 : 1.0;
+    clip: true;
+    animate height { duration: 200ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+    animate opacity { duration: 200ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
     border-radius: Theme.radius-md;
     background: (!doc.active && row-touch.has-hover) ? Theme.glass-hover : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
@@ -34,6 +39,7 @@ component OpenDocItem inherits Rectangle {
     animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
     row-touch := TouchArea {
+        enabled: !root.doc.closing;
         width: 100%;
         height: 100%;
         mouse-cursor: pointer;
@@ -99,7 +105,7 @@ component OpenDocItem inherits Rectangle {
             }
 
             close-touch := TouchArea {
-                enabled: !root.collapsed;
+                enabled: !root.collapsed && !root.doc.closing;
                 mouse-cursor: pointer;
                 clicked => { root.close(root.doc.index); }
             }

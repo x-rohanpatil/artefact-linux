@@ -758,10 +758,14 @@ export component ViewerView inherits VerticalLayout {
     }
 
     // Compact Multi-Document Tab Strip (shown when 2+ documents are open)
-    if root.open-docs.length > 1 && !root.is-fullscreen: Rectangle {
+    if root.open-docs.length > 1 && !root.is-fullscreen: doc-tab-bar := Rectangle {
         height: 34px;
         background: Theme.glass-strong;
         Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
+
+        property <length> active-doc-tab-x: 10px;
+        property <length> active-doc-tab-w: 0px;
+        property <bool> doc-tab-pill-ready: false;
 
         Flickable {
             width: parent.width;
@@ -769,78 +773,136 @@ export component ViewerView inherits VerticalLayout {
             content-width: tabs-row.preferred-width + 16px;
             content-height: parent.height;
 
+            // Single gliding active-tab indicator pill
+            Rectangle {
+                x: doc-tab-bar.active-doc-tab-x;
+                y: 5px;
+                width: doc-tab-bar.active-doc-tab-w;
+                height: 24px;
+                border-radius: 7px;
+                background: Theme.dark ? #FFFFFF1F : #FFFFFF;
+                border-width: 1px;
+                border-color: Theme.dark ? #FFFFFF33 : #1720331A;
+                opacity: doc-tab-bar.active-doc-tab-w > 0px ? 1.0 : 0.0;
+                animate x {
+                    duration: doc-tab-bar.doc-tab-pill-ready ? 240ms * Theme.motion-scale : 0ms;
+                    easing: Theme.ease-out-expo;
+                }
+                animate width {
+                    duration: doc-tab-bar.doc-tab-pill-ready ? 240ms * Theme.motion-scale : 0ms;
+                    easing: Theme.ease-out-expo;
+                }
+                animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
+            }
+
             tabs-row := HorizontalLayout {
                 x: 0px;
                 y: 0px;
                 height: parent.height;
                 padding-left: 10px;
                 padding-right: 10px;
-                spacing: 6px;
+                spacing: 0px;
                 alignment: start;
 
                 for dt in root.open-docs: Rectangle {
+                    property <bool> is-active: dt.active;
+                    property <length> natural-w: Math.min(242px, tab-inner.preferred-width) + 6px;
+                    width: dt.closing ? 0px : self.natural-w;
                     height: 24px;
                     y: 5px;
-                    border-radius: 7px;
-                    background: dt.active
-                        ? (Theme.dark ? #FFFFFF1F : #FFFFFF)
-                        : (tab-touch.has-hover ? Theme.glass-hover : transparent);
-                    border-width: 1px;
-                    border-color: dt.active
-                        ? (Theme.dark ? #FFFFFF33 : #1720331A)
-                        : transparent;
-                    transform-origin: { x: self.width / 2, y: self.height / 2 };
-                    transform-scale-x: tab-touch.pressed ? 0.96 : (tab-touch.has-hover ? 1.015 : 1.0);
-                    transform-scale-y: tab-touch.pressed ? 0.96 : (tab-touch.has-hover ? 1.015 : 1.0);
-                    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                    opacity: dt.closing ? 0.0 : 1.0;
+                    clip: true;
+                    animate width { duration: 200ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                    animate opacity { duration: 200ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
-                    tab-touch := TouchArea {
-                        width: 100%;
-                        height: 100%;
-                        mouse-cursor: pointer;
-                        clicked => { root.select-open-doc(dt.index); }
-
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 4px;
-                            spacing: 6px;
-                            alignment: center;
-
-                            Text {
-                                text: dt.name + (dt.dirty ? " •" : "");
-                                font-family: Theme.font-sans;
-                                font-size: Theme.text-sm;
-                                font-weight: dt.active ? 600 : 500;
-                                color: dt.active ? Theme.ink : Theme.ink-soft;
-                                vertical-alignment: center;
-                                max-width: 200px;
-                                overflow: elide;
+                    changed is-active => {
+                        if self.is-active && !dt.closing {
+                            if doc-tab-bar.active-doc-tab-w > 0px {
+                                doc-tab-bar.doc-tab-pill-ready = true;
                             }
+                            doc-tab-bar.active-doc-tab-x = self.x;
+                            doc-tab-bar.active-doc-tab-w = Math.max(0px, self.width - 6px);
+                        }
+                    }
+                    changed x => {
+                        if self.is-active && !dt.closing {
+                            doc-tab-bar.active-doc-tab-x = self.x;
+                        }
+                    }
+                    changed width => {
+                        if self.is-active && !dt.closing {
+                            doc-tab-bar.active-doc-tab-w = Math.max(0px, self.width - 6px);
+                        }
+                    }
+                    init => {
+                        if self.is-active && !dt.closing {
+                            doc-tab-bar.active-doc-tab-x = self.x;
+                            doc-tab-bar.active-doc-tab-w = Math.max(0px, self.width - 6px);
+                        }
+                    }
 
-                            Rectangle {
-                                width: 17px;
-                                height: 17px;
-                                y: 3.5px;
-                                border-radius: 8.5px;
-                                background: tclose.has-hover ? Candy.tomato : transparent;
-                                opacity: (dt.active || tab-touch.has-hover || tclose.has-hover) ? 1.0 : 0.45;
-                                transform-origin: { x: self.width / 2, y: self.height / 2 };
-                                transform-scale-x: tclose.pressed ? 0.88 : 1.0;
-                                transform-scale-y: tclose.pressed ? 0.88 : 1.0;
-                                animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                                animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                                animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                                Icon {
-                                    data: Icons.x;
-                                    icon-size: 10px;
-                                    tint: tclose.has-hover ? #FFFFFF : Theme.ink-faint;
-                                    x: 3.5px;
-                                    y: 3.5px;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: Math.max(0px, parent.width - 6px);
+                        height: 24px;
+                        border-radius: 7px;
+                        background: (!dt.active && tab-touch.has-hover) ? Theme.glass-hover : transparent;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        transform-scale-x: tab-touch.pressed ? 0.96 : (tab-touch.has-hover ? 1.015 : 1.0);
+                        transform-scale-y: tab-touch.pressed ? 0.96 : (tab-touch.has-hover ? 1.015 : 1.0);
+                        animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                        animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+
+                        tab-touch := TouchArea {
+                            enabled: !dt.closing;
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: pointer;
+                            clicked => { root.select-open-doc(dt.index); }
+
+                            tab-inner := HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 4px;
+                                spacing: 6px;
+                                alignment: center;
+
+                                Text {
+                                    text: dt.name + (dt.dirty ? " •" : "");
+                                    font-family: Theme.font-sans;
+                                    font-size: Theme.text-sm;
+                                    font-weight: dt.active ? 600 : 500;
+                                    color: dt.active ? Theme.ink : Theme.ink-soft;
+                                    vertical-alignment: center;
+                                    max-width: 200px;
+                                    overflow: elide;
                                 }
-                                tclose := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.close-open-doc(dt.index); }
+
+                                Rectangle {
+                                    width: 17px;
+                                    height: 17px;
+                                    y: 3.5px;
+                                    border-radius: 8.5px;
+                                    background: tclose.has-hover ? Candy.tomato : transparent;
+                                    opacity: (dt.active || tab-touch.has-hover || tclose.has-hover) ? 1.0 : 0.45;
+                                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                    transform-scale-x: tclose.pressed ? 0.88 : 1.0;
+                                    transform-scale-y: tclose.pressed ? 0.88 : 1.0;
+                                    animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                                    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                                    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                                    Icon {
+                                        data: Icons.x;
+                                        icon-size: 10px;
+                                        tint: tclose.has-hover ? #FFFFFF : Theme.ink-faint;
+                                        x: 3.5px;
+                                        y: 3.5px;
+                                    }
+                                    tclose := TouchArea {
+                                        enabled: !dt.closing;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.close-open-doc(dt.index); }
+                                    }
                                 }
                             }
                         }
@@ -3252,17 +3314,64 @@ export component ViewerView inherits VerticalLayout {
             }
 
             // 4. Bottom Sheet-Tab Bar + Live Selection Stats (`Count`, `Sum`, `Average`) in its own row
-            Rectangle {
+            sheet-tab-bar := Rectangle {
                 height: 44px;
                 vertical-stretch: 0;
                 background: Theme.solid-panel;
                 clip: true;
                 Rectangle { y: 0px; height: 1px; width: parent.width; background: Theme.line; }
+
+                property <length> sheet-tab-x: 10px;
+                property <length> sheet-tab-w: 0px;
+                property <bool> sheet-tab-ready: false;
+
+                // Single gliding active sheet-tab indicator pill
+                Rectangle {
+                    x: sheet-tab-bar.sheet-tab-x;
+                    y: (sheet-tab-bar.height - self.height) / 2;
+                    width: sheet-tab-bar.sheet-tab-w;
+                    height: 32px;
+                    border-radius: Theme.radius-pill;
+                    background: Theme.pill-active-bg;
+                    border-width: 1px;
+                    border-color: Theme.pill-active-border;
+                    opacity: sheet-tab-bar.sheet-tab-w > 0px ? 1.0 : 0.0;
+                    animate x {
+                        duration: sheet-tab-bar.sheet-tab-ready ? 240ms * Theme.motion-scale : 0ms;
+                        easing: Theme.ease-out-expo;
+                    }
+                    animate width {
+                        duration: sheet-tab-bar.sheet-tab-ready ? 240ms * Theme.motion-scale : 0ms;
+                        easing: Theme.ease-out-expo;
+                    }
+                }
+
                 HorizontalLayout {
                     padding-left: 10px; padding-right: 12px; spacing: 6px;
                     for st in root.sheet-tabs: VerticalLayout {
+                        property <bool> is-active: st.index == root.active-sheet;
                         alignment: center;
-                        DeskChip { label: st.name; selected: st.index == root.active-sheet; clicked => { root.select-sheet(st.index); } }
+                        changed is-active => {
+                            if self.is-active {
+                                if sheet-tab-bar.sheet-tab-w > 0px { sheet-tab-bar.sheet-tab-ready = true; }
+                                sheet-tab-bar.sheet-tab-x = self.x;
+                                sheet-tab-bar.sheet-tab-w = self.width;
+                            }
+                        }
+                        changed x => { if self.is-active { sheet-tab-bar.sheet-tab-x = self.x; } }
+                        changed width => { if self.is-active { sheet-tab-bar.sheet-tab-w = self.width; } }
+                        init => {
+                            if self.is-active {
+                                sheet-tab-bar.sheet-tab-x = self.x;
+                                sheet-tab-bar.sheet-tab-w = self.width;
+                            }
+                        }
+                        DeskChip {
+                            label: st.name;
+                            selected: st.index == root.active-sheet;
+                            show-active-bg: false;
+                            clicked => { root.select-sheet(st.index); }
+                        }
                     }
                     Rectangle { horizontal-stretch: 1; background: transparent; }
                     if root.sheet-stats-text != "": Text {
