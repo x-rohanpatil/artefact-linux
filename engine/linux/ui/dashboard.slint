@@ -552,7 +552,7 @@ export component DashboardView inherits Flickable {
                     horizontal-stretch: 1;
                 }
                 Text {
-                    text: root.recents.length + " files";
+                    text: root.recents.length + (root.recents.length == 1 ? " file" : " files");
                     font-family: Theme.font-sans;
                     font-size: Theme.text-md;
                     color: Theme.ink-soft;
@@ -627,7 +627,7 @@ export component DashboardView inherits Flickable {
                     horizontal-stretch: 1;
                 }
                 Text {
-                    text: root.notes.length + " cards";
+                    text: root.notes.length + (root.notes.length == 1 ? " card" : " cards");
                     font-family: Theme.font-sans;
                     font-size: Theme.text-md;
                     color: Theme.ink-soft;
