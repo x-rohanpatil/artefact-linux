@@ -38,48 +38,83 @@ component ToolBentoTile inherits Rectangle {
     in property <color> text-color;
     in property <color> accent;
     in property <length> tile-height: 136px;
+    in property <bool> shown: true;
+    in property <int> stagger-index: 0;
     callback clicked();
 
     height: tile-height;
-    border-radius: Theme.radius-card;
-    background: @linear-gradient(180deg, top-color 0%, bot-color 100%);
-    border-width: 1px;
-    border-color: Theme.dark ? #14171D1A : #FFFFFF99;
-    transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: tile-touch.pressed ? 0.98 : (tile-touch.has-hover ? 1.012 : 1.0);
-    transform-scale-y: tile-touch.pressed ? 0.98 : (tile-touch.has-hover ? 1.012 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    clip: true;
+    background: transparent;
 
-    Icon {
-        data: root.icon;
-        icon-size: 72px;
-        stroke-width: 1.4px;
-        tint: root.accent.with-alpha(0.18);
-        x: parent.width - 54px;
-        y: parent.height - 54px;
-    }
-
-    VerticalLayout {
-        padding: 18px;
-        spacing: 6px;
-        alignment: start;
-
-        Text {
-            text: root.title;
-            font-family: Theme.font-display;
-            font-size: Theme.clean ? Theme.text-title : Theme.text-display;
-            font-weight: Theme.clean ? 700 : 600;
-            color: root.text-color;
+    Rectangle {
+        x: 0px;
+        y: root.shown ? 0px : 24px * Theme.motion-scale;
+        width: parent.width;
+        height: parent.height;
+        opacity: root.shown ? 1.0 : 0.0;
+        animate opacity {
+            duration: (root.shown ? 320ms : 140ms) * Theme.motion-scale;
+            delay: root.shown ? Math.min(root.stagger-index, 7) * 40ms * Theme.motion-scale : 0ms;
+            easing: root.shown ? Theme.ease-out-expo : Theme.in-out;
+        }
+        animate y {
+            duration: root.shown ? 320ms * Theme.motion-scale : 0ms;
+            delay: root.shown ? Math.min(root.stagger-index, 7) * 40ms * Theme.motion-scale : 140ms * Theme.motion-scale;
+            easing: Theme.ease-out-expo;
         }
 
-        Text {
-            text: root.subtitle;
-            font-family: Theme.font-sans;
-            font-size: Theme.text-body;
-            color: root.text-color.with-alpha(0.84);
-            wrap: word-wrap;
+        Rectangle {
+            x: 0px;
+            y: tile-touch.has-hover ? -4px * Theme.motion-scale : 0px;
+            width: parent.width;
+            height: parent.height;
+            border-radius: Theme.radius-card;
+            background: @linear-gradient(180deg, top-color 0%, bot-color 100%);
+            border-width: 1px;
+            border-color: Theme.dark ? #14171D1A : #FFFFFF99;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: tile-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            transform-scale-y: tile-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            animate y { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+            animate transform-scale-x {
+                duration: (tile-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: tile-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
+            animate transform-scale-y {
+                duration: (tile-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: tile-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
+            clip: true;
+
+            Icon {
+                data: root.icon;
+                icon-size: 72px;
+                stroke-width: 1.4px;
+                tint: root.accent.with-alpha(0.18);
+                x: parent.width - 54px;
+                y: parent.height - 54px;
+            }
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 6px;
+                alignment: start;
+
+                Text {
+                    text: root.title;
+                    font-family: Theme.font-display;
+                    font-size: Theme.clean ? Theme.text-title : Theme.text-display;
+                    font-weight: Theme.clean ? 700 : 600;
+                    color: root.text-color;
+                }
+
+                Text {
+                    text: root.subtitle;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.text-body;
+                    color: root.text-color.with-alpha(0.84);
+                    wrap: word-wrap;
+                }
+            }
         }
     }
 
@@ -91,21 +126,16 @@ component ToolBentoTile inherits Rectangle {
 
 component RecentDocCard inherits Rectangle {
     in property <RecentCardData> doc;
+    in property <bool> shown: true;
+    in property <int> stagger-index: 0;
     callback open(string);
     callback toggle-pin(string);
     callback remove(string);
 
+    property <bool> is-hovered: touch.has-hover || pin-btn.has-hover || del-btn.has-hover;
+
     height: 258px;
-    border-radius: Theme.radius-card;
-    background: @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
-    border-width: 1px;
-    border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? Candy.sky.with-alpha(0.55) : Theme.rim;
-    transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
-    transform-scale-y: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    clip: true;
+    background: transparent;
 
     touch := TouchArea {
         x: 0;
@@ -116,144 +146,186 @@ component RecentDocCard inherits Rectangle {
         clicked => { root.open(doc.path); }
     }
 
-    VerticalLayout {
-        spacing: 0px;
+    Rectangle {
+        x: 0px;
+        y: root.shown ? 0px : 24px * Theme.motion-scale;
+        width: parent.width;
+        height: parent.height;
+        opacity: root.shown ? 1.0 : 0.0;
+        animate opacity {
+            duration: (root.shown ? 320ms : 140ms) * Theme.motion-scale;
+            delay: root.shown ? Math.min(root.stagger-index, 7) * 40ms * Theme.motion-scale : 0ms;
+            easing: root.shown ? Theme.ease-out-expo : Theme.in-out;
+        }
+        animate y {
+            duration: root.shown ? 320ms * Theme.motion-scale : 0ms;
+            delay: root.shown ? Math.min(root.stagger-index, 7) * 40ms * Theme.motion-scale : 140ms * Theme.motion-scale;
+            easing: Theme.ease-out-expo;
+        }
 
-        // Airy softly-tinted preview well around a compact centered portrait thumbnail
-        VerticalLayout {
-            padding-top: 10px;
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-bottom: 0px;
+        Rectangle {
+            x: 0px;
+            y: root.is-hovered ? -4px * Theme.motion-scale : 0px;
+            width: parent.width;
+            height: parent.height;
+            border-radius: Theme.radius-card;
+            background: @linear-gradient(180deg, Theme.paper-top 0%, Theme.paper-bot 100%);
+            border-width: 1px;
+            border-color: root.is-hovered ? Candy.sky.with-alpha(0.55) : Theme.rim;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            transform-scale-y: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            animate y { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+            animate transform-scale-x {
+                duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
+            animate transform-scale-y {
+                duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+            }
+            clip: true;
 
-            Rectangle {
-                height: 175px;
-                border-radius: 12px;
-                background: Theme.dark ? #FFFFFF0F : #1720330A;
-                border-width: 1px;
-                border-color: Theme.dark ? #FFFFFF1A : #17203310;
-                clip: true;
+            VerticalLayout {
+                spacing: 0px;
 
-                // Centered portrait page thumbnail with subtle shadow
-                Rectangle {
-                    width: 115px;
-                    height: 142px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 6px;
-                    background: #FFFFFF;
-                    border-width: 1px;
-                    border-color: #1720331A;
-                    drop-shadow-blur: 14px;
-                    drop-shadow-color: Theme.dark ? #00000055 : #17203322;
-                    drop-shadow-offset-y: 4px;
-                    clip: true;
+                // Airy softly-tinted preview well around a compact centered portrait thumbnail
+                VerticalLayout {
+                    padding-top: 10px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-bottom: 0px;
 
-                    if doc.has-thumb: Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: doc.thumb;
-                        image-fit: contain;
-                    }
+                    Rectangle {
+                        height: 175px;
+                        border-radius: 12px;
+                        background: Theme.dark ? #FFFFFF0F : #1720330A;
+                        border-width: 1px;
+                        border-color: Theme.dark ? #FFFFFF1A : #17203310;
+                        clip: true;
 
-                    if !doc.has-thumb: VerticalLayout {
-                        padding: 14px;
-                        spacing: 8px;
-                        alignment: center;
-                        opacity: (!Theme.skeleton-pulse || doc.thumb-failed || Theme.clean || Theme.reduce-motion) ? 1.0 : 0.55;
-                        animate opacity { duration: Theme.motion-slow; easing: Theme.motion-ease-in-out; }
-                        Rectangle { width: 52px; height: 5px; border-radius: 2.5px; background: #17203326; }
-                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
-                        Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
-                        Rectangle { width: 66px; height: 4px; border-radius: 2px; background: #17203314; }
-                        Rectangle { width: 42px; height: 4px; border-radius: 2px; background: #17203314; }
-                    }
-                }
+                        // Centered portrait page thumbnail with subtle shadow
+                        Rectangle {
+                            width: 115px;
+                            height: 142px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 6px;
+                            background: #FFFFFF;
+                            border-width: 1px;
+                            border-color: #1720331A;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-color: Theme.dark ? #00000055 : #17203322;
+                            drop-shadow-offset-y: 4px;
+                            clip: true;
 
-                // Compact pill badge anchored bottom-left of the preview well
-                Rectangle {
-                    x: 10px;
-                    y: parent.height - self.height - 10px;
-                    width: badge-row.preferred-width;
-                    height: badge-row.preferred-height;
-                    border-radius: Theme.radius-pill;
-                    background: (doc.kind == "PDF") ? Candy.tomato
-                        : (doc.kind == "DOCX" || doc.kind == "DOC" || doc.kind == "ODT" || doc.kind == "RTF") ? Candy.word-blue
-                        : (doc.kind == "XLSX" || doc.kind == "XLSB" || doc.kind == "XLS" || doc.kind == "ODS" || doc.kind == "CSV" || doc.kind == "TSV") ? Candy.sheet-green
-                        : (doc.kind == "PPTX" || doc.kind == "PPT") ? Candy.slide-orange
-                        : (doc.kind == "MD" || doc.kind == "TXT") ? Candy.grape
-                        : Candy.mint;
+                            if doc.has-thumb: Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: doc.thumb;
+                                image-fit: contain;
+                            }
 
-                    badge-row := HorizontalLayout {
-                        padding-top: 3px;
-                        padding-bottom: 3px;
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        alignment: center;
+                            if !doc.has-thumb: VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                alignment: center;
+                                opacity: (!Theme.skeleton-pulse || doc.thumb-failed || Theme.clean || Theme.reduce-motion) ? 1.0 : 0.55;
+                                animate opacity { duration: Theme.motion-slow; easing: Theme.motion-ease-in-out; }
+                                Rectangle { width: 52px; height: 5px; border-radius: 2.5px; background: #17203326; }
+                                Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
+                                Rectangle { height: 4px; border-radius: 2px; background: #17203314; }
+                                Rectangle { width: 66px; height: 4px; border-radius: 2px; background: #17203314; }
+                                Rectangle { width: 42px; height: 4px; border-radius: 2px; background: #17203314; }
+                            }
+                        }
 
-                        Text {
-                            text: doc.kind;
-                            font-family: Theme.font-sans;
-                            font-size: Theme.text-micro;
-                            font-weight: 700;
-                            letter-spacing: 0.4px;
-                            color: #FFFFFF;
-                            vertical-alignment: center;
+                        // Compact pill badge anchored bottom-left of the preview well
+                        Rectangle {
+                            x: 10px;
+                            y: parent.height - self.height - 10px;
+                            width: badge-row.preferred-width;
+                            height: badge-row.preferred-height;
+                            border-radius: Theme.radius-pill;
+                            background: (doc.kind == "PDF") ? Candy.tomato
+                                : (doc.kind == "DOCX" || doc.kind == "DOC" || doc.kind == "ODT" || doc.kind == "RTF") ? Candy.word-blue
+                                : (doc.kind == "XLSX" || doc.kind == "XLSB" || doc.kind == "XLS" || doc.kind == "ODS" || doc.kind == "CSV" || doc.kind == "TSV") ? Candy.sheet-green
+                                : (doc.kind == "PPTX" || doc.kind == "PPT") ? Candy.slide-orange
+                                : (doc.kind == "MD" || doc.kind == "TXT") ? Candy.grape
+                                : Candy.mint;
+
+                            badge-row := HorizontalLayout {
+                                padding-top: 3px;
+                                padding-bottom: 3px;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: center;
+
+                                Text {
+                                    text: doc.kind;
+                                    font-family: Theme.font-sans;
+                                    font-size: Theme.text-micro;
+                                    font-weight: 700;
+                                    letter-spacing: 0.4px;
+                                    color: #FFFFFF;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // Airy footer metadata section
-        VerticalLayout {
-            padding-top: 12px;
-            padding-right: 14px;
-            padding-bottom: 14px;
-            padding-left: 14px;
-            spacing: 6px;
+                // Airy footer metadata section
+                VerticalLayout {
+                    padding-top: 12px;
+                    padding-right: 14px;
+                    padding-bottom: 14px;
+                    padding-left: 14px;
+                    spacing: 6px;
 
-            HorizontalLayout {
-                spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 4px;
 
-                Text {
-                    text: doc.name;
-                    font-family: Theme.font-sans;
-                    font-size: Theme.text-lg;
-                    font-weight: 700;
-                    color: Theme.paper-ink;
-                    overflow: elide;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
+                        Text {
+                            text: doc.name;
+                            font-family: Theme.font-sans;
+                            font-size: Theme.text-lg;
+                            font-weight: 700;
+                            color: Theme.paper-ink;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                        }
+
+                        pin-btn := IconBtn {
+                            btn-size: 24px;
+                            icon: Icons.pin;
+                            active: doc.pinned;
+                            icon-tint: doc.pinned ? Candy.sky : Theme.ink-soft;
+                            clicked => { root.toggle-pin(doc.path); }
+                        }
+
+                        del-btn := IconBtn {
+                            btn-size: 24px;
+                            icon: Icons.trash;
+                            danger: true;
+                            icon-tint: self.has-hover ? Candy.tomato : Theme.ink-soft;
+                            clicked => { root.remove(doc.path); }
+                        }
+                    }
+
+                    Text {
+                        text: doc.when-label
+                            + (doc.size-label != "" ? " · " + doc.size-label : "")
+                            + (doc.pages-label != "" ? " · " + doc.pages-label : "");
+                        font-family: Theme.font-sans;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink-soft;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
                 }
-
-                pin-btn := IconBtn {
-                    btn-size: 24px;
-                    icon: Icons.pin;
-                    active: doc.pinned;
-                    icon-tint: doc.pinned ? Candy.sky : Theme.ink-soft;
-                    clicked => { root.toggle-pin(doc.path); }
-                }
-
-                del-btn := IconBtn {
-                    btn-size: 24px;
-                    icon: Icons.trash;
-                    danger: true;
-                    icon-tint: self.has-hover ? Candy.tomato : Theme.ink-soft;
-                    clicked => { root.remove(doc.path); }
-                }
-            }
-
-            Text {
-                text: doc.when-label
-                    + (doc.size-label != "" ? " · " + doc.size-label : "")
-                    + (doc.pages-label != "" ? " · " + doc.pages-label : "");
-                font-family: Theme.font-sans;
-                font-size: Theme.text-sm;
-                color: Theme.ink-soft;
-                overflow: elide;
-                vertical-alignment: center;
             }
         }
     }
@@ -261,6 +333,8 @@ component RecentDocCard inherits Rectangle {
 
 component NotePreviewCard inherits Rectangle {
     in property <NoteCardData> note;
+    in property <bool> shown: true;
+    in property <int> stagger-index: 0;
     callback open(string);
     callback toggle-pin(string);
     callback remove(string);
@@ -269,18 +343,10 @@ component NotePreviewCard inherits Rectangle {
     property <color> card-bot: note.is-list ? Theme.sage-bot : (note.is-sticky ? WorkspacePalette.tone-bot(note.tone) : Theme.paper-bot);
     property <color> card-ink: note.is-list ? Theme.sage-ink : (note.is-sticky ? WorkspacePalette.tone-ink(note.tone) : Theme.paper-ink);
     property <color> card-accent: note.is-list ? Theme.sage-accent : (note.is-sticky ? card-ink : Theme.paper-accent);
+    property <bool> is-hovered: touch.has-hover || pin-btn.has-hover || del-btn.has-hover;
 
     height: 184px;
-    border-radius: Theme.radius-card;
-    background: @linear-gradient(180deg, root.card-top 0%, root.card-bot 100%);
-    border-width: 1px;
-    border-color: (touch.has-hover || pin-btn.has-hover || del-btn.has-hover) ? (Theme.dark ? #FFFFFF55 : Theme.primary.with-alpha(0.65)) : (Theme.dark ? ((note.is-list || note.is-sticky) ? #14171D1A : #FFFFFF1A) : #FFFFFF99);
-    transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
-    transform-scale-y: touch.pressed ? 0.98 : (touch.has-hover ? 1.012 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    clip: true;
+    background: transparent;
 
     touch := TouchArea {
         width: parent.width;
@@ -289,72 +355,114 @@ component NotePreviewCard inherits Rectangle {
         clicked => { root.open(note.id); }
     }
 
-    VerticalLayout {
-        padding: 16px;
-        spacing: 8px;
-
-        HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: note.title != "" ? note.title : (note.is-list ? "Untitled List" : (note.is-sticky ? "Sticky Note" : "Untitled Note"));
-                font-family: Theme.font-sans;
-                font-size: Theme.text-2xl;
-                font-weight: 700;
-                color: root.card-accent;
-                horizontal-stretch: 1;
-                min-width: 0px;
-                overflow: elide;
-            }
-            if note.is-list: Icon {
-                data: Icons.checklist;
-                icon-size: 15px;
-                tint: root.card-accent;
-            }
-            if !note.is-list && note.is-sticky: Icon {
-                data: Icons.sticky;
-                icon-size: 14px;
-                tint: root.card-ink.with-alpha(0.65);
-            }
+    Rectangle {
+        x: 0px;
+        y: root.shown ? 0px : 24px * Theme.motion-scale;
+        width: parent.width;
+        height: parent.height;
+        opacity: root.shown ? 1.0 : 0.0;
+        animate opacity {
+            duration: (root.shown ? 320ms : 140ms) * Theme.motion-scale;
+            delay: root.shown ? Math.min(root.stagger-index, 7) * 40ms * Theme.motion-scale : 0ms;
+            easing: root.shown ? Theme.ease-out-expo : Theme.in-out;
+        }
+        animate y {
+            duration: root.shown ? 320ms * Theme.motion-scale : 0ms;
+            delay: root.shown ? Math.min(root.stagger-index, 7) * 40ms * Theme.motion-scale : 140ms * Theme.motion-scale;
+            easing: Theme.ease-out-expo;
         }
 
-        Text {
-            text: note.summary;
-            font-family: Theme.font-sans;
-            font-size: Theme.text-body;
-            color: root.card-ink.with-alpha(0.84);
-            wrap: word-wrap;
-            vertical-stretch: 1;
-            overflow: elide;
-        }
-
-        HorizontalLayout {
-            spacing: 4px;
-
-            Text {
-                text: note.date-label;
-                font-family: Theme.font-sans;
-                font-size: Theme.text-xs;
-                color: root.card-ink.with-alpha(0.60);
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-                min-width: 0px;
+        Rectangle {
+            x: 0px;
+            y: root.is-hovered ? -4px * Theme.motion-scale : 0px;
+            width: parent.width;
+            height: parent.height;
+            border-radius: Theme.radius-card;
+            background: @linear-gradient(180deg, root.card-top 0%, root.card-bot 100%);
+            border-width: 1px;
+            border-color: root.is-hovered ? (Theme.dark ? #FFFFFF55 : Theme.primary.with-alpha(0.65)) : (Theme.dark ? ((note.is-list || note.is-sticky) ? #14171D1A : #FFFFFF1A) : #FFFFFF99);
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            transform-scale-y: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+            animate y { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+            animate transform-scale-x {
+                duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
             }
-
-            pin-btn := IconBtn {
-                btn-size: 26px;
-                icon: Icons.pin;
-                active: note.pinned;
-                icon-tint: note.pinned ? (Theme.dark && (note.is-list || note.is-sticky) ? #14171D : Theme.primary) : root.card-ink.with-alpha(0.65);
-                clicked => { root.toggle-pin(note.id); }
+            animate transform-scale-y {
+                duration: (touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                easing: touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
             }
+            clip: true;
 
-            del-btn := IconBtn {
-                btn-size: 26px;
-                icon: Icons.trash;
-                danger: true;
-                icon-tint: self.has-hover ? Candy.tomato : root.card-ink.with-alpha(0.65);
-                clicked => { root.remove(note.id); }
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: note.title != "" ? note.title : (note.is-list ? "Untitled List" : (note.is-sticky ? "Sticky Note" : "Untitled Note"));
+                        font-family: Theme.font-sans;
+                        font-size: Theme.text-2xl;
+                        font-weight: 700;
+                        color: root.card-accent;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                    }
+                    if note.is-list: Icon {
+                        data: Icons.checklist;
+                        icon-size: 15px;
+                        tint: root.card-accent;
+                    }
+                    if !note.is-list && note.is-sticky: Icon {
+                        data: Icons.sticky;
+                        icon-size: 14px;
+                        tint: root.card-ink.with-alpha(0.65);
+                    }
+                }
+
+                Text {
+                    text: note.summary;
+                    font-family: Theme.font-sans;
+                    font-size: Theme.text-body;
+                    color: root.card-ink.with-alpha(0.84);
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+
+                    Text {
+                        text: note.date-label;
+                        font-family: Theme.font-sans;
+                        font-size: Theme.text-xs;
+                        color: root.card-ink.with-alpha(0.60);
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+
+                    pin-btn := IconBtn {
+                        btn-size: 26px;
+                        icon: Icons.pin;
+                        active: note.pinned;
+                        icon-tint: note.pinned ? (Theme.dark && (note.is-list || note.is-sticky) ? #14171D : Theme.primary) : root.card-ink.with-alpha(0.65);
+                        clicked => { root.toggle-pin(note.id); }
+                    }
+
+                    del-btn := IconBtn {
+                        btn-size: 26px;
+                        icon: Icons.trash;
+                        danger: true;
+                        icon-tint: self.has-hover ? Candy.tomato : root.card-ink.with-alpha(0.65);
+                        clicked => { root.remove(note.id); }
+                    }
+                }
             }
         }
     }
@@ -362,6 +470,7 @@ component NotePreviewCard inherits Rectangle {
 
 export component DashboardView inherits Flickable {
     // Filter index: 0=All, 1=PDFs, 2=Office, 3=Notes, 4=Checklists
+    in property <bool> shown: true;
     in-out property <int> filter-index: 0;
     in-out property <string> search-query: "";
     in property <[RecentCardData]> recents;
@@ -491,6 +600,8 @@ export component DashboardView inherits Flickable {
                         if idx < root.recents.length: RecentDocCard {
                             width: parent.width;
                             height: parent.height;
+                            shown: root.shown;
+                            stagger-index: idx;
                             doc: root.recents[idx];
                             open(p) => { root.open-recent(p); }
                             toggle-pin(p) => { root.toggle-pin-recent(p); }
@@ -536,6 +647,8 @@ export component DashboardView inherits Flickable {
                         if idx < root.notes.length: NotePreviewCard {
                             width: parent.width;
                             height: parent.height;
+                            shown: root.shown;
+                            stagger-index: (root.filter-index <= 2 ? root.recents.length : 0) + idx;
                             note: root.notes[idx];
                             open(id) => { root.open-note(id); }
                             toggle-pin(id) => { root.toggle-pin-note(id); }
@@ -549,6 +662,7 @@ export component DashboardView inherits Flickable {
 }
 
 export component ToolsView inherits Flickable {
+    in property <bool> shown: true;
     in property <int> tool-count: 0;
     callback launch-tool(int); // 1=Merge, 2=Split, 3=Images, 4=Office->PDF, 5=Protect, 6=Unlock, 7=Rotate/Extract
 
@@ -571,6 +685,8 @@ export component ToolsView inherits Flickable {
         HorizontalLayout {
             spacing: 14px;
             ToolBentoTile {
+                shown: root.shown;
+                stagger-index: 0;
                 horizontal-stretch: 2;
                 tile-height: 144px;
                 title: "Merge PDFs";
@@ -583,6 +699,8 @@ export component ToolsView inherits Flickable {
                 clicked => { root.launch-tool(1); }
             }
             ToolBentoTile {
+                shown: root.shown;
+                stagger-index: 1;
                 horizontal-stretch: 1;
                 tile-height: 144px;
                 title: "Split PDF";
@@ -600,6 +718,8 @@ export component ToolsView inherits Flickable {
         HorizontalLayout {
             spacing: 14px;
             ToolBentoTile {
+                shown: root.shown;
+                stagger-index: 2;
                 horizontal-stretch: 1;
                 tile-height: 144px;
                 title: "Images to PDF";
@@ -612,6 +732,8 @@ export component ToolsView inherits Flickable {
                 clicked => { root.launch-tool(3); }
             }
             ToolBentoTile {
+                shown: root.shown;
+                stagger-index: 3;
                 horizontal-stretch: 2;
                 tile-height: 144px;
                 title: "Export Office to PDF";
@@ -629,6 +751,8 @@ export component ToolsView inherits Flickable {
         HorizontalLayout {
             spacing: 14px;
             ToolBentoTile {
+                shown: root.shown;
+                stagger-index: 4;
                 horizontal-stretch: 1;
                 tile-height: 132px;
                 title: "Protect PDF";
@@ -641,6 +765,8 @@ export component ToolsView inherits Flickable {
                 clicked => { root.launch-tool(5); }
             }
             ToolBentoTile {
+                shown: root.shown;
+                stagger-index: 5;
                 horizontal-stretch: 1;
                 tile-height: 132px;
                 title: "Unlock PDF";
@@ -653,6 +779,8 @@ export component ToolsView inherits Flickable {
                 clicked => { root.launch-tool(6); }
             }
             ToolBentoTile {
+                shown: root.shown;
+                stagger-index: 6;
                 horizontal-stretch: 1;
                 tile-height: 132px;
                 title: "Rotate / Extract";

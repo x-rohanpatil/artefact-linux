@@ -280,23 +280,40 @@ component StickyCard inherits Rectangle {
     callback clicked();
     callback delete-clicked();
 
+    property <bool> is-hovered: card-hover.has-hover || del-touch.has-hover;
+
     height: 172px;
-    border-radius: 18px;
-    background: @linear-gradient(165deg, WorkspacePalette.tone-top(note.tone) 0%, WorkspacePalette.tone-bot(note.tone) 100%);
-    border-width: selected ? 2px : 1px;
-    border-color: selected ? (Theme.dark ? #FFFFFF88 : Theme.primary) : (card-hover.has-hover ? (Theme.dark ? (note.tone == 0 ? #FFFFFF33 : #14171D33) : #17203330) : (Theme.dark ? (note.tone == 0 ? #FFFFFF1A : #14171D1A) : #FFFFFF99));
-    transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: card-hover.pressed ? 0.98 : (card-hover.has-hover ? 1.015 : 1.0);
-    transform-scale-y: card-hover.pressed ? 0.98 : (card-hover.has-hover ? 1.015 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    clip: true;
+    background: transparent;
 
     card-hover := TouchArea {
         width: 100%;
         height: 100%;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: root.is-hovered ? -4px * Theme.motion-scale : 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 18px;
+        background: @linear-gradient(165deg, WorkspacePalette.tone-top(note.tone) 0%, WorkspacePalette.tone-bot(note.tone) 100%);
+        border-width: selected ? 2px : 1px;
+        border-color: selected ? (Theme.dark ? #FFFFFF88 : Theme.primary) : (root.is-hovered ? (Theme.dark ? (note.tone == 0 ? #FFFFFF33 : #14171D33) : #17203330) : (Theme.dark ? (note.tone == 0 ? #FFFFFF1A : #14171D1A) : #FFFFFF99));
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale-x: card-hover.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+        transform-scale-y: card-hover.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+        animate y { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+        animate transform-scale-x {
+            duration: (card-hover.pressed ? 90ms : 260ms) * Theme.motion-scale;
+            easing: card-hover.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+        }
+        animate transform-scale-y {
+            duration: (card-hover.pressed ? 90ms : 260ms) * Theme.motion-scale;
+            easing: card-hover.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+        }
+        clip: true;
 
         VerticalLayout {
             padding: 15px;
@@ -314,7 +331,7 @@ component StickyCard inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if note.pinned && !card-hover.has-hover: VerticalLayout {
+                if note.pinned && !root.is-hovered: VerticalLayout {
                     alignment: center;
                     Icon {
                         data: Icons.pin;
@@ -322,8 +339,12 @@ component StickyCard inherits Rectangle {
                         tint: WorkspacePalette.tone-ink(note.tone).with-alpha(0.75);
                     }
                 }
-                if card-hover.has-hover: VerticalLayout {
+                VerticalLayout {
                     alignment: center;
+                    width: root.is-hovered ? 24px : 0px;
+                    opacity: root.is-hovered ? 1.0 : 0.0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
                     Rectangle {
                         width: 24px;
                         height: 24px;
@@ -337,6 +358,7 @@ component StickyCard inherits Rectangle {
                             y: 5.5px;
                         }
                         del-touch := TouchArea {
+                            enabled: root.is-hovered;
                             mouse-cursor: pointer;
                             clicked => { root.delete-clicked(); }
                         }
@@ -374,31 +396,47 @@ component TaskCard inherits Rectangle {
     callback delete-clicked();
 
     property <color> card-ink: WorkspacePalette.task-ink(task.list-color-idx);
+    property <bool> is-hovered: card-touch.has-hover || act-touch.has-hover || del-touch.has-hover;
 
     height: 172px;
-    border-radius: 18px;
-    background: @linear-gradient(165deg, WorkspacePalette.task-top(task.list-color-idx) 0%, WorkspacePalette.task-bot(task.list-color-idx) 100%);
-    border-width: selected ? 2px : 1px;
-    border-color: selected
-        ? #14171D88
-        : (card-touch.has-hover
-            ? #14171D33
-            : WorkspacePalette.task-border(task.list-color-idx));
-    drop-shadow-blur: card-touch.has-hover ? 14px : 8px;
-    drop-shadow-color: Theme.dark ? #00000045 : #17203314;
-    drop-shadow-offset-y: card-touch.has-hover ? 4px : 2px;
-    transform-origin: { x: self.width / 2, y: self.height / 2 };
-    transform-scale-x: card-touch.pressed ? 0.98 : (card-touch.has-hover ? 1.015 : 1.0);
-    transform-scale-y: card-touch.pressed ? 0.98 : (card-touch.has-hover ? 1.015 : 1.0);
-    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-    clip: true;
+    background: transparent;
 
     card-touch := TouchArea {
         width: 100%;
         height: 100%;
         mouse-cursor: pointer;
         clicked => { root.select(); }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: root.is-hovered ? -4px * Theme.motion-scale : 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 18px;
+        background: @linear-gradient(165deg, WorkspacePalette.task-top(task.list-color-idx) 0%, WorkspacePalette.task-bot(task.list-color-idx) 100%);
+        border-width: selected ? 2px : 1px;
+        border-color: selected
+            ? #14171D88
+            : (root.is-hovered
+                ? #14171D33
+                : WorkspacePalette.task-border(task.list-color-idx));
+        drop-shadow-blur: root.is-hovered ? 14px : 8px;
+        drop-shadow-color: Theme.dark ? #00000045 : #17203314;
+        drop-shadow-offset-y: root.is-hovered ? 4px : 2px;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale-x: card-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+        transform-scale-y: card-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+        animate y { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+        animate transform-scale-x {
+            duration: (card-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+            easing: card-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+        }
+        animate transform-scale-y {
+            duration: (card-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+            easing: card-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+        }
+        clip: true;
 
         VerticalLayout {
             width: parent.width;
@@ -428,7 +466,7 @@ component TaskCard inherits Rectangle {
                     overflow: elide;
                 }
 
-                // Right-side card actions (steady hover via ancestor TouchArea)
+                // Right-side card actions (steady hover via shared is-hovered)
                 HorizontalLayout {
                     spacing: 4px;
                     alignment: end;
@@ -449,7 +487,7 @@ component TaskCard inherits Rectangle {
                                 icon-size: 13px;
                                 tint: act-touch.has-hover
                                     ? #FFFFFF
-                                    : root.card-ink.with-alpha(card-touch.has-hover ? 0.9 : 0.6);
+                                    : root.card-ink.with-alpha(root.is-hovered ? 0.9 : 0.6);
                                 x: 5.5px;
                                 y: 5.5px;
                             }
@@ -462,8 +500,12 @@ component TaskCard inherits Rectangle {
                     }
 
                     // 1-click Delete (🗑) — soft coral-pink, turns bright coral on hover
-                    if card-touch.has-hover || root.is-completed-view: VerticalLayout {
+                    VerticalLayout {
                         alignment: center;
+                        width: (root.is-hovered || root.is-completed-view) ? 24px : 0px;
+                        opacity: (root.is-hovered || root.is-completed-view) ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
                         Rectangle {
                             width: 24px;
                             height: 24px;
@@ -481,6 +523,7 @@ component TaskCard inherits Rectangle {
                             }
 
                             del-touch := TouchArea {
+                                enabled: root.is-hovered || root.is-completed-view;
                                 mouse-cursor: pointer;
                                 clicked => { root.delete-clicked(); }
                             }
@@ -1090,34 +1133,49 @@ export component NotesView inherits VerticalLayout {
                         y: self.grid-row * (task-col.card-h + task-col.gap);
                         width: task-col.card-w;
                         height: task-col.card-h;
-                        border-radius: 18px;
-                        background: add-task-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
-                        border-width: 1.5px;
-                        border-color: add-task-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
-                        transform-origin: { x: self.width / 2, y: self.height / 2 };
-                        transform-scale-x: add-task-touch.pressed ? 0.98 : (add-task-touch.has-hover ? 1.012 : 1.0);
-                        transform-scale-y: add-task-touch.pressed ? 0.98 : (add-task-touch.has-hover ? 1.012 : 1.0);
-                        animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                        animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                        background: transparent;
 
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 8px;
-                            HorizontalLayout {
-                                alignment: center;
-                                Icon {
-                                    data: Icons.plus;
-                                    icon-size: 28px;
-                                    tint: add-task-touch.has-hover ? Theme.ink : Theme.ink-soft;
-                                }
+                        Rectangle {
+                            x: 0px;
+                            y: add-task-touch.has-hover ? -4px * Theme.motion-scale : 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            border-radius: 18px;
+                            background: add-task-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
+                            border-width: 1.5px;
+                            border-color: add-task-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                            transform-scale-x: add-task-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            transform-scale-y: add-task-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            animate y { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                            animate transform-scale-x {
+                                duration: (add-task-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: add-task-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
                             }
-                            Text {
-                                text: "New Task";
-                                font-family: Theme.font-sans;
-                                font-size: Theme.text-base;
-                                font-weight: 600;
-                                color: add-task-touch.has-hover ? Theme.ink : Theme.ink-soft;
-                                horizontal-alignment: center;
+                            animate transform-scale-y {
+                                duration: (add-task-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: add-task-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        data: Icons.plus;
+                                        icon-size: 28px;
+                                        tint: add-task-touch.has-hover ? Theme.ink : Theme.ink-soft;
+                                    }
+                                }
+                                Text {
+                                    text: "New Task";
+                                    font-family: Theme.font-sans;
+                                    font-size: Theme.text-base;
+                                    font-weight: 600;
+                                    color: add-task-touch.has-hover ? Theme.ink : Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                }
                             }
                         }
 
@@ -1169,34 +1227,49 @@ export component NotesView inherits VerticalLayout {
                         y: self.grid-row * (wall-col.card-h + wall-col.gap);
                         width: wall-col.card-w;
                         height: wall-col.card-h;
-                        border-radius: 18px;
-                        background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
-                        border-width: 1.5px;
-                        border-color: add-sticky-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
-                        transform-origin: { x: self.width / 2, y: self.height / 2 };
-                        transform-scale-x: add-sticky-touch.pressed ? 0.98 : (add-sticky-touch.has-hover ? 1.012 : 1.0);
-                        transform-scale-y: add-sticky-touch.pressed ? 0.98 : (add-sticky-touch.has-hover ? 1.012 : 1.0);
-                        animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                        animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                        background: transparent;
 
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 8px;
-                            HorizontalLayout {
-                                alignment: center;
-                                Icon {
-                                    data: Icons.plus;
-                                    icon-size: 28px;
-                                    tint: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
-                                }
+                        Rectangle {
+                            x: 0px;
+                            y: add-sticky-touch.has-hover ? -4px * Theme.motion-scale : 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            border-radius: 18px;
+                            background: add-sticky-touch.has-hover ? Theme.glass-hover : (Theme.dark ? #FFFFFF08 : #17203306);
+                            border-width: 1.5px;
+                            border-color: add-sticky-touch.has-hover ? (Theme.dark ? #FFFFFF38 : #17203330) : (Theme.dark ? #FFFFFF1A : #1720331A);
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                            transform-scale-x: add-sticky-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            transform-scale-y: add-sticky-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                            animate y { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                            animate transform-scale-x {
+                                duration: (add-sticky-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: add-sticky-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
                             }
-                            Text {
-                                text: "New Sticky";
-                                font-family: Theme.font-sans;
-                                font-size: Theme.text-base;
-                                font-weight: 600;
-                                color: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
-                                horizontal-alignment: center;
+                            animate transform-scale-y {
+                                duration: (add-sticky-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
+                                easing: add-sticky-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        data: Icons.plus;
+                                        icon-size: 28px;
+                                        tint: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
+                                    }
+                                }
+                                Text {
+                                    text: "New Sticky";
+                                    font-family: Theme.font-sans;
+                                    font-size: Theme.text-base;
+                                    font-weight: 600;
+                                    color: add-sticky-touch.has-hover ? Theme.ink : Theme.ink-soft;
+                                    horizontal-alignment: center;
+                                }
                             }
                         }
 

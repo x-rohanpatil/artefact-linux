@@ -914,6 +914,7 @@ export component MainWindow inherits Window {
                     clip: true;
 
                     DashboardView {
+                        shown: root.active-tab == 0;
                         y: root.active-tab == 0 ? 0px : 8px;
                         opacity: root.active-tab == 0 ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
@@ -1173,6 +1174,7 @@ export component MainWindow inherits Window {
                     }
 
                     ToolsView {
+                        shown: root.active-tab == 3;
                         y: root.active-tab == 3 ? 0px : 8px;
                         opacity: root.active-tab == 3 ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
