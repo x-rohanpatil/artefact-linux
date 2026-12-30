@@ -323,11 +323,17 @@ export component ToggleSwitch inherits Rectangle {
         x: root.checked ? parent.width - self.width - 3px : 3px;
         y: 3px;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
-        transform-scale-x: sw-touch.pressed ? 0.90 : 1.0;
-        transform-scale-y: sw-touch.pressed ? 0.90 : 1.0;
-        animate x { duration: Theme.motion-fast; easing: Theme.motion-ease-in-out; }
-        animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-        animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+        transform-scale-x: sw-touch.pressed ? (1.0 - 0.10 * Theme.motion-scale) : 1.0;
+        transform-scale-y: sw-touch.pressed ? (1.0 - 0.10 * Theme.motion-scale) : 1.0;
+        animate x { duration: 220ms * Theme.motion-scale; easing: Theme.spring-ish; }
+        animate transform-scale-x {
+            duration: (sw-touch.pressed ? 90ms : 220ms) * Theme.motion-scale;
+            easing: sw-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+        }
+        animate transform-scale-y {
+            duration: (sw-touch.pressed ? 90ms : 220ms) * Theme.motion-scale;
+            easing: sw-touch.pressed ? Theme.ease-out-expo : Theme.spring-ish;
+        }
         drop-shadow-blur: 4px;
         drop-shadow-color: #00000028;
         drop-shadow-offset-y: 1px;

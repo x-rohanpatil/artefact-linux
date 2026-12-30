@@ -951,6 +951,7 @@ export component MainWindow inherits Window {
                     ViewerView {
                         property <bool> view-active: root.active-tab == 1;
                         property <bool> at-rest-hidden: !self.view-active && self.opacity <= 0.01;
+                        shown: self.view-active;
                         x: self.view-active ? 0px : (self.at-rest-hidden ? 24px * Theme.motion-scale : -12px * Theme.motion-scale);
                         y: 0px;
                         opacity: self.view-active ? 1.0 : 0.0;
@@ -3995,11 +3996,17 @@ export component MainWindow inherits Window {
                 width: Math.min(toast-row.preferred-width, parent.width - 48px);
                 height: 40px;
                 x: (parent.width - self.width) / 2;
-                y: root.toast-visible ? (parent.height - 62px) : (parent.height - 44px);
+                y: root.toast-visible ? (parent.height - 62px) : (parent.height - 62px + 24px * Theme.motion-scale);
                 opacity: root.toast-visible ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
-                animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate y {
+                    duration: (root.toast-visible ? 300ms : 200ms) * Theme.motion-scale;
+                    easing: root.toast-visible ? Theme.ease-out-expo : Theme.in-out;
+                }
+                animate opacity {
+                    duration: (root.toast-visible ? 300ms : 200ms) * Theme.motion-scale;
+                    easing: root.toast-visible ? Theme.ease-out-expo : Theme.in-out;
+                }
                 border-radius: Theme.radius-pill;
                 background: root.toast-error ? Candy.tomato : #1FA358;
                 border-width: 1px;
@@ -4149,7 +4156,7 @@ export component MainWindow inherits Window {
 
                 // Auto-hiding minimal frosted presentation pill (2s idle)
                 Rectangle {
-                    y: root.present-pill-visible ? (parent.height - self.height - 22px) : (parent.height - self.height - 10px);
+                    y: root.present-pill-visible ? (parent.height - self.height - 22px) : (parent.height - self.height - 22px + 12px * Theme.motion-scale);
                     x: (parent.width - self.width) / 2;
                     width: pres-pill-row.preferred-width;
                     height: 42px;
@@ -4162,8 +4169,14 @@ export component MainWindow inherits Window {
                     drop-shadow-offset-y: 6px;
                     opacity: root.present-pill-visible ? 1.0 : 0.0;
                     visible: self.opacity > 0.01;
-                    animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    animate opacity {
+                        duration: (root.present-pill-visible ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.present-pill-visible ? Theme.ease-out-expo : Theme.in-out;
+                    }
+                    animate y {
+                        duration: (root.present-pill-visible ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.present-pill-visible ? Theme.ease-out-expo : Theme.in-out;
+                    }
 
                     TouchArea {
                         enabled: root.present-pill-visible;
