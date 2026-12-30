@@ -141,6 +141,7 @@ component NavItem inherits Rectangle {
     callback clicked();
 
     height: 38px;
+    preferred-width: root.collapsed ? 38px : (50px + nav-lbl.preferred-width);
     border-radius: Theme.radius-md;
     background: (!active && touch.has-hover) ? Theme.glass-hover : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
@@ -165,7 +166,7 @@ component NavItem inherits Rectangle {
         tint: root.active ? (Theme.dark ? #FFFFFF : root.accent) : Theme.ink-soft;
     }
 
-    Text {
+    nav-lbl := Text {
         x: 38px;
         y: 0px;
         width: Math.max(0px, parent.width - 50px);
@@ -178,6 +179,7 @@ component NavItem inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
         opacity: root.collapsed ? 0.0 : 1.0;
+        visible: !root.collapsed || self.opacity > 0.01;
         animate opacity {
             duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
             delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
@@ -320,10 +322,10 @@ export component Sidebar inherits Rectangle {
         (active-tab == 0 || active-tab == 2 || active-tab == 3 || active-tab == 4)
         || (active-tab == 1 && open-docs.length > 0);
     private property <length> pill-target-y:
-        active-tab == 0 ? (nav-flick.y + nav-flick.viewport-y + nav-desk.y)
-        : active-tab == 2 ? (nav-flick.y + nav-flick.viewport-y + nav-notes.y)
-        : active-tab == 3 ? (nav-flick.y + nav-flick.viewport-y + nav-tools.y)
-        : active-tab == 1 ? (nav-flick.y + nav-flick.viewport-y + open-docs-box.y + open-docs-list.y + root.active-open-doc-slot * (root.collapsed ? 42px : 39px))
+        active-tab == 0 ? (nav-flick.y + nav-flick.content-y + nav-desk.y)
+        : active-tab == 2 ? (nav-flick.y + nav-flick.content-y + nav-notes.y)
+        : active-tab == 3 ? (nav-flick.y + nav-flick.content-y + nav-tools.y)
+        : active-tab == 1 ? (nav-flick.y + nav-flick.content-y + open-docs-box.y + open-docs-list.y + root.active-open-doc-slot * (root.collapsed ? 42px : 39px))
         : bottom-slot.y;
     private property <length> pill-target-x:
         (active-tab == 4 && root.collapsed) ? (self.width - 36px) / 2 : self.pad-x;
@@ -760,10 +762,10 @@ export component Sidebar inherits Rectangle {
                 width: parent.width;
                 height: 38px;
                 spacing: 6px;
-                alignment: start;
 
                 NavItem {
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     icon: Icons.settings;
                     label: "Settings";
                     active: root.active-tab == 4;
@@ -774,6 +776,7 @@ export component Sidebar inherits Rectangle {
 
                 VerticalLayout {
                     alignment: center;
+                    horizontal-stretch: 0;
                     IconBtn {
                         btn-size: 34px;
                         icon: Theme.dark ? Icons.sun : Icons.moon;
