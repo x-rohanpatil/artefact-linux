@@ -186,10 +186,17 @@ export global Theme {
     out property <length> radius-card: 24px;
     out property <length> radius-pill: 999px;
 
-    // Motion system — shared timing tokens and curves (all durations become 0ms when reduce-motion is on)
-    out property <duration> motion-fast: reduce-motion ? 0ms : 120ms;
-    out property <duration> motion-normal: reduce-motion ? 0ms : 200ms;
-    out property <duration> motion-slow: reduce-motion ? 0ms : 320ms;
-    out property <easing> motion-ease-out: cubic-bezier(0.22, 1.0, 0.36, 1.0);
-    out property <easing> motion-ease-in-out: cubic-bezier(0.4, 0.0, 0.2, 1.0);
+    // Motion system — shared timing tokens, curves, and global intensity scaler.
+    // Every duration, delay, distance, and scale delta multiplies by motion-scale,
+    // which collapses to 0 when reduce-motion is enabled.
+    in-out property <float> motion-intensity: 1.0;
+    out property <float> motion-scale: reduce-motion ? 0.0 : Math.max(0.0, motion-intensity);
+    out property <duration> motion-fast: 120ms * motion-scale;
+    out property <duration> motion-normal: 200ms * motion-scale;
+    out property <duration> motion-slow: 320ms * motion-scale;
+    out property <easing> ease-out-expo: cubic-bezier(0.16, 1.0, 0.3, 1.0);
+    out property <easing> spring-ish: cubic-bezier(0.34, 1.56, 0.64, 1.0);
+    out property <easing> in-out: cubic-bezier(0.65, 0.0, 0.35, 1.0);
+    out property <easing> motion-ease-out: ease-out-expo;
+    out property <easing> motion-ease-in-out: in-out;
 }

@@ -26,11 +26,7 @@ component OpenDocItem inherits Rectangle {
 
     height: 36px;
     border-radius: Theme.radius-md;
-    background: doc.active
-        ? (Theme.dark ? #FFFFFF20 : #FFFFFFCC)
-        : (row-touch.has-hover ? Theme.glass-hover : transparent);
-    border-width: doc.active ? 1px : 0px;
-    border-color: doc.active ? (Theme.dark ? #FFFFFF2E : Theme.rim) : transparent;
+    background: (!doc.active && row-touch.has-hover) ? Theme.glass-hover : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     transform-scale-x: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
     transform-scale-y: row-touch.pressed ? 0.97 : (row-touch.has-hover ? 1.01 : 1.0);
@@ -43,69 +39,69 @@ component OpenDocItem inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.select(root.doc.index); }
 
-        HorizontalLayout {
-            width: parent.width;
+        Icon {
+            x: root.collapsed ? (parent.width - self.width) / 2 : 11px;
+            y: (parent.height - self.height) / 2;
+            animate x { duration: 320ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+            data: Icons.file-text;
+            icon-size: 16px;
+            tint: !root.doc.active ? Theme.ink-soft
+                : Theme.dark ? #FFFFFF
+                : (root.doc.kind == "PDF") ? Candy.tomato
+                : (root.doc.kind == "DOCX" || root.doc.kind == "DOC" || root.doc.kind == "ODT" || root.doc.kind == "RTF") ? Candy.word-blue
+                : (root.doc.kind == "XLSX" || root.doc.kind == "XLSB" || root.doc.kind == "XLS" || root.doc.kind == "ODS" || root.doc.kind == "CSV" || root.doc.kind == "TSV") ? Candy.sheet-green
+                : (root.doc.kind == "PPTX" || root.doc.kind == "PPT") ? Candy.slide-orange
+                : (root.doc.kind == "MD" || root.doc.kind == "TXT") ? Candy.grape
+                : Candy.mint;
+        }
+
+        Text {
+            x: 35px;
+            y: 0px;
+            width: Math.max(0px, parent.width - 65px);
             height: parent.height;
-            padding-left: collapsed ? 0px : 11px;
-            padding-right: collapsed ? 0px : 4px;
-            spacing: 8px;
-            alignment: collapsed ? center : start;
+            text: root.doc.name + (root.doc.dirty ? " •" : "");
+            font-family: Theme.font-sans;
+            font-size: Theme.text-base;
+            font-weight: root.doc.active ? 600 : 500;
+            color: root.doc.active ? (Theme.dark ? #FFFFFF : Theme.ink) : Theme.ink-soft;
+            vertical-alignment: center;
+            overflow: elide;
+            opacity: root.collapsed ? 0.0 : 1.0;
+            animate opacity {
+                duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
+            }
+        }
 
-            VerticalLayout {
-                alignment: center;
-                Icon {
-                    data: Icons.file-text;
-                    icon-size: 16px;
-                    tint: !root.doc.active ? Theme.ink-soft
-                        : Theme.dark ? #FFFFFF
-                        : (root.doc.kind == "PDF") ? Candy.tomato
-                        : (root.doc.kind == "DOCX" || root.doc.kind == "DOC" || root.doc.kind == "ODT" || root.doc.kind == "RTF") ? Candy.word-blue
-                        : (root.doc.kind == "XLSX" || root.doc.kind == "XLSB" || root.doc.kind == "XLS" || root.doc.kind == "ODS" || root.doc.kind == "CSV" || root.doc.kind == "TSV") ? Candy.sheet-green
-                        : (root.doc.kind == "PPTX" || root.doc.kind == "PPT") ? Candy.slide-orange
-                        : (root.doc.kind == "MD" || root.doc.kind == "TXT") ? Candy.grape
-                        : Candy.mint;
-                }
+        Rectangle {
+            x: parent.width - 26px;
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: close-touch.has-hover
+                ? Candy.tomato
+                : (Theme.dark ? #FFFFFF1F : #17203314);
+            opacity: root.collapsed ? 0.0 : ((row-touch.has-hover || close-touch.has-hover) ? 1.0 : 0.0);
+            visible: !root.collapsed || self.opacity > 0.01;
+            drop-shadow-blur: close-touch.has-hover ? 8px : 0px;
+            drop-shadow-color: #FF5B4F88;
+            animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
+
+            Icon {
+                data: Icons.x;
+                icon-size: 12px;
+                tint: close-touch.has-hover ? #FFFFFF : Theme.ink-soft;
+                x: 5px;
+                y: 5px;
             }
 
-            if !collapsed: Text {
-                text: root.doc.name + (root.doc.dirty ? " •" : "");
-                font-family: Theme.font-sans;
-                font-size: Theme.text-base;
-                font-weight: root.doc.active ? 600 : 500;
-                color: root.doc.active ? (Theme.dark ? #FFFFFF : Theme.ink) : Theme.ink-soft;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-                min-width: 0px;
-            }
-
-            if !collapsed: VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 11px;
-                    background: close-touch.has-hover
-                        ? Candy.tomato
-                        : (Theme.dark ? #FFFFFF1F : #17203314);
-                    opacity: (row-touch.has-hover || close-touch.has-hover) ? 1.0 : 0.0;
-                    drop-shadow-blur: close-touch.has-hover ? 8px : 0px;
-                    drop-shadow-color: #FF5B4F88;
-                    animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-
-                    Icon {
-                        data: Icons.x;
-                        icon-size: 12px;
-                        tint: close-touch.has-hover ? #FFFFFF : Theme.ink-soft;
-                        x: 5px;
-                        y: 5px;
-                    }
-
-                    close-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.close(root.doc.index); }
-                    }
-                }
+            close-touch := TouchArea {
+                enabled: !root.collapsed;
+                mouse-cursor: pointer;
+                clicked => { root.close(root.doc.index); }
             }
         }
     }
@@ -121,38 +117,39 @@ component NavItem inherits Rectangle {
 
     height: 38px;
     border-radius: Theme.radius-md;
-    background: active ? (Theme.dark ? #FFFFFF20 : #FFFFFFCC) : (touch.has-hover ? Theme.glass-hover : transparent);
-    border-width: active ? 1px : 0px;
-    border-color: active ? (Theme.dark ? #FFFFFF2E : Theme.rim) : transparent;
+    background: (!active && touch.has-hover) ? Theme.glass-hover : transparent;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     transform-scale-x: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
     transform-scale-y: touch.pressed ? 0.97 : (touch.has-hover ? 1.01 : 1.0);
     animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
     animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
-    HorizontalLayout {
-        padding-left: collapsed ? 0px : 11px;
-        padding-right: collapsed ? 0px : 12px;
-        spacing: 10px;
-        alignment: collapsed ? center : start;
+    Icon {
+        x: root.collapsed ? (parent.width - self.width) / 2 : 11px;
+        y: (parent.height - self.height) / 2;
+        animate x { duration: 320ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+        data: root.icon;
+        icon-size: 17px;
+        tint: root.active ? (Theme.dark ? #FFFFFF : root.accent) : Theme.ink-soft;
+    }
 
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                data: root.icon;
-                icon-size: 17px;
-                tint: root.active ? (Theme.dark ? #FFFFFF : root.accent) : Theme.ink-soft;
-            }
-        }
-
-        if !collapsed: Text {
-            text: root.label;
-            font-family: Theme.font-sans;
-            font-size: Theme.text-lg;
-            font-weight: root.active ? 600 : 500;
-            color: root.active ? (Theme.dark ? #FFFFFF : Theme.ink) : Theme.ink-soft;
-            vertical-alignment: center;
-            overflow: elide;
+    Text {
+        x: 38px;
+        y: 0px;
+        width: Math.max(0px, parent.width - 50px);
+        height: parent.height;
+        text: root.label;
+        font-family: Theme.font-sans;
+        font-size: Theme.text-lg;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? (Theme.dark ? #FFFFFF : Theme.ink) : Theme.ink-soft;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.collapsed ? 0.0 : 1.0;
+        animate opacity {
+            duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+            delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+            easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
         }
     }
 
@@ -164,6 +161,7 @@ component NavItem inherits Rectangle {
 
 component WorkspaceItem inherits Rectangle {
     in property <WorkspaceRow> ws;
+    in property <bool> collapsed: false;
     callback open(string);
     callback remove(string);
 
@@ -182,59 +180,62 @@ component WorkspaceItem inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.open(root.ws.path); }
 
-        HorizontalLayout {
-            padding-left: 11px;
-            padding-right: 4px;
-            spacing: 10px;
-            alignment: start;
+        Icon {
+            x: root.collapsed ? (parent.width - self.width) / 2 : 11px;
+            y: (parent.height - self.height) / 2;
+            animate x { duration: 320ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+            data: Icons.pin;
+            icon-size: 16px;
+            tint: Theme.ink-soft;
+        }
 
-            VerticalLayout {
-                alignment: center;
-                Icon {
-                    data: Icons.pin;
-                    icon-size: 16px;
-                    tint: Theme.ink-soft;
-                }
+        Text {
+            x: 37px;
+            y: 0px;
+            width: Math.max(0px, parent.width - 67px);
+            height: parent.height;
+            text: root.ws.name;
+            font-family: Theme.font-sans;
+            font-size: Theme.text-base;
+            font-weight: 500;
+            color: Theme.ink-soft;
+            vertical-alignment: center;
+            overflow: elide;
+            opacity: root.collapsed ? 0.0 : 1.0;
+            animate opacity {
+                duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
+            }
+        }
+
+        Rectangle {
+            x: parent.width - 26px;
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: rm-touch.has-hover
+                ? Candy.tomato
+                : (Theme.dark ? #FFFFFF1F : #17203314);
+            opacity: root.collapsed ? 0.0 : ((row-touch.has-hover || rm-touch.has-hover) ? 1.0 : 0.0);
+            visible: !root.collapsed || self.opacity > 0.01;
+            drop-shadow-blur: rm-touch.has-hover ? 8px : 0px;
+            drop-shadow-color: #FF5B4F88;
+            animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
+
+            Icon {
+                data: Icons.x;
+                icon-size: 12px;
+                tint: rm-touch.has-hover ? #FFFFFF : Theme.ink-soft;
+                x: 5px;
+                y: 5px;
             }
 
-            Text {
-                text: root.ws.name;
-                font-family: Theme.font-sans;
-                font-size: Theme.text-base;
-                font-weight: 500;
-                color: Theme.ink-soft;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 11px;
-                    background: rm-touch.has-hover
-                        ? Candy.tomato
-                        : (Theme.dark ? #FFFFFF1F : #17203314);
-                    opacity: (row-touch.has-hover || rm-touch.has-hover) ? 1.0 : 0.0;
-                    drop-shadow-blur: rm-touch.has-hover ? 8px : 0px;
-                    drop-shadow-color: #FF5B4F88;
-                    animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-
-                    Icon {
-                        data: Icons.x;
-                        icon-size: 12px;
-                        tint: rm-touch.has-hover ? #FFFFFF : Theme.ink-soft;
-                        x: 5px;
-                        y: 5px;
-                    }
-
-                    rm-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.remove(root.ws.id); }
-                    }
-                }
+            rm-touch := TouchArea {
+                enabled: !root.collapsed;
+                mouse-cursor: pointer;
+                clicked => { root.remove(root.ws.id); }
             }
         }
     }
@@ -261,27 +262,32 @@ export component Sidebar inherits Rectangle {
     callback remove-workspace(string);
     callback toggle-theme();
 
+    private property <int> active-open-doc-slot: 0;
+    private property <length> pad-x: collapsed ? 10px : 14px;
+    private property <length> content-w: Math.max(0px, self.width - 2 * self.pad-x);
+    private property <bool> show-pill:
+        (active-tab == 0 || active-tab == 2 || active-tab == 3 || active-tab == 4)
+        || (active-tab == 1 && open-docs.length > 0);
+    private property <length> pill-target-y:
+        active-tab == 0 ? (nav-flick.y + nav-flick.viewport-y + nav-desk.y)
+        : active-tab == 2 ? (nav-flick.y + nav-flick.viewport-y + nav-notes.y)
+        : active-tab == 3 ? (nav-flick.y + nav-flick.viewport-y + nav-tools.y)
+        : active-tab == 1 ? (nav-flick.y + nav-flick.viewport-y + open-docs-box.y + open-docs-list.y + root.active-open-doc-slot * (root.collapsed ? 42px : 39px))
+        : bottom-slot.y;
+    private property <length> pill-target-x:
+        (active-tab == 4 && root.collapsed) ? (self.width - 36px) / 2 : self.pad-x;
+    private property <length> pill-target-w:
+        active-tab == 4
+            ? (root.collapsed ? 36px : Math.max(0px, self.content-w - 40px))
+            : self.content-w;
+    private property <length> pill-target-h:
+        active-tab == 1 ? 36px : (active-tab == 4 && root.collapsed ? 36px : 38px);
+
     width: collapsed ? 64px : 232px;
+    animate width { duration: 320ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
     background: Theme.sidebar-bg;
     border-width: 0px;
     clip: true;
-
-    // Brief visual settle on collapse/expand without animating layout width
-    property <bool> collapse-settling: false;
-    collapse-timer := Timer {
-        interval: Theme.motion-normal;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.collapse-settling = false;
-        }
-    }
-    changed collapsed => {
-        if !Theme.reduce-motion {
-            root.collapse-settling = true;
-            collapse-timer.running = true;
-        }
-    }
 
     // Right hairline divider
     Rectangle {
@@ -292,136 +298,128 @@ export component Sidebar inherits Rectangle {
         background: Theme.line;
     }
 
+    // Single gliding selection highlight pill shared across all nav rows, open docs, and Settings
+    Rectangle {
+        x: root.pill-target-x;
+        y: root.pill-target-y;
+        width: root.pill-target-w;
+        height: root.pill-target-h;
+        border-radius: (root.active-tab == 4 && root.collapsed) ? Theme.radius-pill : Theme.radius-md;
+        background: Theme.dark ? #FFFFFF20 : #FFFFFFCC;
+        border-width: 1px;
+        border-color: Theme.dark ? #FFFFFF2E : Theme.rim;
+        opacity: root.show-pill ? 1.0 : 0.0;
+        visible: self.opacity > 0.01;
+        animate y { duration: 280ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+        animate height { duration: 280ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+        animate border-radius { duration: 280ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+        animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
+    }
+
     VerticalLayout {
-        x: root.collapse-settling ? (root.collapsed ? -6px : 6px) : 0px;
-        opacity: root.collapse-settling ? 0.72 : 1.0;
-        animate x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-        animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-        padding-left: collapsed ? 10px : 14px;
-        padding-right: collapsed ? 10px : 14px;
+        padding-left: root.pad-x;
+        padding-right: root.pad-x;
         padding-top: 16px;
         padding-bottom: 14px;
         spacing: collapsed ? 8px : 6px;
 
-        // Brand row (expanded: P tile + gradient wordmark + spacer + right-aligned collapse button;
-        // collapsed: P tile acts as the expand button, revealing the sidebar icon on hover)
-        if !collapsed: HorizontalLayout {
-            width: 100%;
+        // Brand row (expanded: P tile + gradient wordmark + collapse button;
+        // collapsed: P tile glides to center and acts as expand button, revealing sidebar icon on hover)
+        Rectangle {
             height: 36px;
             vertical-stretch: 0;
-            spacing: 9px;
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 7px;
-                    background: #141820;
-                    border-width: 1px;
-                    border-color: #141820;
-
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: "P";
-                        font-family: Theme.font-display;
-                        color: #FFFFFF;
-                        font-size: 16px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Text {
-                    text: Theme.app-name;
-                    font-family: Theme.font-display;
-                    font-size: 19px * Theme.ui-scale;
-                    font-weight: 700;
-                    letter-spacing: -0.35px;
-                    color: @linear-gradient(
-                        90deg,
-                        Theme.ink 0%,
-                        Theme.ink 36%,
-                        Theme.ink.with-alpha(0.76) 58%,
-                        Theme.ink.with-alpha(0.48) 80%,
-                        Theme.ink.with-alpha(0.28) 100%
-                    );
-                }
-            }
 
             Rectangle {
-                horizontal-stretch: 1;
-                background: transparent;
-            }
+                x: root.collapsed ? (parent.width - self.width) / 2 : 0px;
+                y: (parent.height - self.height) / 2;
+                width: 28px;
+                height: 28px;
+                border-radius: 7px;
+                background: (root.collapsed && p-expand-touch.pressed) ? #FFFFFF28 : ((root.collapsed && p-expand-touch.has-hover) ? #25282F : #141820);
+                border-width: 1px;
+                border-color: (root.collapsed && p-expand-touch.has-hover) ? #FFFFFF30 : #141820;
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                transform-scale-x: (root.collapsed && p-expand-touch.pressed) ? 0.92 : ((root.collapsed && p-expand-touch.has-hover) ? 1.05 : 1.0);
+                transform-scale-y: (root.collapsed && p-expand-touch.pressed) ? 0.92 : ((root.collapsed && p-expand-touch.has-hover) ? 1.05 : 1.0);
+                animate x { duration: 320ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    btn-size: 30px;
-                    icon: Icons.sidebar;
-                    icon-tint: Theme.ink-soft;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "P";
+                    font-family: Theme.font-display;
+                    color: #FFFFFF;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    opacity: (root.collapsed && p-expand-touch.has-hover) ? 0.0 : 1.0;
+                    animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                }
+
+                Icon {
+                    x: 6px;
+                    y: 6px;
+                    data: Icons.sidebar;
+                    icon-size: 16px;
+                    tint: #EEF1FF;
+                    opacity: (root.collapsed && p-expand-touch.has-hover) ? 1.0 : 0.0;
+                    animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
+                }
+
+                p-expand-touch := TouchArea {
+                    enabled: root.collapsed;
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
                     clicked => { root.toggle-collapse(); }
                 }
             }
-        }
 
-        if collapsed: HorizontalLayout {
-            height: 36px;
-            vertical-stretch: 0;
-            alignment: center;
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 7px;
-                    background: p-expand-touch.pressed ? #FFFFFF28 : (p-expand-touch.has-hover ? #25282F : #141820);
-                    border-width: 1px;
-                    border-color: p-expand-touch.has-hover ? #FFFFFF30 : #141820;
-                    transform-origin: { x: self.width / 2, y: self.height / 2 };
-                    transform-scale-x: p-expand-touch.pressed ? 0.92 : (p-expand-touch.has-hover ? 1.05 : 1.0);
-                    transform-scale-y: p-expand-touch.pressed ? 0.92 : (p-expand-touch.has-hover ? 1.05 : 1.0);
-                    animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                    animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-
-                    Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: "P";
-                        font-family: Theme.font-display;
-                        color: #FFFFFF;
-                        font-size: 16px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        opacity: p-expand-touch.has-hover ? 0.0 : 1.0;
-                        animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                    }
-
-                    Icon {
-                        x: 6px;
-                        y: 6px;
-                        data: Icons.sidebar;
-                        icon-size: 16px;
-                        tint: #EEF1FF;
-                        opacity: p-expand-touch.has-hover ? 1.0 : 0.0;
-                        animate opacity { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
-                    }
-
-                    p-expand-touch := TouchArea {
-                        width: 100%;
-                        height: 100%;
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-collapse(); }
-                    }
+            Text {
+                x: 37px;
+                y: 0px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: Theme.app-name;
+                font-family: Theme.font-display;
+                font-size: 19px * Theme.ui-scale;
+                font-weight: 700;
+                letter-spacing: -0.35px;
+                color: @linear-gradient(
+                    90deg,
+                    Theme.ink 0%,
+                    Theme.ink 36%,
+                    Theme.ink.with-alpha(0.76) 58%,
+                    Theme.ink.with-alpha(0.48) 80%,
+                    Theme.ink.with-alpha(0.28) 100%
+                );
+                opacity: root.collapsed ? 0.0 : 1.0;
+                visible: !root.collapsed || self.opacity > 0.01;
+                animate opacity {
+                    duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                    delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                    easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
                 }
+            }
+
+            IconBtn {
+                x: parent.width - self.width;
+                y: (parent.height - self.height) / 2;
+                btn-size: 30px;
+                icon: Icons.sidebar;
+                icon-tint: Theme.ink-soft;
+                opacity: root.collapsed ? 0.0 : 1.0;
+                visible: !root.collapsed || self.opacity > 0.01;
+                disabled: root.collapsed;
+                animate opacity {
+                    duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                    delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                    easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
+                }
+                clicked => { root.toggle-collapse(); }
             }
         }
 
@@ -443,24 +441,32 @@ export component Sidebar inherits Rectangle {
             animate transform-scale-x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
             animate transform-scale-y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
-            HorizontalLayout {
-                alignment: center;
-                spacing: 7px;
-                VerticalLayout {
-                    alignment: center;
-                    Icon {
-                        data: Icons.folder-open;
-                        icon-size: 16px;
-                        tint: #FFFFFF;
-                    }
-                }
-                if !collapsed: Text {
-                    text: "Open File";
-                    font-family: Theme.font-sans;
-                    font-size: Theme.text-base;
-                    font-weight: 600;
-                    color: #FFFFFF;
-                    vertical-alignment: center;
+            property <length> open-group-w: 16px + 7px + open-label.preferred-width;
+
+            Icon {
+                x: root.collapsed ? (parent.width - self.width) / 2 : (parent.width - parent.open-group-w) / 2;
+                y: (parent.height - self.height) / 2;
+                animate x { duration: 320ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                data: Icons.folder-open;
+                icon-size: 16px;
+                tint: #FFFFFF;
+            }
+
+            open-label := Text {
+                x: (parent.width - parent.open-group-w) / 2 + 23px;
+                y: 0px;
+                height: parent.height;
+                text: "Open File";
+                font-family: Theme.font-sans;
+                font-size: Theme.text-base;
+                font-weight: 600;
+                color: #FFFFFF;
+                vertical-alignment: center;
+                opacity: root.collapsed ? 0.0 : 1.0;
+                animate opacity {
+                    duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                    delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                    easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
                 }
             }
 
@@ -473,7 +479,7 @@ export component Sidebar inherits Rectangle {
         if !collapsed: Rectangle { height: 10px; vertical-stretch: 0; }
 
         // Middle scrollable navigation area — sole expanding region pushing bottom controls down
-        Flickable {
+        nav-flick := Flickable {
             vertical-stretch: 1;
             content-width: self.width;
             content-height: nav-col.preferred-height + 8px;
@@ -486,7 +492,7 @@ export component Sidebar inherits Rectangle {
                 alignment: start;
 
                 // Core Navigation
-                NavItem {
+                nav-desk := NavItem {
                     icon: Icons.home;
                     label: "Desk";
                     active: root.active-tab == 0;
@@ -495,7 +501,7 @@ export component Sidebar inherits Rectangle {
                     clicked => { root.select-tab(0); }
                 }
 
-                NavItem {
+                nav-notes := NavItem {
                     icon: Icons.notebook;
                     label: "Notes & Lists";
                     active: root.active-tab == 2;
@@ -504,7 +510,7 @@ export component Sidebar inherits Rectangle {
                     clicked => { root.select-tab(2); }
                 }
 
-                NavItem {
+                nav-tools := NavItem {
                     icon: Icons.wrench;
                     label: "Tools";
                     active: root.active-tab == 3;
@@ -514,27 +520,54 @@ export component Sidebar inherits Rectangle {
                 }
 
                 // Open Documents list (expands dynamically as more documents are opened)
-                if root.open-docs.length > 0: VerticalLayout {
-                    padding-top: collapsed ? 4px : 12px;
-                    spacing: collapsed ? 6px : 3px;
+                open-docs-box := VerticalLayout {
+                    padding-top: root.open-docs.length > 0 ? (collapsed ? 4px : 12px) : 0px;
+                    spacing: root.open-docs.length > 0 ? (collapsed ? 6px : 3px) : 0px;
                     vertical-stretch: 0;
 
-                    if !collapsed: Text {
-                        text: "OPEN (" + root.open-docs.length + ")";
-                        font-family: Theme.font-sans;
-                        font-size: Theme.text-2xs;
-                        font-weight: 700;
-                        letter-spacing: 1.1px;
-                        color: Theme.ink-faint;
+                    if root.open-docs.length > 0: Rectangle {
+                        height: root.collapsed ? 0px : (open-hdr-txt.preferred-height + 4px);
+                        opacity: root.collapsed ? 0.0 : 1.0;
+                        clip: true;
+                        animate opacity {
+                            duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                            delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                            easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
+                        }
+
+                        open-hdr-txt := Text {
+                            x: 0px;
+                            y: 0px;
+                            text: "OPEN (" + root.open-docs.length + ")";
+                            font-family: Theme.font-sans;
+                            font-size: Theme.text-2xs;
+                            font-weight: 700;
+                            letter-spacing: 1.1px;
+                            color: Theme.ink-faint;
+                        }
                     }
 
-                    if !collapsed: Rectangle { height: 1px; }
+                    open-docs-list := VerticalLayout {
+                        spacing: collapsed ? 6px : 3px;
+                        vertical-stretch: 0;
 
-                    for d in root.open-docs: OpenDocItem {
-                        doc: d;
-                        collapsed: root.collapsed;
-                        select(idx) => { root.select-open-doc(idx); }
-                        close(idx) => { root.close-open-doc(idx); }
+                        for d[i] in root.open-docs: OpenDocItem {
+                            doc: d;
+                            collapsed: root.collapsed;
+                            property <bool> is-cur: d.active;
+                            property <int> slot-idx: i;
+                            changed is-cur => {
+                                if self.is-cur { root.active-open-doc-slot = self.slot-idx; }
+                            }
+                            changed slot-idx => {
+                                if self.is-cur { root.active-open-doc-slot = self.slot-idx; }
+                            }
+                            init => {
+                                if self.is-cur { root.active-open-doc-slot = self.slot-idx; }
+                            }
+                            select(idx) => { root.select-open-doc(idx); }
+                            close(idx) => { root.close-open-doc(idx); }
+                        }
                     }
                 }
 
@@ -545,26 +578,37 @@ export component Sidebar inherits Rectangle {
                 }
 
                 // Quick Create section
-                if !collapsed: VerticalLayout {
-                    padding-top: 14px;
-                    spacing: 3px;
+                VerticalLayout {
+                    padding-top: collapsed ? 0px : 14px;
+                    spacing: collapsed ? 8px : 3px;
                     vertical-stretch: 0;
 
-                    Text {
-                        text: "QUICK CREATE";
-                        font-family: Theme.font-sans;
-                        font-size: Theme.text-2xs;
-                        font-weight: 700;
-                        letter-spacing: 1.1px;
-                        color: Theme.ink-faint;
-                    }
+                    Rectangle {
+                        height: root.collapsed ? 0px : (qc-hdr-txt.preferred-height + 4px);
+                        opacity: root.collapsed ? 0.0 : 1.0;
+                        clip: true;
+                        animate opacity {
+                            duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                            delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                            easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
+                        }
 
-                    Rectangle { height: 1px; }
+                        qc-hdr-txt := Text {
+                            x: 0px;
+                            y: 0px;
+                            text: "QUICK CREATE";
+                            font-family: Theme.font-sans;
+                            font-size: Theme.text-2xs;
+                            font-weight: 700;
+                            letter-spacing: 1.1px;
+                            color: Theme.ink-faint;
+                        }
+                    }
 
                     NavItem {
                         icon: Icons.plus;
                         label: "New Note";
-                        collapsed: false;
+                        collapsed: root.collapsed;
                         accent: Candy.grape;
                         clicked => { root.new-note(); }
                     }
@@ -572,74 +616,59 @@ export component Sidebar inherits Rectangle {
                     NavItem {
                         icon: Icons.checklist;
                         label: "New Checklist";
-                        collapsed: false;
+                        collapsed: root.collapsed;
                         accent: Candy.lime;
                         clicked => { root.new-checklist(); }
                     }
                 }
 
-                if collapsed: NavItem {
-                    icon: Icons.plus;
-                    label: "New Note";
-                    collapsed: true;
-                    accent: Candy.grape;
-                    clicked => { root.new-note(); }
-                }
-
-                if collapsed: NavItem {
-                    icon: Icons.checklist;
-                    label: "New Checklist";
-                    collapsed: true;
-                    accent: Candy.lime;
-                    clicked => { root.new-checklist(); }
-                }
-
                 // Pinned Workspaces
-                if !collapsed: VerticalLayout {
-                    padding-top: 14px;
-                    spacing: 3px;
+                VerticalLayout {
+                    padding-top: collapsed ? 0px : 14px;
+                    spacing: collapsed ? 6px : 3px;
                     vertical-stretch: 0;
 
-                    HorizontalLayout {
-                        height: 24px;
-                        Text {
-                            text: "WORKSPACES";
-                            font-family: Theme.font-sans;
-                            font-size: Theme.text-2xs;
-                            font-weight: 700;
-                            letter-spacing: 1.1px;
-                            color: Theme.ink-faint;
-                            horizontal-stretch: 1;
-                            vertical-alignment: center;
+                    Rectangle {
+                        height: root.collapsed ? 0px : 24px;
+                        opacity: root.collapsed ? 0.0 : 1.0;
+                        clip: true;
+                        animate opacity {
+                            duration: (root.collapsed ? 120ms : 180ms) * Theme.motion-scale;
+                            delay: root.collapsed ? 0ms : 100ms * Theme.motion-scale;
+                            easing: root.collapsed ? Theme.in-out : Theme.ease-out-expo;
                         }
-                        IconBtn {
-                            btn-size: 24px;
-                            icon: Icons.folder-plus;
-                            icon-tint: Theme.ink-soft;
-                            clicked => { root.pin-workspace(); }
+
+                        HorizontalLayout {
+                            width: parent.width;
+                            height: 24px;
+                            Text {
+                                text: "WORKSPACES";
+                                font-family: Theme.font-sans;
+                                font-size: Theme.text-2xs;
+                                font-weight: 700;
+                                letter-spacing: 1.1px;
+                                color: Theme.ink-faint;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            IconBtn {
+                                btn-size: 24px;
+                                icon: Icons.folder-plus;
+                                icon-tint: Theme.ink-soft;
+                                disabled: root.collapsed;
+                                clicked => { root.pin-workspace(); }
+                            }
                         }
                     }
 
                     for ws in root.workspaces: WorkspaceItem {
                         ws: ws;
+                        collapsed: root.collapsed;
                         open(p) => { root.open-workspace(p); }
                         remove(id) => { root.remove-workspace(id); }
                     }
-                }
 
-                if collapsed: VerticalLayout {
-                    spacing: 6px;
-                    vertical-stretch: 0;
-
-                    for ws in root.workspaces: NavItem {
-                        icon: Icons.pin;
-                        label: ws.name;
-                        collapsed: true;
-                        accent: Candy.sky;
-                        clicked => { root.open-workspace(ws.path); }
-                    }
-
-                    HorizontalLayout {
+                    if collapsed: HorizontalLayout {
                         alignment: center;
                         IconBtn {
                             btn-size: 32px;
@@ -656,55 +685,64 @@ export component Sidebar inherits Rectangle {
         if !collapsed: Rectangle { height: 4px; vertical-stretch: 0; }
 
         // Bottom Controls
-        if !collapsed: HorizontalLayout {
+        bottom-slot := Rectangle {
+            height: root.collapsed ? 76px : 38px;
             vertical-stretch: 0;
-            spacing: 6px;
-            alignment: start;
+            background: transparent;
 
-            NavItem {
-                horizontal-stretch: 1;
-                icon: Icons.settings;
-                label: "Settings";
-                active: root.active-tab == 4;
-                collapsed: false;
-                accent: Candy.grape;
-                clicked => { root.select-tab(4); }
+            HorizontalLayout {
+                visible: !root.collapsed;
+                width: parent.width;
+                height: 38px;
+                spacing: 6px;
+                alignment: start;
+
+                NavItem {
+                    horizontal-stretch: 1;
+                    icon: Icons.settings;
+                    label: "Settings";
+                    active: root.active-tab == 4;
+                    collapsed: root.collapsed;
+                    accent: Candy.grape;
+                    clicked => { root.select-tab(4); }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 34px;
+                        icon: Theme.dark ? Icons.sun : Icons.moon;
+                        icon-tint: Theme.dark ? Candy.lemon : Theme.ink-soft;
+                        clicked => { root.toggle-theme(); }
+                    }
+                }
             }
 
             VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    btn-size: 34px;
-                    icon: Theme.dark ? Icons.sun : Icons.moon;
-                    icon-tint: Theme.dark ? Candy.lemon : Theme.ink-soft;
-                    clicked => { root.toggle-theme(); }
+                visible: root.collapsed;
+                width: parent.width;
+                height: 76px;
+                spacing: 6px;
+                alignment: start;
+
+                HorizontalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 36px;
+                        icon: Icons.settings;
+                        icon-tint: root.active-tab == 4 ? (Theme.dark ? #FFFFFF : Candy.grape) : Theme.ink-soft;
+                        clicked => { root.select-tab(4); }
+                    }
                 }
-            }
-        }
 
-        if collapsed: VerticalLayout {
-            vertical-stretch: 0;
-            spacing: 6px;
-            alignment: start;
-
-            HorizontalLayout {
-                alignment: center;
-                IconBtn {
-                    btn-size: 36px;
-                    icon: Icons.settings;
-                    active: root.active-tab == 4;
-                    icon-tint: Theme.ink-soft;
-                    clicked => { root.select-tab(4); }
-                }
-            }
-
-            HorizontalLayout {
-                alignment: center;
-                IconBtn {
-                    btn-size: 34px;
-                    icon: Theme.dark ? Icons.sun : Icons.moon;
-                    icon-tint: Theme.dark ? Candy.lemon : Theme.ink-soft;
-                    clicked => { root.toggle-theme(); }
+                HorizontalLayout {
+                    alignment: center;
+                    IconBtn {
+                        btn-size: 34px;
+                        icon: Theme.dark ? Icons.sun : Icons.moon;
+                        icon-tint: Theme.dark ? Candy.lemon : Theme.ink-soft;
+                        clicked => { root.toggle-theme(); }
+                    }
                 }
             }
         }

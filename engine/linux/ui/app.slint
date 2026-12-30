@@ -73,6 +73,7 @@ export component MainWindow inherits Window {
     in-out property <bool> clean-appearance: false;
     in-out property <int> glass-intensity: 2;
     in-out property <bool> reduce-motion: false;
+    in-out property <float> motion-intensity: 1.0;
     in-out property <bool> skeleton-pulse: false;
     in-out property <int> ui-scale-pct: 100;
     in-out property <bool> toolbar-labels: true;
@@ -558,6 +559,7 @@ export component MainWindow inherits Window {
     changed clean-appearance => { Theme.clean = root.clean-appearance; }
     changed glass-intensity => { Theme.glass-intensity = root.glass-intensity; }
     changed reduce-motion => { Theme.reduce-motion = root.reduce-motion; }
+    changed motion-intensity => { Theme.motion-intensity = root.motion-intensity; }
     changed skeleton-pulse => { Theme.skeleton-pulse = root.skeleton-pulse; }
     changed ui-scale-pct => { Theme.ui-scale = root.ui-scale-pct / 100.0; }
     changed toolbar-labels => { Theme.toolbar-labels = root.toolbar-labels; }
@@ -570,6 +572,7 @@ export component MainWindow inherits Window {
         Theme.clean = root.clean-appearance;
         Theme.glass-intensity = root.glass-intensity;
         Theme.reduce-motion = root.reduce-motion;
+        Theme.motion-intensity = root.motion-intensity;
         Theme.skeleton-pulse = root.skeleton-pulse;
         Theme.ui-scale = root.ui-scale-pct / 100.0;
         Theme.toolbar-labels = root.toolbar-labels;
