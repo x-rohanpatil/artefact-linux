@@ -1242,7 +1242,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: (root.any-modal-open && !root.modal-overlay-suppressed) ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.any-modal-open ? 200ms : 180ms) * Theme.motion-scale;
+                    easing: Theme.in-out;
+                }
                 background: root.modal-backdrop-ready ? transparent : Theme.overlay-scrim;
 
                 if root.modal-backdrop-ready: Image {
@@ -1266,7 +1269,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.shortcuts-modal-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.shortcuts-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.shortcuts-modal-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea {
@@ -1281,8 +1287,22 @@ export component MainWindow inherits Window {
                     width: 620px;
                     height: 490px;
                     x: (parent.width - self.width) / 2;
-                    y: root.shortcuts-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.shortcuts-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.shortcuts-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.shortcuts-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.shortcuts-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.shortcuts-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.shortcuts-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.shortcuts-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.shortcuts-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.shortcuts-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
 
                     // Absorb clicks inside the modal panel
                     TouchArea {
@@ -1432,7 +1452,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.page-manager-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.page-manager-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.page-manager-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea {
@@ -1446,8 +1469,22 @@ export component MainWindow inherits Window {
                     width: Math.min(680px, parent.width - 64px);
                     height: Math.min(540px, parent.height - 84px);
                     x: (parent.width - self.width) / 2;
-                    y: root.page-manager-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.page-manager-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.page-manager-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.page-manager-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.page-manager-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.page-manager-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.page-manager-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.page-manager-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.page-manager-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.page-manager-open ? Theme.spring-ish : Theme.in-out;
+                    }
                     border-radius: 24px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -1789,7 +1826,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.split-modal-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.split-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.split-modal-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea { enabled: root.split-modal-open; width: parent.width; height: parent.height; clicked => { root.split-modal-open = false; } }
@@ -1798,8 +1838,22 @@ export component MainWindow inherits Window {
                     width: Math.min(420px, parent.width - 48px);
                     height: 248px;
                     x: (parent.width - self.width) / 2;
-                    y: root.split-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.split-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.split-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.split-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.split-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.split-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.split-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.split-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.split-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.split-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
                     border-radius: 22px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -1898,7 +1952,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.signature-modal-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.signature-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.signature-modal-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea { enabled: root.signature-modal-open; width: parent.width; height: parent.height; clicked => { root.signature-modal-open = false; } }
@@ -1907,8 +1964,22 @@ export component MainWindow inherits Window {
                     width: Math.min(500px, parent.width - 48px);
                     height: 390px;
                     x: (parent.width - self.width) / 2;
-                    y: root.signature-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.signature-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.signature-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.signature-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.signature-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.signature-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.signature-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.signature-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.signature-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.signature-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
                     border-radius: 22px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -2129,7 +2200,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.forms-modal-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.forms-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.forms-modal-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea { enabled: root.forms-modal-open; width: parent.width; height: parent.height; clicked => { root.forms-modal-open = false; } }
@@ -2138,8 +2212,22 @@ export component MainWindow inherits Window {
                     width: Math.min(540px, parent.width - 48px);
                     height: Math.min(500px, parent.height - 84px);
                     x: (parent.width - self.width) / 2;
-                    y: root.forms-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.forms-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.forms-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.forms-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.forms-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.forms-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.forms-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.forms-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.forms-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.forms-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
                     border-radius: 22px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -2278,7 +2366,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: self.open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (self.open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea {
@@ -2296,8 +2387,22 @@ export component MainWindow inherits Window {
                     width: Math.min(540px, parent.width - 64px);
                     height: Math.min(480px, parent.height - 84px);
                     x: (parent.width - self.width) / 2;
-                    y: parent.open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: parent.open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: parent.open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: parent.open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (parent.open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: parent.open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (parent.open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: parent.open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (parent.open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: parent.open ? Theme.spring-ish : Theme.in-out;
+                    }
                     border-radius: 24px;
                     background: Theme.dark ? #1E2026E6 : #F3F6FCEB;
                     border-width: 1px;
@@ -2961,7 +3066,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: self.open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (self.open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea {
@@ -2975,8 +3083,22 @@ export component MainWindow inherits Window {
                     width: Math.min(540px, parent.width - 64px);
                     height: Math.min(440px, parent.height - 96px);
                     x: (parent.width - self.width) / 2;
-                    y: parent.open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: parent.open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: parent.open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: parent.open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (parent.open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: parent.open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (parent.open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: parent.open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (parent.open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: parent.open ? Theme.spring-ish : Theme.in-out;
+                    }
                     border-radius: 24px;
                     background: @linear-gradient(165deg, WorkspacePalette.tone-top(root.active-note-tone) 0%, WorkspacePalette.tone-bot(root.active-note-tone) 100%);
                     border-width: 1px;
@@ -3179,7 +3301,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.tool-modal-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.tool-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.tool-modal-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea {
@@ -3194,8 +3319,22 @@ export component MainWindow inherits Window {
                     width: Math.min(540px, parent.width - 64px);
                     height: Math.min(parent.height - 80px, tool-modal-body.preferred-height);
                     x: (parent.width - self.width) / 2;
-                    y: root.tool-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.tool-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.tool-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.tool-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.tool-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.tool-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.tool-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.tool-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.tool-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.tool-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
 
                     tool-modal-body := VerticalLayout {
                         width: parent.width;
@@ -3557,7 +3696,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.confirm-unsaved-modal-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.confirm-unsaved-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.confirm-unsaved-modal-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 TouchArea {
@@ -3572,8 +3714,22 @@ export component MainWindow inherits Window {
                     width: 420px;
                     height: 196px;
                     x: (parent.width - self.width) / 2;
-                    y: root.confirm-unsaved-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.confirm-unsaved-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.confirm-unsaved-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.confirm-unsaved-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.confirm-unsaved-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.confirm-unsaved-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.confirm-unsaved-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.confirm-unsaved-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.confirm-unsaved-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.confirm-unsaved-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
 
                     VerticalLayout {
                         padding: 24px;
@@ -3621,7 +3777,10 @@ export component MainWindow inherits Window {
                 height: parent.height;
                 opacity: root.password-modal-open ? 1.0 : 0.0;
                 visible: !root.modal-overlay-suppressed && self.opacity > 0.01;
-                animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                animate opacity {
+                    duration: (root.password-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.password-modal-open ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: transparent;
 
                 GlassPanel {
@@ -3629,8 +3788,22 @@ export component MainWindow inherits Window {
                     width: 400px;
                     height: 220px;
                     x: (parent.width - self.width) / 2;
-                    y: root.password-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 14px;
-                    animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                    y: root.password-modal-open ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.password-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.password-modal-open ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.password-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.password-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.password-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.password-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.password-modal-open ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.password-modal-open ? Theme.spring-ish : Theme.in-out;
+                    }
 
                     VerticalLayout {
                         padding: 24px;
@@ -3701,16 +3874,37 @@ export component MainWindow inherits Window {
             }
 
             // Drag-and-drop overlay
-            if root.drag-overlay-visible: Rectangle {
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.drag-overlay-visible ? 1.0 : 0.0;
+                visible: self.opacity > 0.01;
+                animate opacity {
+                    duration: (root.drag-overlay-visible ? 200ms : 180ms) * Theme.motion-scale;
+                    easing: Theme.in-out;
+                }
                 background: Theme.overlay-scrim;
 
                 GlassPanel {
                     width: 420px;
                     height: 170px;
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    y: root.drag-overlay-visible ? (parent.height - self.height) / 2 : (parent.height - self.height) / 2 + 16px * Theme.motion-scale;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale-x: root.drag-overlay-visible ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    transform-scale-y: root.drag-overlay-visible ? 1.0 : (1.0 - 0.06 * Theme.motion-scale);
+                    animate y {
+                        duration: (root.drag-overlay-visible ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.drag-overlay-visible ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-x {
+                        duration: (root.drag-overlay-visible ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.drag-overlay-visible ? Theme.spring-ish : Theme.in-out;
+                    }
+                    animate transform-scale-y {
+                        duration: (root.drag-overlay-visible ? 280ms : 180ms) * Theme.motion-scale;
+                        easing: root.drag-overlay-visible ? Theme.spring-ish : Theme.in-out;
+                    }
                     border-color: Candy.sky;
                     border-width: 2px;
 
