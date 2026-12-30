@@ -914,12 +914,21 @@ export component MainWindow inherits Window {
                     clip: true;
 
                     DashboardView {
-                        shown: root.active-tab == 0;
-                        y: root.active-tab == 0 ? 0px : 8px;
-                        opacity: root.active-tab == 0 ? 1.0 : 0.0;
+                        property <bool> view-active: root.active-tab == 0;
+                        property <bool> at-rest-hidden: !self.view-active && self.opacity <= 0.01;
+                        shown: self.view-active;
+                        x: self.view-active ? 0px : (self.at-rest-hidden ? 24px * Theme.motion-scale : -12px * Theme.motion-scale);
+                        y: 0px;
+                        opacity: self.view-active ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
-                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
-                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate opacity {
+                            duration: (self.view-active ? 320ms : 140ms) * Theme.motion-scale;
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        animate x {
+                            duration: self.view-active ? 320ms * Theme.motion-scale : (self.at-rest-hidden ? 0ms : 140ms * Theme.motion-scale);
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
                         width: parent.width;
                         height: parent.height;
                         filter-index <=> root.desk-filter;
@@ -940,11 +949,20 @@ export component MainWindow inherits Window {
                     }
 
                     ViewerView {
-                        y: root.active-tab == 1 ? 0px : 8px;
-                        opacity: root.active-tab == 1 ? 1.0 : 0.0;
+                        property <bool> view-active: root.active-tab == 1;
+                        property <bool> at-rest-hidden: !self.view-active && self.opacity <= 0.01;
+                        x: self.view-active ? 0px : (self.at-rest-hidden ? 24px * Theme.motion-scale : -12px * Theme.motion-scale);
+                        y: 0px;
+                        opacity: self.view-active ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
-                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
-                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate opacity {
+                            duration: (self.view-active ? 320ms : 140ms) * Theme.motion-scale;
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        animate x {
+                            duration: self.view-active ? 320ms * Theme.motion-scale : (self.at-rest-hidden ? 0ms : 140ms * Theme.motion-scale);
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
                         width: parent.width;
                         height: parent.height;
                         open-docs: root.open-docs;
@@ -1131,11 +1149,20 @@ export component MainWindow inherits Window {
                     }
 
                     NotesView {
-                        y: root.active-tab == 2 ? 0px : 8px;
-                        opacity: root.active-tab == 2 ? 1.0 : 0.0;
+                        property <bool> view-active: root.active-tab == 2;
+                        property <bool> at-rest-hidden: !self.view-active && self.opacity <= 0.01;
+                        x: self.view-active ? 0px : (self.at-rest-hidden ? 24px * Theme.motion-scale : -12px * Theme.motion-scale);
+                        y: 0px;
+                        opacity: self.view-active ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
-                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
-                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate opacity {
+                            duration: (self.view-active ? 320ms : 140ms) * Theme.motion-scale;
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        animate x {
+                            duration: self.view-active ? 320ms * Theme.motion-scale : (self.at-rest-hidden ? 0ms : 140ms * Theme.motion-scale);
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
                         width: parent.width;
                         height: parent.height;
                         view-mode: root.notes-view-mode;
@@ -1174,12 +1201,21 @@ export component MainWindow inherits Window {
                     }
 
                     ToolsView {
-                        shown: root.active-tab == 3;
-                        y: root.active-tab == 3 ? 0px : 8px;
-                        opacity: root.active-tab == 3 ? 1.0 : 0.0;
+                        property <bool> view-active: root.active-tab == 3;
+                        property <bool> at-rest-hidden: !self.view-active && self.opacity <= 0.01;
+                        shown: self.view-active;
+                        x: self.view-active ? 0px : (self.at-rest-hidden ? 24px * Theme.motion-scale : -12px * Theme.motion-scale);
+                        y: 0px;
+                        opacity: self.view-active ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
-                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
-                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate opacity {
+                            duration: (self.view-active ? 320ms : 140ms) * Theme.motion-scale;
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        animate x {
+                            duration: self.view-active ? 320ms * Theme.motion-scale : (self.at-rest-hidden ? 0ms : 140ms * Theme.motion-scale);
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
                         width: parent.width;
                         height: parent.height;
                         tool-count: root.tool-count;
@@ -1187,11 +1223,20 @@ export component MainWindow inherits Window {
                     }
 
                     settings-view := SettingsView {
-                        y: root.active-tab == 4 ? 0px : 8px;
-                        opacity: root.active-tab == 4 ? 1.0 : 0.0;
+                        property <bool> view-active: root.active-tab == 4;
+                        property <bool> at-rest-hidden: !self.view-active && self.opacity <= 0.01;
+                        x: self.view-active ? 0px : (self.at-rest-hidden ? 24px * Theme.motion-scale : -12px * Theme.motion-scale);
+                        y: 0px;
+                        opacity: self.view-active ? 1.0 : 0.0;
                         visible: self.opacity > 0.01;
-                        animate opacity { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
-                        animate y { duration: Theme.motion-normal; easing: Theme.motion-ease-out; }
+                        animate opacity {
+                            duration: (self.view-active ? 320ms : 140ms) * Theme.motion-scale;
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        animate x {
+                            duration: self.view-active ? 320ms * Theme.motion-scale : (self.at-rest-hidden ? 0ms : 140ms * Theme.motion-scale);
+                            easing: self.view-active ? Theme.ease-out-expo : Theme.in-out;
+                        }
                         width: parent.width;
                         height: parent.height;
                         active-section <=> root.settings-section;
