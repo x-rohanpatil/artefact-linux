@@ -183,6 +183,7 @@ component OrgRow inherits Rectangle {
         : (touch.has-hover ? Theme.glass-hover : transparent);
     border-width: active ? 1px : 0px;
     border-color: Theme.dark ? #FFFFFF20 : #17203316;
+    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     transform-scale-x: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
     transform-scale-y: touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
@@ -250,21 +251,24 @@ component OrgRow inherits Rectangle {
                 min-width: 18px;
             }
 
-            // Fixed trailing 22px column keeps counts aligned; trash icon shows only on row hover
+            // Fixed trailing 22px column keeps counts aligned; trash icon fades in on row hover
             Rectangle {
                 width: 22px;
                 height: 22px;
                 y: (parent.height - self.height) / 2;
                 background: transparent;
 
-                if removable && touch.has-hover: Rectangle {
+                Rectangle {
                     width: 22px;
                     height: 22px;
                     border-radius: 11px;
                     background: trash-touch.has-hover ? Candy.tomato : (Theme.dark ? #FFFFFF18 : #17203310);
+                    opacity: (removable && (touch.has-hover || trash-touch.has-hover)) ? 1.0 : 0.0;
+                    visible: self.opacity > 0.01;
                     transform-origin: { x: self.width / 2, y: self.height / 2 };
                     transform-scale-x: trash-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
                     transform-scale-y: trash-touch.pressed ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                    animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
                     animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                     animate transform-scale-x {
                         duration: (trash-touch.pressed ? 90ms : 260ms) * Theme.motion-scale;
@@ -284,6 +288,7 @@ component OrgRow inherits Rectangle {
                     }
 
                     trash-touch := TouchArea {
+                        enabled: root.removable && (touch.has-hover || self.has-hover);
                         mouse-cursor: pointer;
                         clicked => { root.removed(); }
                     }
@@ -887,15 +892,31 @@ export component NotesView inherits VerticalLayout {
                     removed => { root.remove-list(lst.id); }
                 }
 
-                if root.adding-list: Rectangle {
-                    height: 30px;
+                Rectangle {
+                    property <bool> open: root.adding-list;
+                    changed open => {
+                        if self.open { list-add-in.focus(); }
+                    }
+                    height: self.open ? 30px : 0px;
+                    opacity: self.open ? 1.0 : 0.0;
+                    visible: self.open || self.opacity > 0.01;
                     border-radius: 8px;
                     background: Theme.input-bg;
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF33 : #1720332A;
+                    border-color: list-add-in.has-focus ? Candy.sky.with-alpha(0.7) : (Theme.dark ? #FFFFFF33 : #1720332A);
                     clip: true;
+                    animate height {
+                        duration: (self.open ? 200ms : 140ms) * Theme.motion-scale;
+                        easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                    }
+                    animate opacity {
+                        duration: (self.open ? 200ms : 140ms) * Theme.motion-scale;
+                        easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                    }
+                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
                     TouchArea {
+                        enabled: parent.open;
                         width: 100%;
                         height: 100%;
                         mouse-cursor: MouseCursor.text;
@@ -911,7 +932,6 @@ export component NotesView inherits VerticalLayout {
                         font-size: Theme.text-md;
                         color: Theme.ink;
                         vertical-alignment: center;
-                        init => { self.focus(); }
                         accepted => {
                             if root.new-list-name != "" {
                                 root.add-list(root.new-list-name);
@@ -967,15 +987,31 @@ export component NotesView inherits VerticalLayout {
                     removed => { root.remove-tag(tg.name); }
                 }
 
-                if root.adding-tag: Rectangle {
-                    height: 30px;
+                Rectangle {
+                    property <bool> open: root.adding-tag;
+                    changed open => {
+                        if self.open { tag-add-in.focus(); }
+                    }
+                    height: self.open ? 30px : 0px;
+                    opacity: self.open ? 1.0 : 0.0;
+                    visible: self.open || self.opacity > 0.01;
                     border-radius: 8px;
                     background: Theme.input-bg;
                     border-width: 1px;
-                    border-color: Theme.dark ? #FFFFFF33 : #1720332A;
+                    border-color: tag-add-in.has-focus ? Candy.sky.with-alpha(0.7) : (Theme.dark ? #FFFFFF33 : #1720332A);
                     clip: true;
+                    animate height {
+                        duration: (self.open ? 200ms : 140ms) * Theme.motion-scale;
+                        easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                    }
+                    animate opacity {
+                        duration: (self.open ? 200ms : 140ms) * Theme.motion-scale;
+                        easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                    }
+                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
                     TouchArea {
+                        enabled: parent.open;
                         width: 100%;
                         height: 100%;
                         mouse-cursor: MouseCursor.text;
@@ -991,7 +1027,6 @@ export component NotesView inherits VerticalLayout {
                         font-size: Theme.text-md;
                         color: Theme.ink;
                         vertical-alignment: center;
-                        init => { self.focus(); }
                         accepted => {
                             if root.new-tag-name != "" {
                                 root.add-tag(root.new-tag-name);
@@ -1072,10 +1107,23 @@ export component NotesView inherits VerticalLayout {
 
             Rectangle { height: 1px; background: Theme.dark ? #FFFFFF14 : #17203312; }
 
-            // ---- EMPTY STATES for Upcoming (2) and Completed (5) ----
-            if (root.view-mode == 2 || root.view-mode == 5) && root.tasks.length == 0: Rectangle {
+            // ---- VIEW BODY STACK (Empty states / Task grid / Sticky Wall cross-fade) ----
+            Rectangle {
                 vertical-stretch: 1;
                 background: transparent;
+
+            // ---- EMPTY STATES for Upcoming (2) and Completed (5) ----
+            Rectangle {
+                property <bool> open: (root.view-mode == 2 || root.view-mode == 5) && root.tasks.length == 0;
+                width: parent.width;
+                height: parent.height;
+                opacity: self.open ? 1.0 : 0.0;
+                visible: self.open || self.opacity > 0.01;
+                background: transparent;
+                animate opacity {
+                    duration: (self.open ? 220ms : 140ms) * Theme.motion-scale;
+                    easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                }
 
                 VerticalLayout {
                     width: parent.width;
@@ -1141,8 +1189,21 @@ export component NotesView inherits VerticalLayout {
             }
 
             // ---- UNIFIED MULTI-COLUMN TASK CARD GRID ----
-            if root.view-mode != 3 && !((root.view-mode == 2 || root.view-mode == 5) && root.tasks.length == 0): task-flick := Flickable {
-                vertical-stretch: 1;
+            Rectangle {
+                property <bool> open: root.view-mode != 3 && !((root.view-mode == 2 || root.view-mode == 5) && root.tasks.length == 0);
+                width: parent.width;
+                height: parent.height;
+                opacity: self.open ? 1.0 : 0.0;
+                visible: self.open || self.opacity > 0.01;
+                clip: true;
+                animate opacity {
+                    duration: (self.open ? 220ms : 140ms) * Theme.motion-scale;
+                    easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                }
+
+                task-flick := Flickable {
+                width: parent.width;
+                height: parent.height;
                 content-width: self.width;
                 content-height: self.task-rows * 184px + 12px;
 
@@ -1241,10 +1302,24 @@ export component NotesView inherits VerticalLayout {
                     }
                 }
             }
+            }
 
             // ---- STICKY WALL VIEW (Unified Visual Notes) ----
-            if root.view-mode == 3: wall-flick := Flickable {
-                vertical-stretch: 1;
+            Rectangle {
+                property <bool> open: root.view-mode == 3;
+                width: parent.width;
+                height: parent.height;
+                opacity: self.open ? 1.0 : 0.0;
+                visible: self.open || self.opacity > 0.01;
+                clip: true;
+                animate opacity {
+                    duration: (self.open ? 220ms : 140ms) * Theme.motion-scale;
+                    easing: self.open ? Theme.ease-out-expo : Theme.in-out;
+                }
+
+                wall-flick := Flickable {
+                width: parent.width;
+                height: parent.height;
                 content-width: self.width;
                 content-height: self.wall-rows * 184px + 12px;
 
@@ -1334,6 +1409,8 @@ export component NotesView inherits VerticalLayout {
                         }
                     }
                 }
+            }
+            }
             }
         }
     }

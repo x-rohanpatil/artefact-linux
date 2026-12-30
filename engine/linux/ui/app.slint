@@ -1668,8 +1668,15 @@ export component MainWindow inherits Window {
                                     drop-shadow-blur: self.being-dragged ? 20px : 0px;
                                     drop-shadow-color: #00000044;
                                     drop-shadow-offset-y: self.being-dragged ? 8px : 0px;
+                                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                    transform-scale-x: pm-card-t.pressed && !pm-grid.is-dragging ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
+                                    transform-scale-y: pm-card-t.pressed && !pm-grid.is-dragging ? (1.0 - 0.03 * Theme.motion-scale) : 1.0;
                                     clip: true;
 
+                                    animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                    animate transform-scale-x { duration: (pm-card-t.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: pm-card-t.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
+                                    animate transform-scale-y { duration: (pm-card-t.pressed ? 90ms : 260ms) * Theme.motion-scale; easing: pm-card-t.pressed ? Theme.ease-out-expo : Theme.spring-ish; }
                                     animate x { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
                                     animate y { duration: Theme.motion-fast; easing: Theme.motion-ease-out; }
 
@@ -1722,6 +1729,8 @@ export component MainWindow inherits Window {
                                         background: pg.selected ? Candy.tomato : (Theme.dark ? #FFFFFF18 : #17203312);
                                         border-width: 1px;
                                         border-color: pg.selected ? Candy.tomato : (Theme.dark ? #FFFFFF33 : #17203324);
+                                        animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                        animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                                         Icon {
                                             data: Icons.check;
                                             icon-size: 12px;
@@ -1966,8 +1975,9 @@ export component MainWindow inherits Window {
                             height: 34px;
                             border-radius: 9px;
                             background: Theme.input-bg;
-                            border-width: 1px;
-                            border-color: Theme.rim;
+                            border-width: sp-in.has-focus ? 1.5px : 1px;
+                            border-color: sp-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+                            animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                             TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { sp-in.focus(); } }
                             sp-in := TextInput {
                                 x: 10px;
@@ -2146,8 +2156,9 @@ export component MainWindow inherits Window {
                                 height: 38px;
                                 border-radius: 10px;
                                 background: Theme.input-bg;
-                                border-width: 1px;
-                                border-color: Theme.rim;
+                                border-width: sgt-in.has-focus ? 1.5px : 1px;
+                                border-color: sgt-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+                                animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                                 TouchArea { width: 100%; height: 100%; mouse-cursor: MouseCursor.text; clicked => { sgt-in.focus(); } }
                                 if root.sig-typed-name == "": Text { x: 12px; height: parent.height; text: "Type your full name..."; font-family: Theme.font-sans; font-size: Theme.text-base; color: Theme.ink-faint; vertical-alignment: center; }
                                 sgt-in := TextInput { x: 12px; width: parent.width - 24px; height: parent.height; text <=> root.sig-typed-name; font-family: Theme.font-sans; font-size: Theme.text-base; color: Theme.ink; vertical-alignment: center; }
@@ -2607,6 +2618,7 @@ export component MainWindow inherits Window {
                                         background: Theme.input-bg;
                                         border-width: tk-desc-in.has-focus ? 1.5px : 1px;
                                         border-color: tk-desc-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF1A : #17203314);
+                                        animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                                         clip: true;
 
                                         TouchArea {
@@ -2660,6 +2672,7 @@ export component MainWindow inherits Window {
                                         background: sub-row-ta.has-hover ? Theme.glass-hover : Theme.input-bg;
                                         border-width: 1px;
                                         border-color: Theme.dark ? #FFFFFF1A : #17203314;
+                                        animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
                                         sub-row-ta := TouchArea {
                                             width: 100%;
@@ -2681,12 +2694,16 @@ export component MainWindow inherits Window {
                                                         background: sub.done ? #2E7D5B : transparent;
                                                         border-width: sub.done ? 0px : 1.5px;
                                                         border-color: Theme.dark ? #FFFFFF44 : #17203344;
-                                                        if sub.done: Icon {
+                                                        animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                                        animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                                        Icon {
                                                             data: Icons.check;
                                                             icon-size: 11px;
                                                             tint: #FFFFFF;
                                                             x: 2.5px;
                                                             y: 2.5px;
+                                                            opacity: sub.done ? 1.0 : 0.0;
+                                                            animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
                                                         }
                                                     }
                                                 }
@@ -2701,12 +2718,17 @@ export component MainWindow inherits Window {
                                                     overflow: elide;
                                                 }
 
-                                                if sub-row-ta.has-hover: VerticalLayout {
+                                                VerticalLayout {
                                                     alignment: center;
+                                                    width: sub-row-ta.has-hover ? 20px : 0px;
+                                                    opacity: sub-row-ta.has-hover ? 1.0 : 0.0;
+                                                    visible: self.opacity > 0.01;
+                                                    animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
                                                     IconBtn {
                                                         btn-size: 20px;
                                                         icon: Icons.x;
                                                         danger: true;
+                                                        disabled: !sub-row-ta.has-hover;
                                                         icon-tint: self.has-hover ? Candy.tomato : Theme.ink-soft;
                                                         clicked => { root.subtask-delete(sub.id); }
                                                     }
@@ -2724,6 +2746,7 @@ export component MainWindow inherits Window {
                                             background: Theme.input-bg;
                                             border-width: sub-in.has-focus ? 1.5px : 1px;
                                             border-color: sub-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF1A : #17203314);
+                                            animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                                             clip: true;
 
                                             TouchArea {
@@ -2801,15 +2824,25 @@ export component MainWindow inherits Window {
                                                 clicked => { root.popup-adding-list = !root.popup-adding-list; }
                                             }
                                         }
-                                        if root.popup-adding-list: Rectangle {
-                                            height: 28px;
+                                        Rectangle {
+                                            property <bool> open: root.popup-adding-list;
+                                            changed open => {
+                                                if self.open { p-list-in.focus(); }
+                                            }
+                                            height: self.open ? 28px : 0px;
+                                            opacity: self.open ? 1.0 : 0.0;
+                                            visible: self.open || self.opacity > 0.01;
                                             border-radius: 7px;
                                             background: Theme.input-bg;
                                             border-width: 1px;
-                                            border-color: Theme.dark ? #FFFFFF33 : #1720332A;
+                                            border-color: p-list-in.has-focus ? Candy.sky.with-alpha(0.7) : (Theme.dark ? #FFFFFF33 : #1720332A);
                                             clip: true;
+                                            animate height { duration: (self.open ? 200ms : 140ms) * Theme.motion-scale; easing: self.open ? Theme.ease-out-expo : Theme.in-out; }
+                                            animate opacity { duration: (self.open ? 200ms : 140ms) * Theme.motion-scale; easing: self.open ? Theme.ease-out-expo : Theme.in-out; }
+                                            animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
                                             TouchArea {
+                                                enabled: parent.open;
                                                 width: 100%;
                                                 height: 100%;
                                                 mouse-cursor: MouseCursor.text;
@@ -2824,7 +2857,6 @@ export component MainWindow inherits Window {
                                                 font-size: Theme.text-sm;
                                                 color: Theme.ink;
                                                 vertical-alignment: center;
-                                                init => { self.focus(); }
                                                 accepted => {
                                                     if root.popup-new-list-name != "" {
                                                         root.task-add-list(root.popup-new-list-name);
@@ -2965,6 +2997,7 @@ export component MainWindow inherits Window {
                                             background: Theme.input-bg;
                                             border-width: tk-due-in.has-focus ? 1.5px : 1px;
                                             border-color: tk-due-in.has-focus ? Candy.sky.with-alpha(0.6) : (Theme.dark ? #FFFFFF1A : #17203314);
+                                            animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                                             clip: true;
 
                                             TouchArea {
@@ -3018,15 +3051,25 @@ export component MainWindow inherits Window {
                                             clicked => { root.popup-adding-tag = !root.popup-adding-tag; }
                                         }
                                     }
-                                    if root.popup-adding-tag: Rectangle {
-                                        height: 28px;
+                                    Rectangle {
+                                        property <bool> open: root.popup-adding-tag;
+                                        changed open => {
+                                            if self.open { p-tag-in.focus(); }
+                                        }
+                                        height: self.open ? 28px : 0px;
+                                        opacity: self.open ? 1.0 : 0.0;
+                                        visible: self.open || self.opacity > 0.01;
                                         border-radius: 7px;
                                         background: Theme.input-bg;
                                         border-width: 1px;
-                                        border-color: Theme.dark ? #FFFFFF33 : #1720332A;
+                                        border-color: p-tag-in.has-focus ? Candy.sky.with-alpha(0.7) : (Theme.dark ? #FFFFFF33 : #1720332A);
                                         clip: true;
+                                        animate height { duration: (self.open ? 200ms : 140ms) * Theme.motion-scale; easing: self.open ? Theme.ease-out-expo : Theme.in-out; }
+                                        animate opacity { duration: (self.open ? 200ms : 140ms) * Theme.motion-scale; easing: self.open ? Theme.ease-out-expo : Theme.in-out; }
+                                        animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
                                         TouchArea {
+                                            enabled: parent.open;
                                             width: 100%;
                                             height: 100%;
                                             mouse-cursor: MouseCursor.text;
@@ -3041,7 +3084,6 @@ export component MainWindow inherits Window {
                                             font-size: Theme.text-sm;
                                             color: Theme.ink;
                                             vertical-alignment: center;
-                                            init => { self.focus(); }
                                             accepted => {
                                                 if root.popup-new-tag-name != "" {
                                                     root.task-add-tag(root.popup-new-tag-name);
@@ -3217,6 +3259,7 @@ export component MainWindow inherits Window {
                                 height: 38px;
                                 border-radius: 10px;
                                 background: st-title-in.has-focus ? #00000014 : transparent;
+                                animate background { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
                                 TouchArea {
                                     width: 100%;
@@ -3342,6 +3385,7 @@ export component MainWindow inherits Window {
                                         background: WorkspacePalette.swatch(tone-idx);
                                         border-width: root.active-note-tone == tone-idx ? 2.5px : 1px;
                                         border-color: root.active-note-tone == tone-idx ? #FFFFFF : #00000030;
+                                        animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                                         drop-shadow-blur: root.active-note-tone == tone-idx ? 6px : 0px;
                                         drop-shadow-color: #00000040;
                                         transform-origin: { x: self.width / 2, y: self.height / 2 };
@@ -3606,8 +3650,10 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
-                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput {
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px;
+                                    border-color: tp-pw1-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+                                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                    tp-pw1-in := TextInput {
                                         x: 10px;
                                         width: parent.width - 20px;
                                         height: parent.height;
@@ -3630,8 +3676,10 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 Text { text: "Confirm password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
-                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput {
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px;
+                                    border-color: tp-pw2-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+                                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                    tp-pw2-in := TextInput {
                                         x: 10px;
                                         width: parent.width - 20px;
                                         height: parent.height;
@@ -3661,8 +3709,10 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 Text { text: "Password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
-                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput {
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px;
+                                    border-color: tu-pw-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+                                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                    tu-pw-in := TextInput {
                                         x: 10px;
                                         width: parent.width - 20px;
                                         height: parent.height;
@@ -3695,8 +3745,10 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 Text { text: "Owner password"; width: 128px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
-                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput {
+                                    horizontal-stretch: 1; height: 34px; border-radius: 8px; background: Theme.input-bg; border-width: 1px;
+                                    border-color: tu-own-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+                                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                    tu-own-in := TextInput {
                                         x: 10px;
                                         width: parent.width - 20px;
                                         height: parent.height;
@@ -3725,8 +3777,10 @@ export component MainWindow inherits Window {
                                 spacing: 10px;
                                 Text { text: "Pages (e.g. all, 1,3-5)"; width: 150px; font-family: Theme.font-sans; font-size: Theme.text-body; color: Theme.ink; vertical-alignment: center; }
                                 Rectangle {
-                                    horizontal-stretch: 1; height: 32px; border-radius: 8px; background: Theme.input-bg; border-width: 1px; border-color: Theme.rim;
-                                    TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.tool-page-spec; font-family: Theme.font-mono; font-size: Theme.text-md; color: Theme.ink; vertical-alignment: center; }
+                                    horizontal-stretch: 1; height: 32px; border-radius: 8px; background: Theme.input-bg; border-width: 1px;
+                                    border-color: tp-spec-in.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+                                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
+                                    tp-spec-in := TextInput { x: 10px; width: parent.width - 20px; height: parent.height; text <=> root.tool-page-spec; font-family: Theme.font-mono; font-size: Theme.text-md; color: Theme.ink; vertical-alignment: center; }
                                 }
                             }
                             if root.tool-rotate-mode != 1: HorizontalLayout {
@@ -3759,6 +3813,7 @@ export component MainWindow inherits Window {
                                     height: parent.height;
                                     border-radius: 3px;
                                     background: Theme.primary;
+                                    animate width { duration: 220ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
                                 }
                             }
                         }
@@ -4129,9 +4184,15 @@ export component MainWindow inherits Window {
             }
 
             // ==================== PRESENTATION / SLIDESHOW STAGE (`Present` / `F5`) ====================
-            if root.presenting: present-stage := Rectangle {
+            present-stage := Rectangle {
                 width: parent.width;
                 height: parent.height;
+                opacity: root.presenting ? 1.0 : 0.0;
+                visible: root.presenting || self.opacity > 0.01;
+                animate opacity {
+                    duration: (root.presenting ? 280ms : 180ms) * Theme.motion-scale;
+                    easing: root.presenting ? Theme.ease-out-expo : Theme.in-out;
+                }
                 background: #000000;
                 clip: true;
 
@@ -4140,7 +4201,7 @@ export component MainWindow inherits Window {
                 property <bool> laser-inside: false;
 
                 // Fullscreen slide image fitted cleanly without clipping or adjacent bleed
-                if !root.present-blackout && root.present-has-image: Image {
+                if root.present-has-image: Image {
                     width: parent.width;
                     height: parent.height;
                     source: root.present-image;
@@ -4148,7 +4209,7 @@ export component MainWindow inherits Window {
                     image-rendering: smooth;
                 }
 
-                if !root.present-blackout && !root.present-has-image: Text {
+                if !root.present-has-image: Text {
                     text: "Rendering slide " + (root.current-page + 1) + "...";
                     font-family: Theme.font-sans;
                     font-size: Theme.text-2xl;
@@ -4158,14 +4219,18 @@ export component MainWindow inherits Window {
                 }
 
                 // Pure black blackout curtain (`B` or `.`)
-                if root.present-blackout: Rectangle {
+                Rectangle {
                     width: parent.width;
                     height: parent.height;
                     background: #000000;
+                    opacity: root.present-blackout ? 1.0 : 0.0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: 200ms * Theme.motion-scale; easing: Theme.in-out; }
                 }
 
                 // Click-to-advance + mouse-move auto-hide pill trigger + laser pointer tracking
                 present-touch := TouchArea {
+                    enabled: root.presenting;
                     width: parent.width;
                     height: parent.height;
                     mouse-cursor: root.present-laser ? none : (root.present-pill-visible ? pointer : none);
@@ -4187,13 +4252,16 @@ export component MainWindow inherits Window {
                 }
 
                 // Subtle glowing red Laser Pointer dot
-                if root.present-laser && present-stage.laser-inside && !root.present-blackout: Rectangle {
+                Rectangle {
                     x: present-stage.laser-x - 14px;
                     y: present-stage.laser-y - 14px;
                     width: 28px;
                     height: 28px;
                     border-radius: 14px;
                     background: @radial-gradient(circle, #FF3B3066 0%, #FF3B3022 45%, transparent 72%);
+                    opacity: (root.present-laser && present-stage.laser-inside && !root.present-blackout) ? 1.0 : 0.0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
 
                     Rectangle {
                         x: 9px;

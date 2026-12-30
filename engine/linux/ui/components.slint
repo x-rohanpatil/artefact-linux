@@ -373,6 +373,7 @@ export component SearchBox inherits Rectangle {
     background: Theme.input-bg;
     border-width: input.has-focus ? 1.5px : 1px;
     border-color: input.has-focus ? Candy.sky.with-alpha(0.7) : Theme.rim;
+    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
     clip: true;
 
     // Click anywhere inside the rounded pill (padding, icon, empty space) to focus the input
@@ -383,7 +384,7 @@ export component SearchBox inherits Rectangle {
         clicked => { input.focus(); }
     }
 
-    if root.text == "": Text {
+    Text {
         x: 35px;
         y: 0;
         width: parent.width - 47px;
@@ -394,6 +395,9 @@ export component SearchBox inherits Rectangle {
         color: Theme.ink-faint;
         vertical-alignment: center;
         overflow: elide;
+        opacity: root.text == "" ? 1.0 : 0.0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
     }
 
     HorizontalLayout {
@@ -409,6 +413,7 @@ export component SearchBox inherits Rectangle {
                 data: Icons.search;
                 icon-size: 15px;
                 tint: input.has-focus ? Candy.sky : Theme.ink-faint;
+                animate tint { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
             }
         }
 
@@ -425,11 +430,16 @@ export component SearchBox inherits Rectangle {
             accepted => { root.accepted(self.text); }
         }
 
-        if root.text != "": VerticalLayout {
+        VerticalLayout {
             alignment: center;
+            width: root.text != "" ? 22px : 0px;
+            opacity: root.text != "" ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 120ms * Theme.motion-scale; easing: Theme.in-out; }
             IconBtn {
                 btn-size: 22px;
                 icon: Icons.x;
+                disabled: root.text == "";
                 icon-tint: Theme.ink-soft;
                 clicked => {
                     root.text = "";

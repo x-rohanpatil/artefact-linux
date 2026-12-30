@@ -212,7 +212,7 @@ export component SettingsView inherits VerticalLayout {
     // Introspection helpers for automated smoke tests
     out property <length> nav-panel-height: nav-panel.height;
     out property <length> content-panel-height: content-panel.height;
-    out property <length> detail-height: detail.preferred-height;
+    out property <length> detail-height: detail.height;
     out property <int> section-row-count: active-section == 0 ? 5
         : active-section == 1 ? 3
         : active-section == 2 ? 2
@@ -327,19 +327,44 @@ export component SettingsView inherits VerticalLayout {
                 width: 100%;
                 height: 100%;
                 content-width: self.width;
-                content-height: detail.preferred-height + 36px;
+                content-height: detail.height + 36px;
 
-                detail := VerticalLayout {
+                detail := Rectangle {
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    padding: 22px;
-                    spacing: 10px;
-                    alignment: start;
+                    height: 44px + (
+                        root.active-section == 0 ? sec0.preferred-height
+                        : root.active-section == 1 ? sec1.preferred-height
+                        : root.active-section == 2 ? sec2.preferred-height
+                        : root.active-section == 3 ? sec3.preferred-height
+                        : root.active-section == 4 ? sec4.preferred-height
+                        : (root.show-licenses ? sec5b.preferred-height : sec5a.preferred-height)
+                    );
 
                     // ---- Section 0: Appearance ----
-                    if root.active-section == 0: VerticalLayout {
+                    Rectangle {
+                        property <bool> sec-open: root.active-section == 0;
+                        x: 22px;
+                        y: 22px;
+                        width: Math.max(0px, parent.width - 44px);
+                        height: sec0.preferred-height;
+                        opacity: self.sec-open ? 1.0 : 0.0;
+                        visible: self.sec-open || self.opacity > 0.01;
+                        clip: true;
+                        animate opacity {
+                            duration: (self.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: self.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        sec0 := VerticalLayout {
+                        x: 0px;
+                        y: parent.sec-open ? 0px : 8px * Theme.motion-scale;
+                        width: parent.width;
                         spacing: 8px;
+                        animate y {
+                            duration: (parent.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: parent.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
 
                         Text {
                             text: "Appearance";
@@ -433,10 +458,31 @@ export component SettingsView inherits VerticalLayout {
                             }
                         }
                     }
+                    }
 
                     // ---- Section 1: Reading ----
-                    if root.active-section == 1: VerticalLayout {
+                    Rectangle {
+                        property <bool> sec-open: root.active-section == 1;
+                        x: 22px;
+                        y: 22px;
+                        width: Math.max(0px, parent.width - 44px);
+                        height: sec1.preferred-height;
+                        opacity: self.sec-open ? 1.0 : 0.0;
+                        visible: self.sec-open || self.opacity > 0.01;
+                        clip: true;
+                        animate opacity {
+                            duration: (self.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: self.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        sec1 := VerticalLayout {
+                        x: 0px;
+                        y: parent.sec-open ? 0px : 8px * Theme.motion-scale;
+                        width: parent.width;
                         spacing: 8px;
+                        animate y {
+                            duration: (parent.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: parent.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
 
                         Text {
                             text: "Reading";
@@ -461,6 +507,7 @@ export component SettingsView inherits VerticalLayout {
                                     background: Theme.input-bg;
                                     border-width: 1px;
                                     border-color: zoom-input.has-focus ? Theme.primary : Theme.rim;
+                                    animate border-color { duration: 180ms * Theme.motion-scale; easing: Theme.ease-out-expo; }
 
                                     HorizontalLayout {
                                         padding-left: 8px;
@@ -568,10 +615,31 @@ export component SettingsView inherits VerticalLayout {
                             }
                         }
                     }
+                    }
 
                     // ---- Section 2: Editing ----
-                    if root.active-section == 2: VerticalLayout {
+                    Rectangle {
+                        property <bool> sec-open: root.active-section == 2;
+                        x: 22px;
+                        y: 22px;
+                        width: Math.max(0px, parent.width - 44px);
+                        height: sec2.preferred-height;
+                        opacity: self.sec-open ? 1.0 : 0.0;
+                        visible: self.sec-open || self.opacity > 0.01;
+                        clip: true;
+                        animate opacity {
+                            duration: (self.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: self.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        sec2 := VerticalLayout {
+                        x: 0px;
+                        y: parent.sec-open ? 0px : 8px * Theme.motion-scale;
+                        width: parent.width;
                         spacing: 8px;
+                        animate y {
+                            duration: (parent.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: parent.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
 
                         Text {
                             text: "Editing";
@@ -612,10 +680,31 @@ export component SettingsView inherits VerticalLayout {
                             }
                         }
                     }
+                    }
 
                     // ---- Section 3: Files ----
-                    if root.active-section == 3: VerticalLayout {
+                    Rectangle {
+                        property <bool> sec-open: root.active-section == 3;
+                        x: 22px;
+                        y: 22px;
+                        width: Math.max(0px, parent.width - 44px);
+                        height: sec3.preferred-height;
+                        opacity: self.sec-open ? 1.0 : 0.0;
+                        visible: self.sec-open || self.opacity > 0.01;
+                        clip: true;
+                        animate opacity {
+                            duration: (self.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: self.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        sec3 := VerticalLayout {
+                        x: 0px;
+                        y: parent.sec-open ? 0px : 8px * Theme.motion-scale;
+                        width: parent.width;
                         spacing: 8px;
+                        animate y {
+                            duration: (parent.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: parent.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
 
                         Text {
                             text: "Files";
@@ -665,10 +754,31 @@ export component SettingsView inherits VerticalLayout {
                             }
                         }
                     }
+                    }
 
                     // ---- Section 4: Shortcuts ----
-                    if root.active-section == 4: VerticalLayout {
+                    Rectangle {
+                        property <bool> sec-open: root.active-section == 4;
+                        x: 22px;
+                        y: 22px;
+                        width: Math.max(0px, parent.width - 44px);
+                        height: sec4.preferred-height;
+                        opacity: self.sec-open ? 1.0 : 0.0;
+                        visible: self.sec-open || self.opacity > 0.01;
+                        clip: true;
+                        animate opacity {
+                            duration: (self.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: self.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        sec4 := VerticalLayout {
+                        x: 0px;
+                        y: parent.sec-open ? 0px : 8px * Theme.motion-scale;
+                        width: parent.width;
                         spacing: 6px;
+                        animate y {
+                            duration: (parent.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: parent.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
 
                         HorizontalLayout {
                             Text {
@@ -700,10 +810,31 @@ export component SettingsView inherits VerticalLayout {
                         ShortcutRow { desc: "Blackout screen (presenting)"; keys: "B / ."; }
                         ShortcutRow { desc: "Keyboard shortcuts overlay"; keys: "? / Ctrl + /"; }
                     }
+                    }
 
                     // ---- Section 5: About & Licenses ----
-                    if root.active-section == 5 && !root.show-licenses: VerticalLayout {
+                    Rectangle {
+                        property <bool> sec-open: root.active-section == 5 && !root.show-licenses;
+                        x: 22px;
+                        y: 22px;
+                        width: Math.max(0px, parent.width - 44px);
+                        height: sec5a.preferred-height;
+                        opacity: self.sec-open ? 1.0 : 0.0;
+                        visible: self.sec-open || self.opacity > 0.01;
+                        clip: true;
+                        animate opacity {
+                            duration: (self.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: self.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        sec5a := VerticalLayout {
+                        x: 0px;
+                        y: parent.sec-open ? 0px : 8px * Theme.motion-scale;
+                        width: parent.width;
                         spacing: 10px;
+                        animate y {
+                            duration: (parent.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: parent.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
 
                         HorizontalLayout {
                             spacing: 12px;
@@ -780,9 +911,30 @@ export component SettingsView inherits VerticalLayout {
                             }
                         }
                     }
+                    }
 
-                    if root.active-section == 5 && root.show-licenses: VerticalLayout {
+                    Rectangle {
+                        property <bool> sec-open: root.active-section == 5 && root.show-licenses;
+                        x: 22px;
+                        y: 22px;
+                        width: Math.max(0px, parent.width - 44px);
+                        height: sec5b.preferred-height;
+                        opacity: self.sec-open ? 1.0 : 0.0;
+                        visible: self.sec-open || self.opacity > 0.01;
+                        clip: true;
+                        animate opacity {
+                            duration: (self.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: self.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
+                        sec5b := VerticalLayout {
+                        x: 0px;
+                        y: parent.sec-open ? 0px : 8px * Theme.motion-scale;
+                        width: parent.width;
                         spacing: 10px;
+                        animate y {
+                            duration: (parent.sec-open ? 240ms : 120ms) * Theme.motion-scale;
+                            easing: parent.sec-open ? Theme.ease-out-expo : Theme.in-out;
+                        }
 
                         HorizontalLayout {
                             spacing: 10px;
@@ -812,6 +964,7 @@ export component SettingsView inherits VerticalLayout {
                             color: Theme.ink-soft;
                             wrap: word-wrap;
                         }
+                    }
                     }
                 }
             }
